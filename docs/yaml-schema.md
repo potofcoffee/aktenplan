@@ -12,7 +12,7 @@ Stand: 2026-12-15. Grundlage: tatsächliche Dateien und Aktenordnung im privaten
 ## Aktenpläne
 
 ```yaml
-version: "0.1"
+version: '0.1'
 prefix: P
 groups:
   P3:
@@ -37,7 +37,7 @@ Wurzel: status (String; beobachteter Wert entwurf), akten (Mapping Aktenzeichen 
 ## Stichwörter
 
 ```yaml
-version: "0.1"
+version: '0.1'
 stichwoerter:
   Konto: [P31.1]
   Software: [I41, I51]
@@ -45,9 +45,9 @@ stichwoerter:
 
 Wurzel: version (String), stichwoerter (Mapping nichtleerer Begriff -> nichtleere Liste von Aktenzeichen-Strings). Mehrere Ziele sind zulässig; alle Ziele müssen auf existierende Fachknoten oder Einzelakten zeigen. Synonyme, Schreibvarianten, Abkürzungen und Mehrdeutigkeit erhalten. Titel automatisch zusätzlich indexieren. Keine Klassifizierung ausschließlich anhand eines Stichworts.
 
-## Normalisiertes internes Modell (Vorschlag, kein YAML-Format)
+## Normalisiertes internes Modell (kein YAML-Format)
 
-Ein Knoten enthält code, title, kind (group/subject/subsubject/file), prefix, parentCode (null für Hauptgruppen), sourcePath, sourceVersion (falls vorhanden) und keywords. Kinder und Vorfahren aus Elternbeziehungen ableiten. Index und API aus demselben unveränderlichen Snapshot erzeugen. Virtuelle Präfixknoten getrennt behandeln. Git-Commit als Snapshot-Metadatum führen.
+Ein Knoten enthält code, title, kind (group/subject/subsubject/file), prefix, parentCode (null für Hauptgruppen) und keywords. Kinder und Vorfahren werden aus Elternbeziehungen abgeleitet. Der Arbeitsspeicher-Snapshot führt zusätzlich die normalisierten Stichwortziele und die originalgetreue Schreibweise jedes Stichworts. Index und API werden aus demselben unveränderlichen Snapshot erzeugt. Git-Commit als Snapshot-Metadatum führen.
 
 ## Validierung und Fehlerverhalten
 
@@ -57,4 +57,4 @@ Historische Stabilität von Listenpositionen und Einzelaktennummern ist nicht al
 
 ## Tests und Weiterentwicklung
 
-Synthetische Fixtures für beide Präfixe, zusätzliche Präfixe, leere Untergruppenliste (nur Sachgruppentitel), mehrere Stichwortziele, Einzelakten auf beiden Ebenen, doppelte Schlüssel, verwaiste Einzelakten, ungültige Referenzen und fehlgeschlagene Synchronisation. Versionsfeld nicht als bereits etablierte semantische Schema-Version interpretieren: derzeit Datenversion 0.1. Künftige Schema-Versionierung mit Datenrepository abstimmen. Querverweise, Beschreibungen, Personenregister und Bereichstitel sind im beobachteten Format nicht als eigene Felder vorhanden; nicht erfinden. Zod- oder JSON-Schema-Implementierung und CI-Prüfung folgen im Implementierungsschritt.
+Synthetische Fixtures prüfen beide Präfixe, zusätzliche und überlappende Präfixe, positionsbasierte Untergruppen, Einzelakten, doppelte Schlüssel, verwaiste Einzelakten, ungültige Referenzen sowie Schreibweise und Mehrfachziele im Stichwortindex. Versionsfeld nicht als bereits etablierte semantische Schema-Version interpretieren: derzeit Datenversion 0.1. Künftige Schema-Versionierung mit Datenrepository abstimmen. Querverweise, Beschreibungen, Personenregister und Bereichstitel sind im beobachteten Format nicht als eigene Felder vorhanden; nicht erfinden.

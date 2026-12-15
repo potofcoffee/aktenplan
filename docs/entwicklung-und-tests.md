@@ -1,0 +1,16 @@
+# Entwicklung und Tests
+
+Hostseitig werden Docker Engine und das Compose-Plugin benötigt; Node.js muss nicht installiert sein. Sämtliche Befehle laufen über `./aktenplan`.
+
+## Qualitätsbefehle
+
+- `./aktenplan npm install`: Abhängigkeiten über den Docker-Entwicklungscontainer installieren.
+- `./aktenplan lint`: ESLint und Prettier prüfen.
+- `./aktenplan typecheck`: TypeScript im Strict Mode prüfen.
+- `./aktenplan test`: Unit-Tests im Docker-Container ausführen.
+- `./aktenplan check`: Formatierung, Lint, Typprüfung, Unit-Tests und Build ausführen.
+- `./aktenplan e2e`: eine isolierte Docker-Testumgebung mit synthetischen YAML-Daten und HTTPS hochfahren und Playwright-/axe-Tests starten; danach wird die Umgebung entfernt.
+- `./aktenplan npm audit --audit-level=high`: Abhängigkeiten auf bekannte Schwachstellen prüfen.
+- `./aktenplan prod build`: Produktionsimage lokal reproduzierbar bauen.
+
+Die YAML-Fixtures enthalten ausschließlich synthetische Daten. Es gibt vier erfolgreiche Browserprüfungen zu axe-Barrierefreiheit, anonymen Zugriffssperren, geschützten Druckansichten und OAuth-/MCP-Discovery. Der vollständige Passkey-OAuth-Lauf ist vorhanden, bleibt aber nach Consent ohne Callback und ist daher derzeit rot. Die externe Interoperabilität mit ChatGPT und Codex, ein echter GitHub-Push-Webhook und die Produktionsproxy-Abnahme bleiben offen.

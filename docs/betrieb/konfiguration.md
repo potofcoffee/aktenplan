@@ -1,0 +1,31 @@
+# Konfiguration
+
+Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Stores/Dateien, nicht in Git.
+
+| Variable                         | Zweck                                                  | Standard                       |
+| -------------------------------- | ------------------------------------------------------ | ------------------------------ |
+| `APP_URL`                        | öffentliche HTTPS-URL                                  | `http://localhost:8080`        |
+| `APP_PORT`                       | Container-Port                                         | `8080`                         |
+| `HOST_PORT`                      | nur lokale Host-Portfreigabe                           | `8080`                         |
+| `APP_SECRET`                     | Signatur-/Sitzungsgeheimnis                            | nur Entwicklungsfallback       |
+| `DATA_DIR`                       | persistente Laufzeitdaten                              | `/var/lib/aktenplan`           |
+| `AKTENPLAN_REPOSITORY`           | GitHub-SSH-Remote, z. B. `git@github.com:org/repo.git` | leer                           |
+| `AKTENPLAN_REPOSITORY_ID`        | GitHub `owner/repo`                                    | leer                           |
+| `AKTENPLAN_BRANCH`               | Zielbranch                                             | `main`                         |
+| `AKTENPLAN_SYNC_INTERVAL`        | optionale Pollingsekunden; `0` deaktiviert             | `0`                            |
+| `AKTENPLAN_WEBHOOK_ENABLED`      | GitHub Push-Webhook                                    | `false`                        |
+| `AKTENPLAN_WEBHOOK_SECRET`       | gemeinsames HMAC-Secret                                | leer                           |
+| `AKTENPLAN_SSH_KEY_FILE`         | Pfad des read-only Deploy Keys                         | `/run/secrets/git_deploy_key`  |
+| `AKTENPLAN_SECRET_GID`           | ergänzende Containergruppe für Secret-Dateien          | `1000`                         |
+| `AKTENPLAN_KNOWN_HOSTS_FILE`     | verifizierte GitHub-Host-Schlüssel                     | `/run/secrets/known_hosts`     |
+| `AKTENPLAN_BACKUP_RECIPIENT`     | öffentlicher age-Empfänger für verschlüsselte Backups  | leer                           |
+| `AKTENPLAN_BACKUP_IDENTITY_FILE` | privater age-Schlüssel zur Wiederherstellung           | `/run/secrets/backup_identity` |
+| `WEBAUTHN_RP_NAME`               | angezeigter Passkey-RP-Name                            | `Aktenplan`                    |
+| `WEBAUTHN_RP_ID`                 | Domain des Relying Party                               | `localhost`                    |
+| `WEBAUTHN_ORIGIN`                | exakter Browser-Origin                                 | `http://localhost:8080`        |
+
+Der private Deploy Key muss für die Anwendungs-UID `999` lesbar sein. Bei lokalen Bind-Mounts stellt Compose dies über die ergänzende Gruppe `AKTENPLAN_SECRET_GID` her; setze sie auf die Hostgruppe, der die Secret-Datei gehört, und verwende für den privaten Schlüssel Gruppen-Leserecht (`0640`). Der öffentliche `known_hosts`-Inhalt darf `0644` haben.
+
+Das Datenrepository wird über SSH mit dem read-only Deploy Key abgerufen. Der HTTPS-Remote wird nicht unterstützt. Die in `.env.example` enthaltenen Werte `BENUTZER/REPOSITORY` sind durch das tatsächliche `owner/repo` zu ersetzen.
+
+Der private Backup-Schlüssel muss für die Anwendungs-UID `999` lesbar sein, aber darf nicht im Repository oder im Backup-Archiv liegen. Die öffentliche Empfängerkennung darf in `.env` gespeichert werden. Die Laufzeitvalidierung in `src/config/env.ts` ist maßgeblich.

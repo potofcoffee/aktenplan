@@ -1,25 +1,23 @@
-# Implementierungsplan
+# Implementierungsplan Aktenplan
 
-## 1. Referenz und Datenvertrag
-Dienstliche Anwendung pfarr-tools/aktenplan analysieren (Suche, Hierarchie, Druck, Exporte, Bedienung). Tatsächliche YAML-Struktur in potofcoffee/privater-aktenplan prüfen und versionierten Datenvertrag dokumentieren. Keine privaten Daten in dieses öffentliche Repository übernehmen.
+## Ziel und Referenzbefund
 
-## 2. Grundgerüst
-Node LTS, TypeScript strict, Fastify, Nunjucks, Bootstrap 5, MiniSearch, Zod, Vitest, Playwright und axe als vorgeschlagener Stack. Abhängigkeiten auf Kompatibilität prüfen. Docker-Multistage-Build, unprivilegierter Nutzer, Healthcheck, persistente Volumes, Reverse-Proxy-Dokumentation. Lockfile und CI anlegen. ./aktenplan mit bootstrap, up, down, status, logs, sync, invite, users, backup, restore, npm, test, lint, check sowie prod install/update/status/logs/down.
+Das Portal stellt den konfigurierten YAML-Aktenplan ausschließlich angemeldeten Personen bereit. Die dienstliche Referenz bestätigt als nützliche Funktionen: GET-Suche ohne JavaScript, gewichtete Aktenzeichen- und Textsuche, Hierarchie und kanonische Details, JSON/Markdown, Datei-Benennungswerkzeug und druckbare Etiketten. Die private Quelle enthält dynamische YAML-Präfixbereiche, ein Einzelaktenregister und ein vollständiges Stichwortregister. Deren Inhalte bleiben außerhalb dieses Anwendungsrepositories.
 
-## 3. Daten
-Repository und Branch per .env. Webhook-basierte Synchronisation als Standard; Polling standardmäßig deaktiviert (Intervall 0). Details siehe [Synchronisation](synchronisation.md). Read-only Deploy Key als Secret, Host-Key-Prüfung. Validierung von eindeutigen Aktenzeichen, Hierarchie, Querverweisen und Stichwörtern. Atomarer Austausch des Index nach erfolgreicher Validierung; letzten gültigen Stand behalten. Git-Commit und Aktualisierungszeit anzeigen. Exakte Aktenzeichen priorisieren, Präfixe, Synonyme, Umlaute und fehlertolerante Suche unterstützen.
+## Arbeitspakete und Abnahmekriterien
 
-## 4. Authentifizierung
-SimpleWebAuthn prüfen. Einmalige signierte Einladungen mit Ablauf, atomarem Verbrauch und administrativer Erzeugung. Passkey-only, mehrere Credentials, Wiederherstellung und Widerruf. Persistente Auth-Daten getrennt von Fach-YAML; vorgeschlagen SQLite im Volume, kein Datenbankserver. Sichere Cookies, CSRF, Rate Limits, Challenge-Ablauf, Origin/RP-ID-Prüfung, Sitzungsrotation. Keine öffentliche Registrierung.
+1. **Datenkern:** strikter Konfigurationsparser, YAML-Sicherheitslimits, schema- und dateiübergreifende Prüfung, positionsbasierte Untergruppen, unveränderlicher Snapshot, Suche/Index und synthetische Fixtures. Abnahme: positiver Mehrpräfixfall und negative Tests für Duplikate, verwaiste Akten, falsche Ebenen sowie ungültige Stichwortziele.
+2. **Laufzeit und Synchronisation:** Docker-only Fastify SSR, persistenter Git-Klon, read-only SSH-Transport, Webhook HMAC/Repo/Branch/Delivery-Prüfung, persistente Jobs, serielle fetch/validieren/atomar aktivieren, letzter gültiger Snapshot, manueller sync. Abnahme: ungültige Updates verändern aktiven Stand nie.
+3. **Zugangsschutz:** SQLite, einmalige ablaufende Einladungen, Passkeys (WebAuthn), mehrere Credentials, Sitzungsrotation und Admin-Wiederherstellung. Abnahme: anonymer Zugriff auf alle Fachdarstellungen verweigert; Einladungs-Replay und widerrufene Sitzung scheitern.
+4. **Fachoberfläche:** serverseitige Suche, Detail/Hierarchie, Stichwortregister, Suche nach Teil-Aktenzeichen und tolerant, Export/Druck, Dark Mode, Status/Commit, Bootstrap 5, WCAG 2.2 AA. Abnahme mit Tastatur, kleinen Viewports und axe.
+5. **MCP/OAuth:** offizielles MCP-TypeScript-SDK, Streamable HTTP, OAuth Authorization Code + PKCE, Discovery, dynamische Clientregistrierung, Passkey-Interaktion, Resource-/Scope-Prüfung, Widerruf und sieben schreibgeschützte Tools. Discovery, Clientregistrierung, geschützte Anfrage, fehlende und ungültige Tokens sind lokal geprüft. Vollständiger Passkey-Token-Flow und externe Clients bleiben offen.
+6. **Betrieb und Lieferkette:** Docker-Kontrollskript, Produktions- und Entwicklungscontainer, Healthchecks, verschlüsselte Backup-/Restore-Funktion, Reverse-Proxy-/HTTPS-Dokumentation, CI, Lockfile, Dependency- und Container-Scans, GPL-3.0-or-later. Lokale Compose-, Backup-, Wiederherstellungs- und Scanläufe sind Teil der Abnahme.
+7. **Dokumentation und Abnahme:** Installations-, Betriebs-, Konfigurations-, Sicherheits-, Benutzer-, Backup-, Webhook-, MCP/OAuth- und Entwicklungsanleitungen; Abschlussreview und offene externe Tests transparent ausweisen.
 
-## 5. UI
-Mobile-first Bootstrap 5, SSR, Suche, Hierarchie, alphabetisches Stichwortverzeichnis, Detailansichten, Querverweise, Kopierfunktion, permanente Links, Druck von Etiketten und Ordnerrücken. Dark Mode und barrierefreie Listenalternative. Geschützte HTML-, JSON- und Markdown-Ausgaben einschließlich Teilbaum und Gesamtexport. Keine öffentliche Sitemap oder KI-Indexierung; no-store für sensible Antworten.
+## Gewählte technische Entscheidungen
 
-## 6. MCP
-Offizielles TypeScript-SDK, Streamable HTTP, OAuth gemäß aktueller MCP-Spezifikation. Authorization Code mit PKCE, Discovery für Authorization Server und Protected Resource, kompatible Client-Registrierung, Audience/Resource-Prüfung, Tokenablauf und Widerruf, Scope aktenplan:read. Etablierte OAuth-Serverbibliothek evaluieren. Passkey-Anmeldung im Autorisierungsflow. Tools: search_aktenplan, get_aktenzeichen, list_children, get_ancestors, search_stichwortverzeichnis, suggest_aktenzeichen, get_aktenplan_info. Alle Ergebnisse aus demselben Index; keine Schreibtools.
+Fastify mit serverseitig erzeugtem HTML, Bootstrap 5, Zod, `yaml` mit sicheren Limits, MiniSearch, `better-sqlite3`, SimpleWebAuthn, `oidc-provider` und offiziellem MCP SDK. Es wird kein Template-Framework und kein ORM benötigt. Details und Alternativen: ADRs unter `docs/adr/`.
 
-## 7. Abnahme
-Unit-, Integrations-, E2E-, A11y- und Sicherheitstests. Insbesondere anonyme Zugriffe auf alle Fachendpunkte, Einladungs-Replay, ungültige OAuth-Tokens, falsche Audience, fehlerhafte YAML-Updates, Backup/Restore und mobile Tastaturbedienung. MCP mit realem Client testen. CI und Produktionsdeployment dokumentieren.
+## Aktueller Abnahmestand
 
-## Offene Entscheidungen
-SQLite für Auth ist ein Architekturvorschlag; YAML bleibt einzige Fachquelle. Konkrete Bibliotheksversionen, YAML-Schema und Druckformate nach Prüfung festlegen.
+Implementiert sind der YAML-Datenkern samt Git-Abgleich, die passwortlose Einladung und Anmeldung, die Verwaltung mehrerer Passkeys und individueller OAuth-Freigaben, geschützte SSR-Ansichten und Exporte, Synchronisationswebhook, OAuth-/MCP-Endpunkte und Tools, Docker-Entwicklung/-Betrieb, verschlüsselte Backups, Dokumentation und CI-Konfiguration. `./aktenplan check` besteht mit 31 Unit-Tests; die vier Accessibility-/Sicherheits-Browserprüfungen bestehen. Der HTTPS-E2E-Lauf führt Registrierung und Passkey-Anmeldung bis zur Consent-Seite aus, wiederholt nach Zustimmung jedoch die Consent-Interaktion. Der Authorization-Code-Callback und damit Tokenaustausch, MCP-Aufruf und Widerruf sind noch nicht Ende-zu-Ende bestätigt. Reale ChatGPT-/Codex-Tests, ein echter GitHub-Push-Webhook und der produktive Reverse-Proxy-/HTTPS-Abnahmelauf bleiben ebenfalls offen. Diese Prüflücken sind keine bestätigte Produktionsfreigabe.
