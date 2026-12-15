@@ -10,3 +10,5 @@
 - Passkeys und einmalige signierte Einladungen; OAuth für MCP verpflichtend. Keine selbst entworfene Kryptografie.
 - Tests für jede fachliche Änderung, insbesondere negative Sicherheitstests. CI muss Typprüfung, Lint, Tests, Build und Sicherheitsscans ausführen.
 - Vor Implementierung Referenzanwendung und tatsächliches YAML-Schema prüfen. Abweichungen dokumentieren.
+
+- Datensynchronisation primär über authentifizierten GitHub-Push-Webhook; Polling standardmäßig deaktiviert. Details in docs/synchronisation.md.
