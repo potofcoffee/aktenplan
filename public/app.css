@@ -1,0 +1,86 @@
+.druck-etiquette,
+.druck-ruecken {
+  border: 1px solid currentColor;
+  color: #111;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 3mm;
+  overflow: hidden;
+  text-align: center;
+  break-inside: avoid;
+}
+
+.druck-etiquette {
+  height: 38.1mm;
+  width: 63.5mm;
+}
+
+.druck-ruecken {
+  height: 297mm;
+  width: 60mm;
+  padding: 5mm 3mm;
+}
+
+.druck-code {
+  font-size: 1.4rem;
+  font-weight: 700;
+  margin: 0 0 0.4em;
+}
+
+.druck-titel {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.druck-parent {
+  border-top: 1px solid #777;
+  font-size: 0.72rem;
+  margin: 0.8em 0 0;
+  padding-top: 0.5em;
+  overflow-wrap: anywhere;
+}
+
+@page label {
+  size: 63.5mm 38.1mm;
+  margin: 0;
+}
+
+@page spine {
+  size: 60mm 297mm;
+  margin: 0;
+}
+
+@media print {
+  .druck-steuerung,
+  body > footer,
+  body > nav {
+    display: none !important;
+  }
+
+  body:has(.druck-etiquette) {
+    page: label;
+  }
+
+  body:has(.druck-ruecken) {
+    page: spine;
+  }
+
+  main.container {
+    margin: 0 !important;
+    max-width: none !important;
+    padding: 0 !important;
+    width: auto !important;
+  }
+
+  .druck-etiquette,
+  .druck-ruecken {
+    border: 0;
+    box-sizing: border-box;
+    color: #000;
+    print-color-adjust: exact;
+  }
+}

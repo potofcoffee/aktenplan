@@ -1,0 +1,57 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { afterEach, describe, expect, it } from 'vitest';
+import { openDatabase } from '../../src/security/database.js';
+import { SqliteOidcAdapter } from '../../src/security/oidc-adapter.js';
+
+const databases: Array<{ instance: Database.Database; directory: string }> = [];
+async function database(): Promise<Database.Database> {
+  const directory = await mkdtemp(path.join(tmpdir(), 'aktenplan-oauth-test-'));
+  const instance = await openDatabase(directory);
+  databases.push({ instance, directory });
+  return instance;
+}
+
+afterEach(async () => {
+  await Promise.all(
+    databases.splice(0).map(async ({ instance, directory }) => {
+      instance.close();
+      await rm(directory, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe('persistenter OAuth-Adapter', () => {
+  it('speichert OIDC-Modelle und findet IDs und Sitzungskennungen', async () => {
+    const adapter = new SqliteOidcAdapter(await database(), 'Session');
+    await adapter.upsert('internal-id', {
+      jti: 'internal-id',
+      uid: 'user-session',
+      kind: 'Session',
+    });
+
+    expect(await adapter.find('internal-id')).toMatchObject({ jti: 'internal-id' });
+    expect(await adapter.findByUid('user-session')).toMatchObject({ uid: 'user-session' });
+  });
+
+  it('markiert Codes atomar als verwendet und lehnt Wiederverwendung ab', async () => {
+    const adapter = new SqliteOidcAdapter(await database(), 'AuthorizationCode');
+    await adapter.upsert('code-id', { jti: 'code-id', kind: 'AuthorizationCode' });
+    await adapter.consume('code-id');
+
+    expect(typeof (await adapter.find('code-id'))?.consumed).toBe('number');
+    await expect(adapter.consume('code-id')).rejects.toThrow('bereits verwendet');
+  });
+
+  it('widerruft alle Artefakte eines Grant, aber keine anderen Grants', async () => {
+    const adapter = new SqliteOidcAdapter(await database(), 'AccessToken');
+    await adapter.upsert('token-a', { jti: 'token-a', grantId: 'grant-a' });
+    await adapter.upsert('token-b', { jti: 'token-b', grantId: 'grant-b' });
+    await adapter.revokeByGrantId('grant-a');
+
+    expect(await adapter.find('token-a')).toBeUndefined();
+    expect(await adapter.find('token-b')).toMatchObject({ jti: 'token-b' });
+  });
+});

@@ -1,0 +1,7 @@
+version: '0.1'
+prefix: B
+groups:
+  B2:
+    title: Weitere Hauptgruppe
+    subjects:
+      B21: [Noch eine Sachgruppe]

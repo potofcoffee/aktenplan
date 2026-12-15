@@ -1,0 +1,8 @@
+version: '0.1'
+prefix: A
+groups:
+  A1:
+    title: Beispielhauptgruppe
+    subjects:
+      A11: [Beispielsachgruppe, Erste Untergruppe, Zweite Untergruppe]
+      A12: [Leere Untergruppenliste]

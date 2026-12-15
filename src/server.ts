@@ -1,0 +1,194 @@
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import helmet from '@fastify/helmet';
+import formbody from '@fastify/formbody';
+import rateLimit from '@fastify/rate-limit';
+import middie from '@fastify/middie';
+import { config } from './config/env.js';
+import { DataRepository } from './data/git.js';
+import { createPlanService, type PlanService } from './data/index.js';
+import type { PlanSnapshot } from './data/types.js';
+import { openDatabase } from './security/database.js';
+import { registerRoutes } from './http/routes.js';
+import { validatePushPayload, verifyGithubSignature } from './security/webhook.js';
+import { registerMcpHttp } from './mcp/http.js';
+import { withSyncLock } from './security/sync-lock.js';
+import { createOAuthProvider } from './security/oauth-provider.js';
+import { registerOAuthInteractionRoutes } from './security/auth.js';
+import {
+  claimPendingSyncJobs,
+  finishSyncJobs,
+  recoverInterruptedSyncJobs,
+} from './security/sync-queue.js';
+
+const app = Fastify({
+  logger: {
+    level: config.NODE_ENV === 'production' ? 'info' : 'debug',
+    redact: ['req.headers.cookie', 'req.headers.authorization', 'req.headers.x-hub-signature-256'],
+  },
+  bodyLimit: 256 * 1024,
+  trustProxy: config.NODE_ENV === 'production',
+});
+await app.register(cookie);
+await app.register(formbody);
+await app.register(helmet, {
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      styleSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      imgSrc: ["'self'", 'data:'],
+      objectSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+    },
+  },
+});
+await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
+await app.register(middie);
+const database = await openDatabase(config.DATA_DIR);
+const recoveredSyncJobs = recoverInterruptedSyncJobs(database);
+const repository = new DataRepository(config);
+const oauthProvider = await createOAuthProvider(database, config);
+const oauthMiddleware = oauthProvider.callback();
+app.use('/oauth', (request, response, next) => {
+  void oauthMiddleware(request, response).catch(next);
+});
+
+app.get('/health', async (_request, reply) =>
+  reply
+    .header('Cache-Control', 'no-store')
+    .send({ status: 'ok', datenstand: repository.snapshot?.commit ?? null }),
+);
+app.decorateRequest('rawBody', null);
+app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (request, body, done) => {
+  const rawBody = Buffer.isBuffer(body) ? body : Buffer.from('');
+  request.rawBody = rawBody;
+  try {
+    done(null, JSON.parse(rawBody.toString('utf8')) as unknown);
+  } catch {
+    done(new Error('Ungültiges JSON'));
+  }
+});
+app.post('/webhooks/github', async (request, reply) => {
+  if (!config.AKTENPLAN_WEBHOOK_ENABLED || !config.AKTENPLAN_WEBHOOK_SECRET)
+    return reply.code(404).send({ fehler: 'Nicht gefunden' });
+  const rawBody = request.rawBody ?? Buffer.from('');
+  if (
+    !verifyGithubSignature(
+      rawBody,
+      typeof request.headers['x-hub-signature-256'] === 'string'
+        ? request.headers['x-hub-signature-256']
+        : undefined,
+      config.AKTENPLAN_WEBHOOK_SECRET,
+    )
+  )
+    return reply.code(401).send({ fehler: 'Ungültige Signatur' });
+  const event = request.headers['x-github-event'];
+  if (event === 'ping') return reply.code(200).send({ status: 'ok' });
+  if (event !== 'push') return reply.code(202).send({ status: 'ignoriert' });
+  let payload: unknown;
+  try {
+    payload = JSON.parse(rawBody.toString('utf8')) as unknown;
+  } catch {
+    return reply.code(400).send({ fehler: 'Ungültige Nutzdaten' });
+  }
+  if (!validatePushPayload(payload, config.AKTENPLAN_REPOSITORY_ID, config.AKTENPLAN_BRANCH))
+    return reply.code(202).send({ status: 'ignoriert' });
+  const deliveryId = request.headers['x-github-delivery'];
+  if (typeof deliveryId !== 'string' || deliveryId.length > 128)
+    return reply.code(400).send({ fehler: 'Ungültige Zustellungskennung' });
+  const inserted = database
+    .prepare('INSERT OR IGNORE INTO sync_jobs(delivery_id, requested_at) VALUES (?, ?)')
+    .run(deliveryId, new Date().toISOString());
+  return reply
+    .code(inserted.changes === 1 ? 202 : 200)
+    .send({ status: inserted.changes === 1 ? 'vorgemerkt' : 'bereits bekannt' });
+});
+
+let cachedSnapshot: PlanSnapshot | null = null;
+let activePlan: PlanService | null = null;
+const currentPlan = (): PlanService | null => {
+  const snapshot = repository.snapshot;
+  if (!snapshot) return null;
+  if (snapshot !== cachedSnapshot) {
+    cachedSnapshot = snapshot;
+    activePlan = createPlanService(snapshot);
+  }
+  return activePlan;
+};
+registerRoutes(app, database, config, currentPlan);
+registerOAuthInteractionRoutes(app, database, config, oauthProvider);
+registerMcpHttp(app, database, config, currentPlan, oauthProvider);
+
+app.setNotFoundHandler((_request, reply) =>
+  reply.code(404).header('Cache-Control', 'no-store').send({ fehler: 'Nicht gefunden' }),
+);
+app.setErrorHandler((error, request, reply) => {
+  request.log.error({ err: error }, 'Anfrage fehlgeschlagen');
+  void reply.code(500).header('Cache-Control', 'no-store').send({ fehler: 'Interner Fehler' });
+});
+
+let syncRunning = false;
+async function runSyncJob(): Promise<void> {
+  if (syncRunning) return;
+  syncRunning = true;
+  try {
+    try {
+      await withSyncLock(database, async () => {
+        const deliveries = claimPendingSyncJobs(database);
+        if (deliveries.length === 0) return;
+        try {
+          await repository.synchronize();
+          finishSyncJobs(database, deliveries);
+        } catch (error) {
+          finishSyncJobs(
+            database,
+            deliveries,
+            error instanceof Error ? error.message : 'Synchronisationsfehler',
+          );
+          app.log.error({ deliveryCount: deliveries.length }, 'Synchronisation fehlgeschlagen');
+        }
+      });
+    } catch (error) {
+      app.log.error({ err: error }, 'Synchronisationssperre fehlgeschlagen');
+    }
+  } finally {
+    syncRunning = false;
+  }
+}
+
+await app.listen({ host: '0.0.0.0', port: config.APP_PORT });
+if (recoveredSyncJobs > 0)
+  app.log.info({ count: recoveredSyncJobs }, 'Unterbrochene Synchronisationsaufträge vorgemerkt.');
+try {
+  await repository.initialize();
+  if (config.AKTENPLAN_SYNC_INTERVAL > 0)
+    setInterval(() => {
+      void runSyncJob();
+    }, config.AKTENPLAN_SYNC_INTERVAL * 1000).unref();
+} catch {
+  app.log.error(
+    'Initialer Datenabgleich fehlgeschlagen; es werden keine Fachinhalte ausgeliefert.',
+  );
+}
+setInterval(() => {
+  void runSyncJob();
+}, 2_000).unref();
+
+const stop = async (): Promise<void> => {
+  database.close();
+  await app.close();
+  process.exit(0);
+};
+process.on('SIGINT', () => {
+  void stop();
+});
+process.on('SIGTERM', () => {
+  void stop();
+});
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    rawBody: Buffer | null;
+  }
+}

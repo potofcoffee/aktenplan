@@ -1,0 +1,121 @@
+import { createHash } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import type { Adapter, AdapterPayload } from 'oidc-provider';
+
+function digest(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+type Stored = {
+  payload: string;
+  expires_at: number | null;
+  consumed_at: number | null;
+};
+
+/** SQLite-Adapter für kurzlebige OAuth-Artefakte; IDs werden nur gehasht indiziert. */
+export class SqliteOidcAdapter implements Adapter {
+  public constructor(
+    private readonly database: Database.Database,
+    private readonly model: string,
+  ) {}
+
+  // OIDC definiert ein Promise-basiertes Adapterprotokoll; SQLite ist synchron.
+  // eslint-disable-next-line @typescript-eslint/require-await
+  public async upsert(id: string, payload: AdapterPayload, expiresIn?: number): Promise<void> {
+    const now = Math.floor(Date.now() / 1000);
+    const expiresAt = expiresIn === undefined ? null : now + expiresIn;
+    const serialized = JSON.stringify(payload);
+    const insert = this.database.prepare(`
+      INSERT INTO oidc_artifacts (model, id_hash, payload, expires_at, uid_hash, user_code_hash, grant_id, consumed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+      ON CONFLICT(model, id_hash) DO UPDATE SET payload=excluded.payload, expires_at=excluded.expires_at,
+        uid_hash=excluded.uid_hash, user_code_hash=excluded.user_code_hash, grant_id=excluded.grant_id, consumed_at=NULL
+    `);
+    insert.run(
+      this.model,
+      digest(id),
+      serialized,
+      expiresAt,
+      typeof payload.uid === 'string' ? digest(payload.uid) : null,
+      typeof payload.userCode === 'string' ? digest(payload.userCode) : null,
+      typeof payload.grantId === 'string' ? payload.grantId : null,
+    );
+  }
+
+  // eslint-disable-next-line @typescript-eslint/require-await
+  public async find(id: string): Promise<AdapterPayload | undefined> {
+    const row = this.database
+      .prepare(
+        'SELECT payload, expires_at, consumed_at FROM oidc_artifacts WHERE model=? AND id_hash=?',
+      )
+      .get(this.model, digest(id)) as Stored | undefined;
+    if (!row || (row.expires_at !== null && row.expires_at <= Math.floor(Date.now() / 1000))) {
+      return undefined;
+    }
+    const payload = JSON.parse(row.payload) as AdapterPayload;
+    return row.consumed_at === null ? payload : { ...payload, consumed: row.consumed_at };
+  }
+
+  // eslint-disable-next-line @typescript-eslint/require-await
+  public async findByUid(uid: string): Promise<AdapterPayload | undefined> {
+    const row = this.database
+      .prepare('SELECT id_hash FROM oidc_artifacts WHERE model=? AND uid_hash=?')
+      .get(this.model, digest(uid)) as { id_hash: string } | undefined;
+    if (!row) return undefined;
+    const record = this.database
+      .prepare(
+        'SELECT payload, expires_at, consumed_at FROM oidc_artifacts WHERE model=? AND id_hash=?',
+      )
+      .get(this.model, row.id_hash) as Stored | undefined;
+    return this.fromStored(record);
+  }
+
+  // eslint-disable-next-line @typescript-eslint/require-await
+  public async findByUserCode(userCode: string): Promise<AdapterPayload | undefined> {
+    const row = this.database
+      .prepare('SELECT id_hash FROM oidc_artifacts WHERE model=? AND user_code_hash=?')
+      .get(this.model, digest(userCode)) as { id_hash: string } | undefined;
+    if (!row) return undefined;
+    const record = this.database
+      .prepare(
+        'SELECT payload, expires_at, consumed_at FROM oidc_artifacts WHERE model=? AND id_hash=?',
+      )
+      .get(this.model, row.id_hash) as Stored | undefined;
+    return this.fromStored(record);
+  }
+
+  // eslint-disable-next-line @typescript-eslint/require-await
+  public async consume(id: string): Promise<void> {
+    const result = this.database
+      .prepare(
+        `UPDATE oidc_artifacts SET consumed_at=? WHERE model=? AND id_hash=? AND consumed_at IS NULL
+        AND (expires_at IS NULL OR expires_at > ?)`,
+      )
+      .run(Math.floor(Date.now() / 1000), this.model, digest(id), Math.floor(Date.now() / 1000));
+    if (result.changes !== 1)
+      throw new Error('Das OAuth-Artefakt fehlt, ist abgelaufen oder wurde bereits verwendet.');
+  }
+
+  // eslint-disable-next-line @typescript-eslint/require-await
+  public async destroy(id: string): Promise<void> {
+    this.database
+      .prepare('DELETE FROM oidc_artifacts WHERE model=? AND id_hash=?')
+      .run(this.model, digest(id));
+  }
+
+  // eslint-disable-next-line @typescript-eslint/require-await
+  public async revokeByGrantId(grantId: string): Promise<void> {
+    this.database.prepare('DELETE FROM oidc_artifacts WHERE grant_id=?').run(grantId);
+  }
+
+  private fromStored(record: Stored | undefined): AdapterPayload | undefined {
+    if (
+      !record ||
+      (record.expires_at !== null && record.expires_at <= Math.floor(Date.now() / 1000))
+    ) {
+      return undefined;
+    }
+    const payload = JSON.parse(record.payload) as AdapterPayload;
+    return record.consumed_at === null ? payload : { ...payload, consumed: record.consumed_at };
+  }
+}
