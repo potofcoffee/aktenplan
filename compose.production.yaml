@@ -5,7 +5,8 @@ services:
     image: aktenplan:ci
     build: .
     env_file: .env
-    expose: ['8080']
+    ports:
+      - '127.0.0.1:${HOST_PORT:-8080}:8080'
     volumes:
       - aktenplan-data:/var/lib/aktenplan
       - ./secrets/git_deploy_key:/run/secrets/git_deploy_key:ro
