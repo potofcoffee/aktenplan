@@ -1,0 +1,58 @@
+services:
+  e2e-fixture:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    volumes:
+      - aktenplan-data:/var/lib/aktenplan
+      - ./test/fixtures/synthetic:/fixture:ro
+    entrypoint: ['/bin/sh', '-lc']
+    command:
+      - >-
+        set -e;
+        rm -rf /var/lib/aktenplan/repository;
+        mkdir -p /var/lib/aktenplan/repository;
+        cp -R /fixture/. /var/lib/aktenplan/repository/;
+        git -C /var/lib/aktenplan/repository init --initial-branch=main;
+        git -C /var/lib/aktenplan/repository config user.name 'Aktenplan E2E';
+        git -C /var/lib/aktenplan/repository config user.email 'e2e@example.invalid';
+        git -C /var/lib/aktenplan/repository add -A;
+        git -C /var/lib/aktenplan/repository commit -m 'Synthetischer E2E-Datenbestand';
+        git -C /var/lib/aktenplan/repository remote add origin git@github.com:e2e/fixture.git;
+        git -C /var/lib/aktenplan/repository rev-parse HEAD > /var/lib/aktenplan/valid-commit;
+        chown -R 999:999 /var/lib/aktenplan
+  web:
+    depends_on:
+      e2e-fixture:
+        condition: service_completed_successfully
+    ports: !reset []
+    environment:
+      NODE_ENV: production
+      APP_URL: https://aktenplan.test:8443
+      APP_SECRET: synthetic-e2e-secret-that-is-never-used-outside-tests
+      AKTENPLAN_REPOSITORY: ''
+      AKTENPLAN_REPOSITORY_ID: ''
+      AKTENPLAN_WEBHOOK_ENABLED: 'false'
+      WEBAUTHN_RP_ID: aktenplan.test
+      WEBAUTHN_ORIGIN: https://aktenplan.test:8443
+  e2e-proxy:
+    image: caddy:2.10.0-alpine
+    depends_on:
+      web:
+        condition: service_healthy
+    volumes:
+      - ./Caddyfile.e2e:/etc/caddy/Caddyfile:ro
+    networks:
+      default:
+        aliases:
+          - aktenplan.test
+    ports: !reset []
+  dev:
+    environment:
+      APP_URL: https://aktenplan.test:8443
+      AKTENPLAN_E2E_SECURE_ORIGIN: 'true'
+    volumes:
+      - playwright-browsers:/root/.cache/ms-playwright
+
+volumes:
+  playwright-browsers:

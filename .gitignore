@@ -1,9 +1,12 @@
 .env
+secrets/
 node_modules/
 dist/
+public/bootstrap.min.css
+public/passkey.js
 coverage/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 playwright-report/
 test-results/
-data/
-*.sqlite*
-secrets/

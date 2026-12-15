@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+cd "$(dirname "$0")"
+command_name="${1:-help}"
+shift || true
+compose=(docker compose --env-file .env -f compose.yaml)
+need_env() { if [[ ! -f .env ]]; then cp .env.example .env; echo ".env wurde angelegt. Bitte Schlüssel und APP_SECRET konfigurieren." >&2; exit 1; fi; }
+case "$command_name" in
+  help|-h|--help)
+    cat <<'HELP'
+Aktenplan – Docker-basiertes Kontrollskript
+
+Entwicklung: bootstrap, up, down, restart, status, logs, sync, invite, users
+Sicherung:   backup, backup-keygen, restore
+Qualität:    npm, test, e2e, lint, typecheck, check, verify-local
+Produktion:  prod install|update|build|status|logs|down
+
+Details: README.md und docs/betrieb/ sowie docs/entwicklung-und-tests.md
+HELP
+    ;;
+  bootstrap)
+    command -v docker >/dev/null || { echo "Docker fehlt." >&2; exit 1; }
+    docker compose version >/dev/null
+    [[ -f .env ]] || cp .env.example .env
+    if grep -Eq '^APP_SECRET=(|development-only-secret-change-this-value|replace-with-at-least-32-random-bytes)$' .env; then
+      secret_value="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+      AKTENPLAN_APP_SECRET="$secret_value" python3 -c 'import os,pathlib,re; p=pathlib.Path(".env"); s=p.read_text(); p.write_text(re.sub(r"^APP_SECRET=.*$", "APP_SECRET="+os.environ["AKTENPLAN_APP_SECRET"], s, flags=re.M))'
+      unset secret_value
+    fi
+    mkdir -p secrets
+    [[ -f secrets/git_deploy_key ]] || install -m 600 /dev/null secrets/git_deploy_key
+    [[ -f secrets/known_hosts ]] || install -m 600 /dev/null secrets/known_hosts
+    [[ -f secrets/backup_identity ]] || install -m 640 /dev/null secrets/backup_identity
+    echo "Grundkonfiguration bereit. Deploy Key und Geheimnisse in .env konfigurieren, dann ./aktenplan up."
+    ;;
+  up|restart|sync|invite|users|backup|backup-keygen|restore|npm|test|e2e|lint|typecheck|check|verify-local|status|logs|down)
+    need_env
+    case "$command_name" in
+      up) "${compose[@]}" up -d --build ;;
+      restart) "${compose[@]}" up -d --build --force-recreate ;;
+      down) "${compose[@]}" down ;;
+      verify-local)
+        python3 - <<'PYVERIFY'
+import sys, urllib.error, urllib.request
+values = dict(line.strip().split('=', 1) for line in open('.env') if '=' in line and not line.startswith('#'))
+base = 'http://127.0.0.1:' + values.get('HOST_PORT', '8080')
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs): return None
+opener = urllib.request.build_opener(NoRedirect())
+checks = [('/health', 200), ('/', 302)]
+ok = True
+for path, expected in checks:
+    try:
+        code = opener.open(base + path, timeout=4).status
+    except urllib.error.HTTPError as error:
+        code = error.code
+    print(f'{path}: HTTP {code}')
+    ok = ok and code == expected
+sys.exit(0 if ok else 1)
+PYVERIFY
+        ;;
+      status) "${compose[@]}" ps ;;
+      logs) "${compose[@]}" logs -f --tail=100 "${1:-web}" ;;
+      npm) if [[ $# -eq 0 ]]; then "${compose[@]}" --profile development run --rm --build dev npm run build; else "${compose[@]}" --profile development run --rm --build dev npm "$@"; fi ;;
+      backup-keygen)
+        [[ ! -s secrets/backup_identity ]] || { echo "secrets/backup_identity enthält bereits einen Schlüssel; er wird nicht überschrieben." >&2; exit 2; }
+        rm -f secrets/backup_identity
+        secret_gid="$(python3 -c 'import re; print(re.search(r"^AKTENPLAN_SECRET_GID=(\d+)$", open(".env").read(), re.M).group(1))')"
+        keygen_log="$(mktemp)"
+        if ! "${compose[@]}" --profile development run --rm --build dev sh -lc 'age-keygen -o /workspace/secrets/backup_identity && chmod 640 /workspace/secrets/backup_identity && chgrp "$1" /workspace/secrets/backup_identity' aktenplan-keygen "$secret_gid" >"$keygen_log" 2>&1; then
+          cat "$keygen_log" >&2
+          rm -f "$keygen_log"
+          exit 1
+        fi
+        keygen_output="$(cat "$keygen_log")"
+        rm -f "$keygen_log"
+        printf '%s\n' "$keygen_output"
+        recipient="$(printf '%s\n' "$keygen_output" | sed -n 's/^Public key: //p' | tail -n 1)"
+        [[ "$recipient" =~ ^age1[0-9a-z]{20,}$ ]] || { echo "Öffentlicher age-Schlüssel konnte nicht ermittelt werden." >&2; exit 1; }
+        AKTENPLAN_BACKUP_RECIPIENT="$recipient" python3 -c 'import os,pathlib,re; p=pathlib.Path(".env"); s=p.read_text(); line="AKTENPLAN_BACKUP_RECIPIENT="+os.environ["AKTENPLAN_BACKUP_RECIPIENT"]; s=re.sub(r"^AKTENPLAN_BACKUP_RECIPIENT=.*$", line, s, flags=re.M) if re.search(r"^AKTENPLAN_BACKUP_RECIPIENT=.*$", s, re.M) else s+"\n"+line+"\n"; p.write_text(s)'
+        echo "Öffentlicher Empfänger wurde in .env gespeichert. Den privaten Schlüssel secrets/backup_identity zusätzlich offline sichern."
+        ;;
+      test|lint|typecheck|check) "${compose[@]}" --profile development run --rm --build dev sh -lc "npm ci --dangerously-allow-all-scripts && npm run $command_name" ;;
+      e2e)
+        e2e_compose=(docker compose --env-file .env -p aktenplan-e2e -f compose.yaml -f compose.e2e.yaml)
+        cleanup_e2e() {
+          if [[ "${AKTENPLAN_E2E_KEEP:-false}" == "true" ]]; then
+            echo "E2E-Container bleiben für Diagnose unter dem Compose-Projektnamen aktenplan-e2e aktiv."
+          else
+            "${e2e_compose[@]}" down >/dev/null 2>&1 || true
+          fi
+        }
+        trap cleanup_e2e EXIT
+        "${e2e_compose[@]}" --profile development up -d --build --wait --wait-timeout 90 web e2e-proxy dev
+        invite_url="$("${e2e_compose[@]}" exec -T web node dist/cli.js invite)"
+        "${e2e_compose[@]}" --profile development exec -T dev sh -lc 'set -e; npm ci --dangerously-allow-all-scripts; npx playwright install-deps chromium; npx playwright install chromium; export AKTENPLAN_E2E_INVITATION="$1"; shift; NO_PROXY=aktenplan.test,localhost,127.0.0.1 no_proxy=aktenplan.test,localhost,127.0.0.1 APP_URL=https://aktenplan.test:8443 npm run test:e2e -- "$@"' aktenplan-e2e "$invite_url" "$@" ;;
+
+      sync|invite|users|backup) "${compose[@]}" exec web node dist/cli.js "$command_name" "$@" ;;
+      restore)
+        [[ $# -eq 1 ]] || { echo "Benutzung: ./aktenplan restore NAME.tar.gz.age" >&2; exit 2; }
+        "${compose[@]}" stop web
+        if "${compose[@]}" run --rm --no-deps web node dist/cli.js restore "$1"; then
+          "${compose[@]}" up -d web
+        else
+          restore_status=$?
+          "${compose[@]}" up -d web
+          exit "$restore_status"
+        fi
+        ;;
+    esac
+    ;;
+  prod)
+    subcommand="${1:-help}"; shift || true
+    need_env
+    prod_compose=(docker compose --env-file .env -f compose.production.yaml)
+    case "$subcommand" in
+      install|update) "${prod_compose[@]}" up -d --build ;;
+      build) "${prod_compose[@]}" build ;;
+      status) "${prod_compose[@]}" ps ;;
+      logs) "${prod_compose[@]}" logs -f --tail=100 "${1:-web}" ;;
+      down) "${prod_compose[@]}" down ;;
+      *) echo "Verwendung: ./aktenplan prod {install|update|build|status|logs|down}" >&2; exit 2 ;;
+    esac
+    ;;
+  *) echo "Verwendung: ./aktenplan {bootstrap|up|down|restart|status|logs|sync|invite|users|backup|restore|npm|test|lint|check|prod ...}" >&2; exit 2 ;;
+esac

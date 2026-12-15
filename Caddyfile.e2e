@@ -1,0 +1,7 @@
+https://aktenplan.test:8443 {
+	tls internal
+	reverse_proxy web:8080 {
+		header_up Host {http.request.host}
+		header_up X-Forwarded-Proto https
+	}
+}

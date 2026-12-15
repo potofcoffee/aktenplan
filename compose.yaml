@@ -1,0 +1,46 @@
+name: private-aktenplan
+
+services:
+  web:
+    build: .
+    env_file: .env
+    group_add: ['${AKTENPLAN_SECRET_GID:-1000}']
+    ports:
+      - '127.0.0.1:${HOST_PORT:-8080}:8080'
+    volumes:
+      - aktenplan-data:/var/lib/aktenplan
+      - ./secrets/git_deploy_key:/run/secrets/git_deploy_key:ro
+      - ./secrets/known_hosts:/run/secrets/known_hosts:ro
+      - ./secrets/backup_identity:/run/secrets/backup_identity:ro
+    read_only: true
+    tmpfs: ['/tmp:rw,noexec,nosuid,size=32m']
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    init: true
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    working_dir: /workspace
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - .:/workspace
+      - aktenplan-node-modules:/workspace/node_modules
+    profiles: [development]
+    command: ['sleep', 'infinity']
+volumes:
+  aktenplan-data:
+  aktenplan-node-modules:
