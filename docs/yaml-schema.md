@@ -58,3 +58,7 @@ Historische Stabilität von Listenpositionen und Einzelaktennummern ist nicht al
 ## Tests und Weiterentwicklung
 
 Synthetische Fixtures prüfen beide Präfixe, zusätzliche und überlappende Präfixe, positionsbasierte Untergruppen, Einzelakten, doppelte Schlüssel, verwaiste Einzelakten, ungültige Referenzen sowie Schreibweise und Mehrfachziele im Stichwortindex. Versionsfeld nicht als bereits etablierte semantische Schema-Version interpretieren: derzeit Datenversion 0.1. Künftige Schema-Versionierung mit Datenrepository abstimmen. Querverweise, Beschreibungen, Personenregister und Bereichstitel sind im beobachteten Format nicht als eigene Felder vorhanden; nicht erfinden.
+
+## Gesamtexport
+
+`GET /aktenplan.yaml?signature=…` liefert nach Prüfung einer dauerhaften HMAC-Signatur einen YAML-Gesamtexport. Die gebündelte YAML-Datei enthält den aktiven Git-Commit sowie alle Dateien aus `aktenplaene/*.yaml` und `register/*.yaml`, jeweils unter ihrem ursprünglichen relativen Pfad. Die Inhalte kommen aus demselben validierten Snapshot wie die Fachoberfläche; fehlende oder ungültige Signaturen erhalten keinen Export. Der Link funktioniert ohne Konto und Passkey und ist damit ein weitergebbares Zugangstoken. Zum Erzeugen des Links auf dem Zielsystem `./aktenplan prod signed-url` ausführen. Er läuft nicht ab; widerrufen wird er durch Rotation von `APP_SECRET`.

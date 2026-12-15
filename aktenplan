@@ -10,7 +10,7 @@ case "$command_name" in
     cat <<'HELP'
 Aktenplan – Docker-basiertes Kontrollskript
 
-Entwicklung: bootstrap, up, down, restart, status, logs, sync, invite, users
+Entwicklung: bootstrap, up, down, restart, status, logs, sync, invite, users, signed-url
 Sicherung:   backup, backup-keygen, restore
 Qualität:    npm, test, e2e, lint, typecheck, check, verify-local
 Produktion:  prod install|update|build|status|logs|down
@@ -33,7 +33,7 @@ HELP
     [[ -f secrets/backup_identity ]] || install -m 640 /dev/null secrets/backup_identity
     echo "Grundkonfiguration bereit. Deploy Key und Geheimnisse in .env konfigurieren, dann ./aktenplan up."
     ;;
-  up|restart|sync|invite|users|backup|backup-keygen|restore|npm|test|e2e|lint|typecheck|check|verify-local|status|logs|down)
+  up|restart|sync|invite|users|signed-url|backup|backup-keygen|restore|npm|test|e2e|lint|typecheck|check|verify-local|status|logs|down)
     need_env
     case "$command_name" in
       up) "${compose[@]}" up -d --build ;;
@@ -95,7 +95,7 @@ PYVERIFY
         invite_url="$("${e2e_compose[@]}" exec -T web node dist/cli.js invite)"
         "${e2e_compose[@]}" --profile development exec -T dev sh -lc 'set -e; npm ci --dangerously-allow-all-scripts; npx playwright install-deps chromium; npx playwright install chromium; export AKTENPLAN_E2E_INVITATION="$1"; shift; NO_PROXY=aktenplan.test,localhost,127.0.0.1 no_proxy=aktenplan.test,localhost,127.0.0.1 APP_URL=https://aktenplan.test:8443 npm run test:e2e -- "$@"' aktenplan-e2e "$invite_url" "$@" ;;
 
-      sync|invite|users|backup) "${compose[@]}" exec web node dist/cli.js "$command_name" "$@" ;;
+      sync|invite|users|signed-url|backup) "${compose[@]}" exec web node dist/cli.js "$command_name" "$@" ;;
       restore)
         [[ $# -eq 1 ]] || { echo "Benutzung: ./aktenplan restore NAME.tar.gz.age" >&2; exit 2; }
         "${compose[@]}" stop web
@@ -118,9 +118,10 @@ PYVERIFY
       build) "${prod_compose[@]}" build ;;
       status) "${prod_compose[@]}" ps ;;
       logs) "${prod_compose[@]}" logs -f --tail=100 "${1:-web}" ;;
+      signed-url) "${prod_compose[@]}" exec web node dist/cli.js signed-url ;;
       down) "${prod_compose[@]}" down ;;
       *) echo "Verwendung: ./aktenplan prod {install|update|build|status|logs|down}" >&2; exit 2 ;;
     esac
     ;;
-  *) echo "Verwendung: ./aktenplan {bootstrap|up|down|restart|status|logs|sync|invite|users|backup|restore|npm|test|lint|check|prod ...}" >&2; exit 2 ;;
+  *) echo "Verwendung: ./aktenplan {bootstrap|up|down|restart|status|logs|sync|invite|users|signed-url|backup|restore|npm|test|lint|check|prod ...}" >&2; exit 2 ;;
 esac

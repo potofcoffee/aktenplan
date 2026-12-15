@@ -5,8 +5,17 @@ import { createInvitation } from './security/auth.js';
 import { openDatabase } from './security/database.js';
 import { withSyncLock } from './security/sync-lock.js';
 import { createEncryptedBackup, restoreEncryptedBackup } from './ops/backup.js';
+import { createSignedExportSignature } from './security/signed-export.js';
 
 const [command, ...args] = process.argv.slice(2);
+if (command === 'signed-url') {
+  const url = new URL('/aktenplan.yaml', config.APP_URL);
+  url.searchParams.set('signature', createSignedExportSignature(config.APP_SECRET));
+  await new Promise<void>((resolve, reject) => {
+    process.stdout.write(`${url.toString()}\n`, (error) => (error ? reject(error) : resolve()));
+  });
+  process.exit(0);
+}
 const database = await openDatabase(config.DATA_DIR);
 let databaseOpen = true;
 
@@ -115,7 +124,7 @@ try {
       break;
     }
     default:
-      throw new Error('Benutzung: ./aktenplan {sync|invite|users|backup|restore}');
+      throw new Error('Benutzung: ./aktenplan {signed-url|sync|invite|users|backup|restore}');
   }
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : 'Befehl fehlgeschlagen'}\n`);

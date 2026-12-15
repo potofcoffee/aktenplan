@@ -15,4 +15,10 @@ export interface PlanSnapshot {
   readonly keywordLabels: ReadonlyMap<string, string>;
   readonly commit: string;
   readonly activatedAt: string;
+  readonly sourceFiles: readonly SourceYamlFile[];
+}
+
+export interface SourceYamlFile {
+  readonly path: string;
+  readonly document: Readonly<Record<string, unknown>>;
 }

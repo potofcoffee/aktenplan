@@ -6,6 +6,7 @@ import type { AppConfig } from '../config/env.js';
 import { getUserSession, registerAuthRoutes } from '../security/auth.js';
 import type { PlanService } from '../data/index.js';
 import type { PlanNode } from '../data/types.js';
+import { serializeYamlExport, verifySignedExportSignature } from '../security/signed-export.js';
 
 const escapeHtml = (value: string): string =>
   value.replace(
@@ -63,6 +64,24 @@ export function registerRoutes(
   getPlan: () => PlanService | null,
 ): void {
   registerAuthRoutes(app, database, config);
+  app.get<{ Querystring: { signature?: string } }>('/aktenplan.yaml', async (request, reply) => {
+    if (!verifySignedExportSignature(request.query.signature, config.APP_SECRET))
+      return reply
+        .code(403)
+        .header('Cache-Control', 'no-store')
+        .send({ fehler: 'Ungültiger Exportlink' });
+    const plan = getPlan();
+    if (!plan)
+      return reply
+        .code(503)
+        .header('Cache-Control', 'no-store')
+        .send({ fehler: 'Datenbestand nicht verfügbar' });
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Content-Disposition', 'attachment; filename="aktenplan.yaml"')
+      .type('application/yaml; charset=utf-8')
+      .send(serializeYamlExport(plan.snapshot));
+  });
   app.get('/bootstrap.min.css', async (_request, reply) => {
     const css = await readFile(path.resolve('public/bootstrap.min.css'));
     return reply

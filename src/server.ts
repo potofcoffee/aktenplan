@@ -24,7 +24,12 @@ import {
 const app = Fastify({
   logger: {
     level: config.NODE_ENV === 'production' ? 'info' : 'debug',
-    redact: ['req.headers.cookie', 'req.headers.authorization', 'req.headers.x-hub-signature-256'],
+    redact: [
+      'req.url',
+      'req.headers.cookie',
+      'req.headers.authorization',
+      'req.headers.x-hub-signature-256',
+    ],
   },
   bodyLimit: 256 * 1024,
   trustProxy: config.NODE_ENV === 'production',

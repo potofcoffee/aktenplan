@@ -81,9 +81,14 @@ export async function loadSnapshot(
   const nodes: PlanNode[] = [];
   const seen = new Set<string>();
   const prefixes = new Set<string>();
+  const sourceFiles: Array<{ path: string; document: Record<string, unknown> }> = [];
 
   for (const file of planFiles) {
     const parsed = planFileSchema.parse(await parseFile(file));
+    sourceFiles.push({
+      path: path.relative(root, file).split(path.sep).join('/'),
+      document: parsed,
+    });
     const prefix = parsed.prefix;
     if (prefixes.has(prefix)) throw new Error(`Doppelter Präfix: ${prefix}`);
     prefixes.add(prefix);
@@ -130,9 +135,10 @@ export async function loadSnapshot(
     }
   }
 
-  const register = registerSchema.parse(
-    await parseFile(path.join(root, 'register', 'einzelakten.yaml')),
-  );
+  const registerFile = 'register/einzelakten.yaml';
+  const registerDocument = await parseFile(path.join(root, registerFile));
+  sourceFiles.push({ path: registerFile, document: registerDocument });
+  const register = registerSchema.parse(registerDocument);
   for (const [code, title] of Object.entries(register.akten)) {
     const parentCode = code.replace(/-\d{3}$/, '');
     const parent = nodes.find((node) => node.code === parentCode);
@@ -143,9 +149,10 @@ export async function loadSnapshot(
     addNode(nodes, seen, code, title, 'file', parent.prefix, parentCode);
   }
 
-  const keywordFile = keywordsSchema.parse(
-    await parseFile(path.join(root, 'register', 'stichwoerter.yaml')),
-  );
+  const keywordPath = 'register/stichwoerter.yaml';
+  const keywordDocument = await parseFile(path.join(root, keywordPath));
+  sourceFiles.push({ path: keywordPath, document: keywordDocument });
+  const keywordFile = keywordsSchema.parse(keywordDocument);
   const keywordMap = new Map<string, string[]>();
   const keywordLabels = new Map<string, string>();
   for (const [keyword, codes] of Object.entries(keywordFile.stichwoerter)) {
@@ -174,6 +181,9 @@ export async function loadSnapshot(
     keywordLabels,
     commit,
     activatedAt,
+    sourceFiles: Object.freeze(
+      sourceFiles.map((file) => Object.freeze({ ...file, document: Object.freeze(file.document) })),
+    ),
   });
 }
 
