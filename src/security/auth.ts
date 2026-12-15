@@ -588,6 +588,7 @@ export function registerOAuthInteractionRoutes(
       return reply.code(400).send('Ungültiger Autorisierungsvorgang.');
     const prompt = details.prompt.name;
     if (prompt === 'login') {
+      reply.hijack();
       await provider.interactionFinished(
         request.raw,
         reply.raw,
@@ -602,7 +603,7 @@ export function registerOAuthInteractionRoutes(
         },
         { mergeWithLastSubmission: false },
       );
-      return reply;
+      return;
     }
     const rawClientId: unknown = details.params['client_id'];
     const clientId = typeof rawClientId === 'string' ? rawClientId : '';
@@ -631,13 +632,14 @@ export function registerOAuthInteractionRoutes(
       )
         return reply.code(400).send('Ungültige Autorisierungsentscheidung.');
       if (request.body.entscheidung === 'ablehnen') {
+        reply.hijack();
         await provider.interactionFinished(
           request.raw,
           reply.raw,
           { error: 'access_denied', error_description: 'Zugriff wurde abgelehnt.' },
           { mergeWithLastSubmission: false },
         );
-        return reply;
+        return;
       }
       const rawClientId: unknown = details.params['client_id'];
       const clientId = typeof rawClientId === 'string' ? rawClientId : '';
@@ -693,13 +695,14 @@ export function registerOAuthInteractionRoutes(
           'INSERT OR REPLACE INTO oauth_grants(id, user_id, client_id, scopes, resource, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL)',
         )
         .run(grantId, user.id, clientId, 'aktenplan.read', selectedResource, now());
+      reply.hijack();
       await provider.interactionFinished(
         request.raw,
         reply.raw,
         { consent: { grantId } },
         { mergeWithLastSubmission: true },
       );
-      return reply;
+      return;
     },
   );
 }

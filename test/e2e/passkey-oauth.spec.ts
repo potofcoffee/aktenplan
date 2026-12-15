@@ -33,7 +33,9 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   page.on('response', (response) => {
     const url = new URL(response.url());
     if (url.pathname.startsWith('/oauth/') || url.pathname.startsWith('/passkey-interaction/'))
-      oauthAntworten.push(`${response.status()} ${url.pathname}`);
+      oauthAntworten.push(
+        `${response.status()} ${url.pathname} → ${response.headers()['location'] ?? '(ohne Location)'}`,
+      );
   });
 
   const authenticatorSession = await page.context().newCDPSession(page);
@@ -118,8 +120,24 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   const client = (await clientRegistration.json()) as { client_id: string };
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const redirectUri = 'http://localhost:49152/callback';
   let callbackLocation = '';
   const callbackServer = createServer((incoming, outgoing) => {
+    const incomingUrl = new URL(incoming.url ?? '/', redirectUri);
+    if (incomingUrl.pathname === '/start') {
+      const target = incomingUrl.searchParams.get('authorize') ?? '';
+      const escapedTarget = target.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+      outgoing.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      outgoing.end(
+        `<main><h1>Synthetischer MCP-Client</h1><a href="${escapedTarget}">Mit Aktenplan verbinden</a></main>`,
+      );
+      return;
+    }
+    if (incomingUrl.pathname !== '/callback') {
+      outgoing.writeHead(404);
+      outgoing.end();
+      return;
+    }
     callbackLocation = incoming.url ?? '';
     outgoing.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     outgoing.end('<p>Autorisierung abgeschlossen.</p>');
@@ -129,7 +147,6 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     callbackServer.once('error', reject);
     callbackServer.listen(49152, '0.0.0.0', resolve);
   });
-  const redirectUri = 'http://localhost:49152/callback';
   const authorize = new URL('/oauth/authorize', 'https://aktenplan.test:8443');
   authorize.searchParams.set('client_id', client.client_id);
   authorize.searchParams.set('response_type', 'code');
@@ -139,11 +156,21 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   authorize.searchParams.set('state', 'synthetischer-csrf-zustand');
   authorize.searchParams.set('code_challenge', challenge);
   authorize.searchParams.set('code_challenge_method', 'S256');
-  await page.goto(authorize.href);
+  await page.goto(`http://localhost:49152/start?authorize=${encodeURIComponent(authorize.href)}`);
+  await page.getByRole('link', { name: 'Mit Aktenplan verbinden' }).click();
+  if (new URL(page.url()).pathname === '/login') {
+    await page.getByRole('button', { name: 'Anmeldung mit Passkey' }).click();
+  }
+  await expect(page.getByRole('heading', { name: 'Zugriff freigeben' })).toBeVisible();
   const consentResponse = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' && response.url().includes('/passkey-interaction/'),
   );
+  const consentDocument = await page.evaluate(() => ({
+    origin: location.origin,
+    href: location.href,
+    sandbox: window.frameElement?.getAttribute('sandbox') ?? null,
+  }));
   await page.getByRole('button', { name: 'Freigeben' }).click();
   await consentResponse;
   try {
@@ -151,6 +178,7 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   } catch (error) {
     throw new Error(
       `OAuth-Callback nicht erreicht. Navigationen: ${browserNavigations.join(' → ')}. ` +
+        `Consent-Dokument: ${JSON.stringify(consentDocument)}. ` +
         `OAuth-Antworten: ${oauthAntworten.join(' | ') || 'keine'}. ` +
         `Fehlgeschlagene Anfragen: ${fehlgeschlageneAnfragen.join(' | ') || 'keine'}.`,
       { cause: error },
