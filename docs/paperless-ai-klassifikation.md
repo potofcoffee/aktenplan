@@ -71,6 +71,10 @@ Bei nur bekanntem Monat und Jahr wird kein Dokumentdatum erfunden; der Lauf ende
 
 Profil 1 benötigt im übermittelten `response_format.json_schema` zwingend `title`, `document_date` und ein Textfeld `Aktenzeichen` in `custom_fields`. Diese Produktentscheidung hält die Fachzuordnung sichtbar und überprüfbar; wenn Paperless-AI das Feld nicht anfordert, antwortet der Dienst mit einem Profilfehler. Feldnamen und Werte werden aus dem Request-Schema gelesen. Numerische Paperless-Feld-IDs sind nicht fest verdrahtet. Erlaubte Enum-Werte werden beachtet, unbekannte optionale Werte nur als zulässiger Leerwert ausgegeben. `language` beschreibt die Dokumentsprache. Wenn `events` im Schema vorhanden ist, liefert der Dienst belegte Termine im geforderten Format oder bei fehlenden Terminen ein leeres Array.
 
+### Korrektur in V3.1.1 (Issue #7)
+
+`minItems` ist keine Zielanzahl: fehlendes `minItems` und `minItems: 0` liefern die geprüften Tags statt einer leeren Liste. Der Adapter übernimmt die Vorschläge des Klassifikators in ihrer Reihenfolge; ein vorhandenes `items.enum` legt nur die Schreibweise fest, während das tatsächliche 4.11.0-Profil mit `items: { type: 'string' }` ohne Enum ebenfalls unterstützt wird. `minItems` und `maxItems` werden geprüft: eine Mindestzahl wird nie durch erfundene Tags erfüllt, und Personen- oder ACL-Vorschläge werden weder durch Kürzung noch durch fehlende Enum-Werte stillschweigend verworfen. Kann das angeforderte Profil die geprüften Vorschläge nicht darstellen, antwortet der Dienst kontrolliert mit `classification_profile_unavailable` (HTTP 503). `ACL-Freigabe` bleibt in allen Schreibvarianten ausgeschlossen; Besitzerrechte, Workflows und manuelle Freigabe bleiben unberührt. Es gibt keine zusätzlichen Modellaufrufe und keine Änderung an der fachlichen Klassifikationspipeline.
+
 Der Dienst hält je Anfrage genau eine `PlanService`-Referenz. Ein gleichzeitig eintreffender Push-Webhook kann einen neuen Stand aktivieren: die laufende Analyse bleibt konsistent, die nächste Anfrage verwendet den neuen Snapshot. Ohne gültigen Snapshot findet keine Modellanfrage statt.
 
 ## Tokenbudgets und Verbrauch

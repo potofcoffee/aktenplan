@@ -95,10 +95,7 @@ export function buildPaperlessValue(
           required.has(field),
         ) ?? emptyValue(raw);
     else if (field === 'tags') {
-      const tags = tagsFor(
-        raw,
-        result.tags.filter((tag) => tag !== 'ACL-Freigabe'),
-      );
+      const tags = tagsFor(raw, result.tags);
       if (tags === null) return null;
       output[field] = tags;
     } else if (field === 'custom_fields') {
@@ -225,18 +222,68 @@ function emptyValue(rule: unknown): unknown {
   return undefined;
 }
 
+/**
+ * Übernimmt die vom Klassifikator bereits validierten Tags. Ein vorhandenes Enum
+ * legt nur die Schreibweise fest; es wird nichts hinzugefügt. Vorschläge, die das
+ * Schema nicht darstellen kann, machen es inkompatibel statt sie stillschweigend
+ * zu verlieren – insbesondere Personen- und ACL-Tags.
+ */
 function tagsFor(rule: unknown, proposed: readonly string[]): string[] | null {
   if (!isRecord(rule) || rule['type'] !== 'array') return null;
-  const minimum = typeof rule['minItems'] === 'number' ? rule['minItems'] : 0;
-  if (minimum === 0) return [];
-  if (!isRecord(rule['items']) || !Array.isArray(rule['items']['enum'])) return null;
-  const allowed = rule['items']['enum'].filter(
-    (value): value is string => typeof value === 'string',
+  const items = rule['items'];
+  if (!isRecord(items) || !stringType(items['type'])) return null;
+  const minimum = optionalLimit(rule['minItems']);
+  const maximum = optionalLimit(rule['maxItems']);
+  if (minimum === null || maximum === null) return null;
+  const lower = minimum ?? 0;
+  const upper = maximum ?? Number.POSITIVE_INFINITY;
+  if (upper < lower) return null;
+  const allowed = Array.isArray(items['enum'])
+    ? items['enum'].filter((value): value is string => typeof value === 'string')
+    : null;
+  const selected: string[] = [];
+  const seen = new Set<string>();
+  for (const tag of proposed) {
+    if (isAclFreigabe(tag)) continue;
+    let value = tag;
+    if (allowed) {
+      const match = allowed.find((candidate) => tagKey(candidate) === tagKey(tag));
+      if (match === undefined) return null;
+      value = match;
+    }
+    if (isAclFreigabe(value)) continue;
+    const key = tagKey(value);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    selected.push(value);
+  }
+  return selected.length >= lower && selected.length <= upper ? selected : null;
+}
+
+function stringType(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === 'string' ||
+    (Array.isArray(value) && value.some((entry) => entry === 'string'))
   );
-  const supported = new Set(proposed.map((tag) => tag.toLocaleLowerCase('de')));
-  const selected = allowed.filter((tag) => supported.has(tag.toLocaleLowerCase('de')));
-  const maximum = typeof rule['maxItems'] === 'number' ? rule['maxItems'] : allowed.length;
-  return selected.length >= minimum ? selected.slice(0, maximum) : null;
+}
+
+function optionalLimit(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function tagKey(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/gu, '')
+    .toLocaleLowerCase('de')
+    .trim();
+}
+
+/** ACL-Freigabe bleibt in jeder Schreibweise ausgeschlossen. */
+function isAclFreigabe(value: string): boolean {
+  return tagKey(value).replace(/[^\p{L}\p{N}]/gu, '') === 'aclfreigabe';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

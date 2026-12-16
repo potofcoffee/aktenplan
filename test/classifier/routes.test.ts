@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const appConfig = (enabled: boolean): AppConfig =>
+const appConfig = (enabled: boolean, overrides: Record<string, unknown> = {}): AppConfig =>
   ({
     CLASSIFIER_ENABLED: enabled,
     CLASSIFIER_TOKEN: enabled ? token : '',
@@ -25,6 +25,7 @@ const appConfig = (enabled: boolean): AppConfig =>
     CLASSIFIER_MAX_CANDIDATES: 12,
     CLASSIFIER_ARCHIVE_MEMBERS: '["Erika Muster"]',
     CLASSIFIER_ALIASES: '{"Erika Muster":"Muster, Erika"}',
+    ...overrides,
   }) as AppConfig;
 
 function authorization(value = token): { authorization: string } {
@@ -68,6 +69,23 @@ function responseBody(response: { readonly body: string }): TestCompletion {
 
 const contract = paperlessAi411Schema;
 
+// Synthetisches Profil mit aktivierten Tags; Kleinbuchstaben prüfen die
+// Schema-Schreibweise, ACL-Freigabe muss trotz Enum ausgeschlossen bleiben.
+const tagsContract = {
+  ...contract,
+  properties: {
+    ...contract.properties,
+    tags: {
+      type: 'array',
+      items: {
+        type: 'string',
+        enum: ['dienstlich', 'person-emma', 'ACL-Emma', 'ACL-Freigabe'],
+      },
+    },
+  },
+  required: [...contract.required, 'tags'],
+} as const;
+
 const chatBody = {
   model: 'aktenplan-classifier',
   stream: false,
@@ -86,27 +104,26 @@ const chatBody = {
   },
 };
 
-function stubMistral(): ReturnType<typeof vi.fn> {
-  const replies = [
-    {
-      mainConcern: 'Gehaltsmitteilung und Entgeltabrechnung',
-      searchTerms: ['Gehaltsmitteilung', 'Entgelt'],
-      documentType: 'Gehaltsmitteilung',
-      language: 'de',
-      direction: 'incoming',
-      counterparty: 'Beispielwerk',
-      subjects: ['Erika Muster'],
-      issueDate: '2026-06-01',
-      referencePeriod: 'Juni 2026',
-      subject: 'Gehaltsmitteilung Juni 2026',
-      additionalInformation: ['Versicherungsabzüge'],
-      objects: [],
-      privateContext: false,
-      ambiguous: false,
-      events: [],
-    },
-    { candidateId: 'c1', reason: 'Entgeltabrechnung' },
-  ];
+const classifierFacts = {
+  mainConcern: 'Gehaltsmitteilung und Entgeltabrechnung',
+  searchTerms: ['Gehaltsmitteilung', 'Entgelt'],
+  documentType: 'Gehaltsmitteilung',
+  language: 'de',
+  direction: 'incoming',
+  counterparty: 'Beispielwerk',
+  subjects: ['Erika Muster'],
+  issueDate: '2026-06-01',
+  referencePeriod: 'Juni 2026',
+  subject: 'Gehaltsmitteilung Juni 2026',
+  additionalInformation: ['Versicherungsabzüge'],
+  objects: [],
+  privateContext: false,
+  ambiguous: false,
+  events: [],
+};
+
+function stubMistral(facts: Record<string, unknown> = classifierFacts): ReturnType<typeof vi.fn> {
+  const replies = [facts, { candidateId: 'c1', reason: 'Entgeltabrechnung' }];
   let index = 0;
   const fetchMock = vi.fn(() =>
     Promise.resolve(
@@ -229,6 +246,60 @@ describe('OpenAI-kompatible Klassifikationsrouten', () => {
       total_tokens: 300,
     });
     expect(getPlan).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+
+  it('liefert fachlichen Tag, Personen-Tag und genau einen ACL-Vorschlag in der OpenAI-Antwort', async () => {
+    stubMistral({
+      ...classifierFacts,
+      documentType: 'Gehaltsabrechnung',
+      affectedPersons: ['Emma Muster'],
+      jointContext: 'none',
+    });
+    const app = Fastify({ logger: false });
+    registerClassifierRoutes(
+      app,
+      appConfig(true, {
+        CLASSIFIER_PERSONS: JSON.stringify([
+          {
+            id: 'emma',
+            tag: 'Person-Emma',
+            display: 'Muster, Emma',
+            names: ['Emma Muster'],
+            aclTag: 'ACL-Emma',
+          },
+        ]),
+        CLASSIFIER_FAMILY_TAG: 'Person-Familie',
+      }),
+      () => plan,
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      headers: authorization(),
+      payload: {
+        ...chatBody,
+        response_format: {
+          type: 'json_schema',
+          json_schema: { name: 'document_analysis', strict: false, schema: tagsContract },
+        },
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    const envelope = response.json<{ choices: Array<{ message: { content: string } }> }>();
+    const content = JSON.parse(envelope.choices[0]?.message.content ?? '{}') as Record<
+      string,
+      unknown
+    >;
+    expect(content['tags']).toEqual(['dienstlich', 'person-emma', 'ACL-Emma']);
+    expect(content['custom_fields']).toEqual([{ field_name: 'Aktenzeichen', value: 'P64.4' }]);
+    const tags = content['tags'] as string[];
+    expect(tags.filter((tag) => tag.toLocaleLowerCase('de').startsWith('acl-'))).toHaveLength(1);
+    expect(
+      tags.some(
+        (tag) => tag.toLocaleLowerCase('de').replace(/[^\p{L}\p{N}]/gu, '') === 'aclfreigabe',
+      ),
+    ).toBe(false);
     await app.close();
   });
 

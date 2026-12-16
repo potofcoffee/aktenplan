@@ -177,3 +177,106 @@ describe('Vertrag für Paperless-AI', () => {
     expect(wrongKind).toBeNull();
   });
 });
+
+describe('Tag-Adapter V3.1.1 (Issue #7)', () => {
+  const fachlich = 'dienstlich';
+  const person = 'Person-Emma';
+  const acl = 'ACL-Emma';
+  const proposed = [fachlich, person, acl];
+
+  function tagsOf(rule: Record<string, unknown>, suggestions: readonly string[]): string[] | null {
+    const parsed = readDocumentSchema({
+      ...schema,
+      properties: { ...schema.properties, tags: rule },
+    });
+    expect(parsed).not.toBeNull();
+    const value = buildPaperlessValue({ ...result, tags: suggestions }, parsed!);
+    return value === null ? null : (value['tags'] as string[]);
+  }
+
+  function withEnum(extra: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      type: 'array',
+      items: { type: 'string', enum: [fachlich, person, acl, 'ACL-Freigabe'] },
+      ...extra,
+    };
+  }
+
+  it('übernimmt Vorschläge bei minItems 0 und ohne minItems unverändert', () => {
+    expect(tagsOf(withEnum({ minItems: 0 }), proposed)).toEqual(proposed);
+    expect(tagsOf(withEnum(), proposed)).toEqual(proposed);
+    expect(tagsOf({ type: 'array', items: { type: 'string' } }, proposed)).toEqual(proposed);
+  });
+
+  it('unterstützt das echte 4.11.0-String-Array ohne Enum', () => {
+    const rule = { type: 'array', description: 'Thematic tags', items: { type: 'string' } };
+    expect(
+      readDocumentSchema({ ...schema, properties: { ...schema.properties, tags: rule } }),
+    ).not.toBeNull();
+    expect(tagsOf(rule, proposed)).toEqual(proposed);
+    expect(tagsOf(rule, [])).toEqual([]);
+  });
+
+  it('gleicht Groß-/Kleinschreibung ab und behält die Schreibweise des Schemas', () => {
+    const rule = {
+      type: 'array',
+      items: { type: 'string', enum: ['DIENSTLICH', 'person-emma', 'Acl-Emma'] },
+    };
+    expect(tagsOf(rule, proposed)).toEqual(['DIENSTLICH', 'person-emma', 'Acl-Emma']);
+  });
+
+  it('erfindet bei leeren Vorschlägen keine Tags für eine Mindestzahl', () => {
+    expect(tagsOf(withEnum({ minItems: 0 }), [])).toEqual([]);
+    expect(tagsOf(withEnum(), [])).toEqual([]);
+    expect(tagsOf(withEnum({ minItems: 1 }), [])).toBeNull();
+    expect(tagsOf({ type: 'array', minItems: 2, items: { type: 'string' } }, [])).toBeNull();
+  });
+
+  it('prüft maxItems, ohne Personen- oder ACL-Vorschläge stillschweigend zu kürzen', () => {
+    expect(tagsOf(withEnum({ maxItems: 3 }), proposed)).toEqual(proposed);
+    expect(tagsOf(withEnum({ maxItems: 2 }), proposed)).toBeNull();
+    expect(tagsOf(withEnum({ maxItems: 2 }), proposed.slice(0, 2))).toEqual(proposed.slice(0, 2));
+    expect(tagsOf({ type: 'array', maxItems: 1, items: { type: 'string' } }, proposed)).toBeNull();
+    expect(tagsOf(withEnum({ minItems: 2, maxItems: 1 }), proposed)).toBeNull();
+  });
+
+  it('behandelt fehlende erlaubte Personen- oder ACL-Werte als inkompatibles Schema', () => {
+    expect(
+      tagsOf({ type: 'array', items: { type: 'string', enum: [fachlich] } }, proposed),
+    ).toBeNull();
+    expect(
+      tagsOf({ type: 'array', items: { type: 'string', enum: [fachlich, person] } }, proposed),
+    ).toBeNull();
+    expect(
+      tagsOf({ type: 'array', items: { type: 'string', enum: [fachlich, acl] } }, proposed),
+    ).toBeNull();
+  });
+
+  it('schließt ACL-Freigabe in allen Schreibvarianten aus', () => {
+    for (const variant of [
+      'ACL-Freigabe',
+      'acl-freigabe',
+      'ACL FREIGABE',
+      'Acl_Freigabe',
+      'ÁCL-Frëigabe',
+    ]) {
+      expect(tagsOf(withEnum(), [fachlich, variant])).toEqual([fachlich]);
+      expect(
+        tagsOf({ type: 'array', items: { type: 'string', enum: [fachlich, variant] } }, [
+          fachlich,
+          variant,
+        ]),
+      ).toEqual([fachlich]);
+      expect(tagsOf({ type: 'array', items: { type: 'string' } }, [variant])).toEqual([]);
+    }
+  });
+
+  it('lehnt nicht textliche oder ungültige Tag-Schemas weiterhin ab', () => {
+    expect(tagsOf({ type: 'array', items: { type: 'number' } }, proposed)).toBeNull();
+    expect(tagsOf({ type: 'string', items: { type: 'string' } }, proposed)).toBeNull();
+    expect(tagsOf({ type: 'array', minItems: -1, items: { type: 'string' } }, proposed)).toBeNull();
+    expect(
+      tagsOf({ type: 'array', minItems: 1.5, items: { type: 'string' } }, proposed),
+    ).toBeNull();
+  });
+});
