@@ -1,9 +1,9 @@
 import type { PlanService } from '../data/index.js';
 import {
   buildCompactPlanOverview,
+  buildFactsJsonSchema,
   buildSelectionPayload,
   EXTRACTION_SYSTEM_PROMPT,
-  FACTS_JSON_SCHEMA,
   prepareExtractionUserContent,
   SELECTION_JSON_SCHEMA,
   SELECTION_SYSTEM_PROMPT,
@@ -99,7 +99,7 @@ async function classifyDocumentPipeline(
         { role: 'system', content: EXTRACTION_SYSTEM_PROMPT },
         { role: 'user', content: prepared.content },
       ],
-      FACTS_JSON_SCHEMA,
+      buildFactsJsonSchema(plan.snapshot),
       signal,
       1200,
       temperature,
@@ -145,14 +145,20 @@ async function classifyDocumentPipeline(
     archiveFamily: options.archiveFamily ?? '',
   });
   const facts = rawFacts === null ? null : factValidation.facts;
+  const violations =
+    rawFacts === null ? ['Die Modellantwort ist kein gültiges JSON.'] : factValidation.violations;
+  const validationDetail = {
+    valid: facts !== null,
+    violations,
+    schemaDeviations: factValidation.schemaDeviations,
+    normalizations: factValidation.normalizations,
+    discarded: factValidation.discarded,
+  };
   if (trace) trace.normalizationWarnings = [...factValidation.warnings];
   if (!facts) {
-    const violations =
-      rawFacts === null ? ['Die Modellantwort ist kein gültiges JSON.'] : factValidation.violations;
-    if (trace?.modelCalls.at(-1))
-      trace.modelCalls.at(-1)!.validation = { valid: false, violations };
+    if (trace?.modelCalls.at(-1)) trace.modelCalls.at(-1)!.validation = validationDetail;
     if (trace) {
-      trace.factsValidation = { valid: false, violations };
+      trace.factsValidation = validationDetail;
       trace.error = {
         step: 'facts',
         category: rawFacts === null ? 'invalid_model_response' : 'extraction_schema_violation',
@@ -170,11 +176,10 @@ async function classifyDocumentPipeline(
     finishTrace(trace, outcome, totalStarted);
     return outcome;
   }
-  if (trace?.modelCalls.at(-1))
-    trace.modelCalls.at(-1)!.validation = { valid: true, violations: [] };
+  if (trace?.modelCalls.at(-1)) trace.modelCalls.at(-1)!.validation = validationDetail;
   if (trace) {
     trace.facts = facts;
-    trace.factsValidation = { valid: true, violations: [] };
+    trace.factsValidation = validationDetail;
     trace.suggestedGroups = factValidation.suggestedGroups;
   }
   if (facts.ambiguous) {

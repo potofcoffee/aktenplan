@@ -8,7 +8,7 @@ groups:
   P2:
     title: Gesundheit
     subjects:
-      P21: [Gesundheitsunterlagen, Befundberichte]
+      P21: [Medizinische Versorgung, Befundberichte]
   P5:
     title: Sachvermögen und Fahrzeuge
     subjects:

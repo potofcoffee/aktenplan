@@ -149,7 +149,7 @@ async function run(
 describe('Fachliche Überarbeitung der Klassifikationspipeline', () => {
   it('erzeugt die kompakte Übersicht dynamisch ohne Unterpositionen und Stichwörter', () => {
     const overview = buildCompactPlanOverview(plan.snapshot);
-    expect(overview.text).toContain('P21 Gesundheitsunterlagen');
+    expect(overview.text).toContain('P21 Medizinische Versorgung');
     expect(overview.text).not.toContain('P21.1 Befundberichte');
     expect(overview.text).not.toContain('P51.1-001');
     expect(overview.text).not.toContain('Kraftfahrzeugversicherung');
@@ -173,7 +173,9 @@ describe('Fachliche Überarbeitung der Klassifikationspipeline', () => {
     if (result.kind !== 'classified') return;
     expect(result.code).toBe('P21.1');
     expect(trace.search.candidates.some((candidate) => candidate.code === 'P21.1')).toBe(true);
-    expect(trace.search.originCounts.hierarchie).toBeGreaterThan(0);
+    expect(
+      trace.search.candidates.some((candidate) => candidate.origins.includes('hierarchie')),
+    ).toBe(true);
   });
 
   it('klassifiziert einen Fahrzeugmietvertrag trotz Versicherungsbedingungen als Mietfahrzeug', async () => {

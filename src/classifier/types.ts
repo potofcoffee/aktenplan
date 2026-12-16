@@ -65,13 +65,27 @@ export interface EvidenceBreakdown {
 }
 
 export type DiagnosticStatus = 'running' | 'classified' | 'review' | 'technical_error' | 'aborted';
+
+/** Getrennte Ausweisung von Abweichungen, Reparaturen, verworfenen Werten und harten Fehlern. */
+export interface ValidationDetail {
+  readonly valid: boolean;
+  /** Tatsächlich nicht reparierbare Fehler. */
+  readonly violations: readonly string[];
+  /** Ursprüngliche Schemaabweichungen der Modellantwort, die toleriert wurden. */
+  readonly schemaDeviations?: readonly string[];
+  /** Erfolgreich durchgeführte Normalisierungen. */
+  readonly normalizations?: readonly string[];
+  /** Vergeworfene einzelne Werte. */
+  readonly discarded?: readonly string[];
+}
+
 export interface DiagnosticModelCall {
   readonly step: 'facts' | 'selection';
   readonly model: string;
   durationMs: number;
   promptTokens: number;
   completionTokens: number;
-  validation: { valid: boolean; violations: readonly string[] } | null;
+  validation: ValidationDetail | null;
   error: string | null;
   temperature: number | null;
 }
@@ -115,7 +129,7 @@ export interface ClassificationTrace {
   };
   readonly modelCalls: DiagnosticModelCall[];
   facts: DocumentFacts | null;
-  factsValidation: { valid: boolean; violations: readonly string[] } | null;
+  factsValidation: ValidationDetail | null;
   /** Datenschutzgerechte Hinweise auf deterministische Reparaturen. */
   normalizationWarnings: readonly string[];
   suggestedGroups: SuggestedGroupDiagnostics | null;
@@ -135,7 +149,7 @@ export interface ClassificationTrace {
     accepted: boolean;
     acceptedCode: string | null;
     rejectionReasons: readonly string[];
-    validation: { valid: boolean; violations: readonly string[] } | null;
+    validation: ValidationDetail | null;
   } | null;
   readonly validation: { id: string; label: string; passed: boolean | null; detail: string }[];
   readonly skippedRules: string[];

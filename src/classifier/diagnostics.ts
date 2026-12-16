@@ -1,10 +1,27 @@
-import type { ClassificationTrace, DiagnosticCandidate } from './types.js';
+import type { ClassificationTrace, DiagnosticCandidate, ValidationDetail } from './types.js';
 
 export interface DiagnosticExportOptions {
   readonly includeFacts: boolean;
 }
 
 const REDACTED = '[redigiert]';
+
+function sanitizeValidation(
+  detail: ValidationDetail | null,
+  includeFacts: boolean,
+): ValidationDetail | null {
+  if (!detail) return null;
+  if (includeFacts) return detail;
+  const placeholders = (values: readonly string[] | undefined): string[] =>
+    Array.isArray(values) ? values.map(() => REDACTED) : [];
+  return {
+    valid: detail.valid,
+    violations: detail.violations,
+    schemaDeviations: placeholders(detail.schemaDeviations),
+    normalizations: placeholders(detail.normalizations),
+    discarded: placeholders(detail.discarded),
+  };
+}
 
 function codePath(
   candidate: { readonly path?: readonly unknown[] } | null | undefined,
@@ -88,14 +105,16 @@ export function sanitizeDiagnosticTrace(
         durationMs,
         promptTokens,
         completionTokens,
-        validation,
+        validation: sanitizeValidation(validation, includeFacts),
         error,
         temperature,
       }),
     ),
     facts: includeFacts ? trace.facts : undefined,
-    factsValidation: trace.factsValidation,
-    normalizationWarnings: trace.normalizationWarnings,
+    factsValidation: sanitizeValidation(trace.factsValidation, includeFacts),
+    normalizationWarnings: includeFacts
+      ? trace.normalizationWarnings
+      : trace.normalizationWarnings.map(() => REDACTED),
     suggestedGroups: trace.suggestedGroups
       ? {
           proposed: trace.suggestedGroups.proposed,
@@ -133,7 +152,7 @@ export function sanitizeDiagnosticTrace(
           accepted: trace.selection.accepted,
           acceptedCode: trace.selection.acceptedCode,
           rejectionReasons: trace.selection.rejectionReasons,
-          validation: trace.selection.validation,
+          validation: sanitizeValidation(trace.selection.validation, includeFacts),
         }
       : null,
     validation: trace.validation.map((rule) => ({
