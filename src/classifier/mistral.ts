@@ -49,6 +49,11 @@ export class MistralClient implements ModelClient {
     }
     if (!response.ok) {
       if (response.status === 429) throw new Error('Modellkontingent vorübergehend ausgeschöpft.');
+      if (response.status === 401 || response.status === 403)
+        throw new Error('Authentifizierung beim KI-Anbieter fehlgeschlagen.');
+      if (response.status === 408 || response.status === 504)
+        throw new Error('Modellaufruf dauerte zu lange.');
+      if (response.status >= 500) throw new Error('Modell nicht erreichbar.');
       throw new Error('Modellzugang konnte nicht bestätigt werden.');
     }
     const payload = await responseJson(response);
@@ -98,6 +103,11 @@ export class MistralClient implements ModelClient {
     }
     if (!response.ok) {
       if (response.status === 429) throw new Error('Modellkontingent vorübergehend ausgeschöpft.');
+      if (response.status === 401 || response.status === 403)
+        throw new Error('Authentifizierung beim KI-Anbieter fehlgeschlagen.');
+      if (response.status === 408 || response.status === 504)
+        throw new Error('Modellaufruf dauerte zu lange.');
+      if (response.status >= 500) throw new Error('Modell nicht erreichbar.');
       throw new Error('Modellaufruf fehlgeschlagen.');
     }
     const payload = await responseJson(response);

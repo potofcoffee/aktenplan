@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktionieren gemeinsam', async ({
   page,
@@ -57,6 +58,138 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   await page.getByRole('button', { name: 'Passkey einrichten' }).click();
   await expect(page).toHaveURL('https://aktenplan.test:8443/');
   await expect(page.getByRole('heading', { name: 'Aktenplansuche' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Klassifikations-Playground' })).toBeVisible();
+  await page.goto('/klassifikations-playground');
+  await expect(page.getByRole('heading', { name: 'Klassifikations-Playground' })).toBeVisible();
+  await expect(page.getByLabel('OCR-Text')).toBeVisible();
+  let playgroundCalls = 0;
+  await page.route('**/api/classifier-playground/run', async (route) => {
+    playgroundCalls += 1;
+    const code = playgroundCalls === 2 ? 'P13.1' : 'P64.4';
+    const chosen = {
+      id: playgroundCalls === 2 ? 'c2' : 'c1',
+      code,
+      label: '<img src=x onerror=alert(1)>',
+      path: [`${code} Synthetische Position`],
+      keywords: ['synthetisches Stichwort'],
+      evidence: 2,
+      kind: 'subject',
+      searchScore: 4,
+      specificityBonus: 0,
+      rank: 24,
+      matchedKeywords: ['synthetisches Stichwort'],
+      matchedAncestorTerms: [],
+      triggeredBy: ['Synthetische Suchanfrage'],
+      offered: true,
+      excludedReason: null,
+    };
+    await route.fulfill({
+      json: {
+        runs: [
+          {
+            result: {
+              kind: 'classified',
+              code,
+              title: `${code}_20260601 Synthetischer Betreff`,
+              documentDate: '2026-06-01',
+              correspondent: null,
+              documentType: 'Synthetischer Beleg',
+              tags: [],
+              customFields: [{ field_name: 'Aktenzeichen', value: code }],
+            },
+            expectedMatch: code === 'P64.4',
+            trace: {
+              version: 1,
+              status: 'classified',
+              snapshotCommit: 'synthetic-e2e-commit',
+              model: 'synthetic-e2e-model',
+              durationMs: 42,
+              startedAt: '2026-06-01T00:00:00.000Z',
+              input: {
+                ocrCharacters: 40,
+                instructionCharacters: 0,
+                estimatedInputTokens: 10,
+                truncations: [],
+                referenceDate: '2026-06-01',
+              },
+              modelCalls: [
+                {
+                  step: 'facts',
+                  model: 'synthetic-e2e-model',
+                  durationMs: 20,
+                  promptTokens: 10,
+                  completionTokens: 4,
+                  validation: { valid: true, violations: [] },
+                  error: null,
+                },
+                {
+                  step: 'selection',
+                  model: 'synthetic-e2e-model',
+                  durationMs: 22,
+                  promptTokens: 8,
+                  completionTokens: 3,
+                  validation: { valid: true, violations: [] },
+                  error: null,
+                },
+              ],
+              facts: {
+                mainConcern: 'synthetischer Vorgang',
+                searchTerms: ['synthetisches Stichwort'],
+                subjects: ['Synthetische Person'],
+              },
+              factsValidation: { valid: true, violations: [] },
+              search: { queries: ['Synthetische Suchanfrage'], candidates: [chosen], filtered: [] },
+              selection: {
+                offered: [chosen],
+                candidateId: chosen.id,
+                code,
+                reason: 'Synthetische Begründung',
+                validation: { valid: true, violations: [] },
+              },
+              validation: [
+                {
+                  id: 'snapshot-existence',
+                  label: 'Existenz im Snapshot',
+                  passed: true,
+                  detail: code,
+                },
+              ],
+              skippedRules: [],
+              error: null,
+              expected: { code: 'P64.4', matches: code === 'P64.4' },
+              outcome: { kind: 'classified', code, facts: { subjects: ['Synthetische Person'] } },
+            },
+          },
+        ],
+      },
+    });
+  });
+  await page.getByLabel('UTF-8-Textdatei').setInputFiles({
+    name: 'synthetisch.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Synthetischer UTF-8-Text: äöü'),
+  });
+  await expect(page.getByLabel('OCR-Text')).toHaveValue('Synthetischer UTF-8-Text: äöü');
+  await page.getByLabel('OCR-Text').fill('Synthetischer Browser-Testinhalt');
+  await page.getByLabel('Erwartetes Aktenzeichen (optional)').fill('P64.4');
+  await page.getByLabel('Dreimal sequenziell ausführen').check();
+  await page.getByRole('button', { name: 'Klassifikation ausführen' }).click();
+  await expect(page.getByRole('heading', { name: 'Vergleich der Wiederholungen' })).toBeVisible();
+  await expect(page.getByText('Lauf 3: Klassifiziert')).toBeVisible();
+  expect(playgroundCalls).toBe(3);
+  await expect(page.locator('#results img')).toHaveCount(0);
+  await page.getByText('Kandidatensuche', { exact: true }).first().click();
+  const resultAxe = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  expect(resultAxe.violations).toEqual([]);
+  const playgroundAxe = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  expect(playgroundAxe.violations).toEqual([]);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByLabel('OCR-Text')).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   await page.goto('/konto');
   await expect(page.locator('[data-credential-id]')).toHaveCount(1);

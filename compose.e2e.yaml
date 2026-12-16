@@ -33,6 +33,10 @@ services:
       AKTENPLAN_REPOSITORY: ''
       AKTENPLAN_REPOSITORY_ID: ''
       AKTENPLAN_WEBHOOK_ENABLED: 'false'
+      CLASSIFIER_ENABLED: 'true'
+      CLASSIFIER_TOKEN: synthetic-e2e-classifier-token-with-at-least-32-characters
+      MISTRAL_API_KEY: synthetic-e2e-key
+      CLASSIFIER_MODEL: synthetic-e2e-model
       WEBAUTHN_RP_ID: aktenplan.test
       WEBAUTHN_ORIGIN: https://aktenplan.test:8443
   e2e-proxy:

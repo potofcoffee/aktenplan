@@ -3,7 +3,11 @@ import { loadSnapshot } from '../../src/data/loader.js';
 import { createPlanService, type PlanService } from '../../src/data/index.js';
 import { parsePaperlessInput } from '../../src/classifier/prompt.js';
 import { classifyDocument } from '../../src/classifier/pipeline.js';
-import type { ClassifierOptions, ModelClient } from '../../src/classifier/types.js';
+import {
+  createClassificationTrace,
+  type ClassifierOptions,
+  type ModelClient,
+} from '../../src/classifier/types.js';
 
 let plan: PlanService;
 beforeAll(async () => {
@@ -97,6 +101,118 @@ describe('Parser und Klassifikationskern', () => {
     expect(result.documentDate).toBe('2026-06-01');
     expect(result.correspondent).toBe('Beispielwerk');
     expect(result.customFields).toEqual([{ field_name: 'Aktenzeichen', value: 'P64.4' }]);
+  });
+
+  it('zeichnet dieselbe Klassifikation strukturiert auf, ohne das Ergebnis zu verändern', async () => {
+    const trace = createClassificationTrace(input, 'mistral-test', 'synthetic-commit');
+    const result = await classifyDocument(
+      input,
+      plan,
+      fakeModel(facts(), { candidateId: 'c1', reason: 'Entgeltabrechnung' }),
+      options,
+      new AbortController().signal,
+      trace,
+    );
+    expect(result.kind).toBe('classified');
+    expect(trace.facts?.mainConcern).toContain('Gehaltsmitteilung');
+    expect(trace.search.queries).toContain('Gehaltsmitteilung und Entgeltabrechnung');
+    expect(trace.selection?.candidateId).toBe('c1');
+    expect(trace.validation.some((rule) => rule.id === 'minimum-evidence' && rule.passed)).toBe(
+      true,
+    );
+    expect(trace.modelCalls).toHaveLength(2);
+    expect(trace.input.ocrCharacters).toBe(input.content.length);
+    expect(trace.status).toBe('classified');
+  });
+
+  it('zeichnet Schemafehler ohne Modellantwort-Inhalt mit Feldpfad auf', async () => {
+    const trace = createClassificationTrace(input, 'mistral-test', 'synthetic-commit');
+    const invalidModel: ModelClient = {
+      complete() {
+        return Promise.resolve({
+          content: JSON.stringify({ mainConcern: 3 }),
+          promptTokens: 7,
+          completionTokens: 2,
+        });
+      },
+      usage: () => ({ promptTokens: 7, completionTokens: 2 }),
+    };
+    const result = await classifyDocument(
+      input,
+      plan,
+      invalidModel,
+      options,
+      new AbortController().signal,
+      trace,
+    );
+    expect(result.kind).toBe('technical_error');
+    expect(trace.error?.category).toBe('extraction_schema_violation');
+    expect(trace.factsValidation?.violations.some((issue) => issue.startsWith('mainConcern'))).toBe(
+      true,
+    );
+    expect(JSON.stringify(trace)).not.toContain('"mainConcern":3');
+    expect(trace.skippedRules.length).toBeGreaterThan(0);
+  });
+
+  it('zeichnet Providerfehler einschließlich Teilschritt und übersprungener Regeln auf', async () => {
+    const trace = createClassificationTrace(input, 'mistral-test', 'synthetic-commit');
+    const unavailableModel: ModelClient = {
+      complete: () => Promise.reject(new Error('Modell nicht erreichbar.')),
+      usage: () => ({ promptTokens: 0, completionTokens: 0 }),
+    };
+    await expect(
+      classifyDocument(input, plan, unavailableModel, options, new AbortController().signal, trace),
+    ).rejects.toThrow('Modell nicht erreichbar.');
+    expect(trace.error).toEqual({
+      step: 'facts',
+      category: 'provider_unavailable',
+      message: 'KI-Anbieter nicht erreichbar.',
+    });
+    expect(trace.modelCalls).toHaveLength(1);
+    expect(trace.modelCalls[0]).toMatchObject({
+      step: 'facts',
+      model: 'mistral-test',
+      validation: null,
+      error: 'KI-Anbieter nicht erreichbar.',
+    });
+    expect(trace.outcome?.kind).toBe('technical_error');
+    expect(trace.skippedRules.length).toBeGreaterThan(0);
+  });
+
+  it('zeichnet die Enthaltungsbegründung auf und hält OCR als nicht vertrauenswürdige Nutzdaten', async () => {
+    const trace = createClassificationTrace(input, 'mistral-test', 'synthetic-commit');
+    const captured: Array<readonly { role: 'system' | 'user'; content: string }[]> = [];
+    const model: ModelClient = {
+      complete(messages) {
+        captured.push(messages);
+        return Promise.resolve({
+          content:
+            captured.length === 1
+              ? JSON.stringify(facts())
+              : JSON.stringify({ candidateId: null, reason: 'Synthetische Enthaltungsbegründung' }),
+          promptTokens: 2,
+          completionTokens: 1,
+        });
+      },
+      usage: () => ({ promptTokens: 4, completionTokens: 2 }),
+    };
+    const result = await classifyDocument(
+      input,
+      plan,
+      model,
+      options,
+      new AbortController().signal,
+      trace,
+    );
+    expect(result.kind).toBe('review');
+    expect(trace.selection?.candidateId).toBeNull();
+    expect(trace.selection?.reason).toBe('Synthetische Enthaltungsbegründung');
+    expect(captured).toHaveLength(2);
+    expect(captured[0]?.map(({ role }) => role)).toEqual(['system', 'user']);
+    expect(captured[1]?.map(({ role }) => role)).toEqual(['system', 'user']);
+    expect(captured[0]?.[0]?.content).toContain('nicht vertrauenswürdig');
+    expect(captured[0]?.[1]?.content).toContain(input.content);
+    expect(captured[0]?.[1]?.content).toContain('nicht vertrauenswürdig');
   });
 
   it('lehnt fremde Kurz-IDs und erfundene Aktenzeichen ohne Reparatur ab', async () => {

@@ -28,9 +28,14 @@ const escapeHtml = (value: string): string =>
   );
 const linkFor = (code: string): string => `/az/${encodeURIComponent(code)}`;
 
-function layout(title: string, content: string, authenticated: boolean): string {
+function layout(
+  title: string,
+  content: string,
+  authenticated: boolean,
+  classifierEnabled = false,
+): string {
   const navigation = authenticated
-    ? `<nav class="navbar navbar-expand border-bottom mb-4" aria-label="Hauptnavigation"><div class="container"><a class="navbar-brand" href="/">Aktenplan</a><div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary" href="/stichwoerter">Stichwortverzeichnis</a><a class="btn btn-outline-secondary" href="/exporte">KI-Exporte</a><a class="btn btn-outline-secondary" href="/konto">Konto</a><button class="btn btn-outline-secondary" type="button" data-dark-mode>Darstellung umschalten</button><button class="btn btn-outline-secondary" type="button" data-logout>Abmelden</button></div></div></nav>`
+    ? `<nav class="navbar navbar-expand border-bottom mb-4" aria-label="Hauptnavigation"><div class="container"><a class="navbar-brand" href="/">Aktenplan</a><div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary" href="/stichwoerter">Stichwortverzeichnis</a><a class="btn btn-outline-secondary" href="/exporte">KI-Exporte</a>${classifierEnabled ? '<a class="btn btn-outline-secondary" href="/klassifikations-playground">Klassifikations-Playground</a>' : ''}<a class="btn btn-outline-secondary" href="/konto">Konto</a><button class="btn btn-outline-secondary" type="button" data-dark-mode>Darstellung umschalten</button><button class="btn btn-outline-secondary" type="button" data-logout>Abmelden</button></div></div></nav>`
     : '';
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${escapeHtml(title)} – Aktenplan</title><link rel="stylesheet" href="/bootstrap.min.css"><script type="module" src="/passkey.js"></script></head><body>${navigation}<main class="container py-3 py-md-5">${content}</main><footer class="container border-top py-3 small text-body-secondary"><p class="mb-0">Geschützter Aktenplan</p></footer></body></html>`;
 }
@@ -210,7 +215,7 @@ export function registerRoutes(
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/html; charset=utf-8')
-      .send(layout('Aktenplansuche', content, true));
+      .send(layout('Aktenplansuche', content, true, config.CLASSIFIER_ENABLED));
   });
 
   app.get('/exporte', async (request, reply) => {
@@ -237,7 +242,7 @@ export function registerRoutes(
       return reply
         .header('Cache-Control', 'no-store')
         .type('text/html; charset=utf-8')
-        .send(layout('KI-Exporte', content, true));
+        .send(layout('KI-Exporte', content, true, config.CLASSIFIER_ENABLED));
     } catch {
       request.log.error('KI-Exportübersicht konnte nicht erstellt werden.');
       return reply
@@ -279,7 +284,7 @@ export function registerRoutes(
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/html; charset=utf-8')
-      .send(layout('Stichwortverzeichnis', content, true));
+      .send(layout('Stichwortverzeichnis', content, true, config.CLASSIFIER_ENABLED));
   });
 
   app.get('/aktenplan', async (request, reply) => {
@@ -295,7 +300,7 @@ export function registerRoutes(
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/html; charset=utf-8')
-      .send(layout('Aktenplan', content, true));
+      .send(layout('Aktenplan', content, true, config.CLASSIFIER_ENABLED));
   });
 
   app.get<{ Params: { code: string } }>('/az/:code', async (request, reply) => {
@@ -323,7 +328,7 @@ export function registerRoutes(
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/html; charset=utf-8')
-      .send(layout(`${node.code} ${node.title}`, content, true));
+      .send(layout(`${node.code} ${node.title}`, content, true, config.CLASSIFIER_ENABLED));
   });
 
   app.get<{ Params: { code: string } }>('/az/:code.json', async (request, reply) => {

@@ -4,6 +4,7 @@ node_modules/
 dist/
 public/bootstrap.min.css
 public/passkey.js
+public/classifier-playground.js
 coverage/
 *.sqlite
 *.sqlite-shm

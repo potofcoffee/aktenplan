@@ -1,4 +1,5 @@
 import type { PlanService } from '../data/index.js';
+import type { PaperlessDocumentInput } from './prompt.js';
 
 export interface DocumentFacts {
   readonly mainConcern: string;
@@ -32,6 +33,97 @@ export interface ClassificationCandidate {
   readonly path: readonly string[];
   readonly keywords: readonly string[];
   readonly evidence: number;
+}
+
+export type DiagnosticStatus = 'running' | 'classified' | 'review' | 'technical_error' | 'aborted';
+export interface DiagnosticModelCall {
+  readonly step: 'facts' | 'selection';
+  readonly model: string;
+  durationMs: number;
+  promptTokens: number;
+  completionTokens: number;
+  validation: { valid: boolean; violations: readonly string[] } | null;
+  error: string | null;
+}
+export interface DiagnosticCandidate extends ClassificationCandidate {
+  readonly kind: 'group' | 'subject' | 'subsubject' | 'file';
+  readonly searchScore: number;
+  readonly specificityBonus: number;
+  readonly rank: number;
+  readonly matchedKeywords: readonly string[];
+  readonly matchedAncestorTerms: readonly string[];
+  readonly triggeredBy: readonly string[];
+  readonly offered: boolean;
+  readonly excludedReason: string | null;
+}
+export interface ClassificationTrace {
+  readonly version: 1;
+  readonly model: string;
+  readonly snapshotCommit: string;
+  readonly startedAt: string;
+  readonly input: {
+    ocrCharacters: number;
+    instructionCharacters: number;
+    estimatedInputTokens: number;
+    truncations: string[];
+    referenceDate: string;
+  };
+  readonly modelCalls: DiagnosticModelCall[];
+  facts: DocumentFacts | null;
+  factsValidation: { valid: boolean; violations: readonly string[] } | null;
+  readonly search: {
+    queries: string[];
+    candidates: DiagnosticCandidate[];
+    filtered: { code: string; query: string; reason: string }[];
+  };
+  selection: {
+    offered: readonly ClassificationCandidate[];
+    candidateId: string | null;
+    code: string | null;
+    reason: string | null;
+    validation: { valid: boolean; violations: readonly string[] } | null;
+  } | null;
+  readonly validation: { id: string; label: string; passed: boolean | null; detail: string }[];
+  readonly skippedRules: string[];
+  expected: { code: string | null; matches: boolean | null };
+  error: { step: string; category: string; message: string } | null;
+  durationMs: number;
+  status: DiagnosticStatus;
+  outcome: ClassificationResult | null;
+}
+
+export function createClassificationTrace(
+  input: PaperlessDocumentInput,
+  model: string,
+  snapshotCommit: string,
+): ClassificationTrace {
+  return {
+    version: 1,
+    model,
+    snapshotCommit,
+    startedAt: new Date().toISOString(),
+    input: {
+      ocrCharacters: input.content.length,
+      instructionCharacters: input.paperlessInstructions.length,
+      estimatedInputTokens: Math.ceil(
+        (input.content.length + input.paperlessInstructions.length) / 4,
+      ),
+      truncations: [],
+      referenceDate: input.today,
+    },
+    modelCalls: [],
+    facts: null,
+    factsValidation: null,
+    search: { queries: [], candidates: [], filtered: [] },
+    selection: null,
+    validation: [],
+    skippedRules: [],
+    expected: { code: null, matches: null },
+    error: null,
+    durationMs: 0,
+    status: 'running',
+    outcome: null,
+  };
 }
 
 export type ClassificationResult =

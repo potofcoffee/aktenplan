@@ -1,0 +1,18 @@
+version: '0.1'
+stichwoerter:
+  Gehaltsmitteilung: [P64.4]
+  Entgeltabrechnung: [P64.4]
+  Lohnsteuer: [P64.4]
+  Mietvertrag: [P55.2]
+  Transporter: [P55.2]
+  Schadensbericht: [P55.2]
+  Mietfahrzeug: [P55.2]
+  Ärztlicher Befund: [P21.1]
+  Befundbericht: [P21.1]
+  Kindergeldnachweis: [P13.1]
+  Leistungsnachweis: [P13.1]
+  Fahrzeugleasing: [P51.1]
+  Leasingvertrag: [P51.1]
+  Kostenerstattung: [P64.4]
+  privater Erstattungsbeleg: [P64.4]
+  Fahrzeugbestellung: [P51.1-001]

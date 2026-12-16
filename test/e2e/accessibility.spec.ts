@@ -18,6 +18,7 @@ test('anonyme Anfragen erreichen keine Fachinhalte oder Exporte', async ({ reque
     '/',
     '/stichwoerter',
     '/konto',
+    '/klassifikations-playground',
     '/aktenplan',
     '/aktenplan.json',
     '/aktenplan.md',

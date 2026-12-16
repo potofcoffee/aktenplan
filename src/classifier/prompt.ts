@@ -113,8 +113,22 @@ export function parsePaperlessInput(
 }
 
 export function validateExtractedFacts(value: unknown): ExtractedFacts | null {
+  return validateExtractedFactsDetailed(value).facts;
+}
+
+export function validateExtractedFactsDetailed(value: unknown): {
+  readonly facts: ExtractedFacts | null;
+  readonly violations: readonly string[];
+} {
   const parsed = factsSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
+  return parsed.success
+    ? { facts: parsed.data, violations: [] }
+    : {
+        facts: null,
+        violations: parsed.error.issues.map(
+          (issue) => `${issue.path.join('.') || 'Antwort'}: ${issue.message}`,
+        ),
+      };
 }
 
 export function validDate(value: string): boolean {

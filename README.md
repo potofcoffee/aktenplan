@@ -22,9 +22,11 @@ Das Portal bleibt bis zur Einrichtung eines initialen Administrationskontos und 
 
 Etiketten (63,5 × 38,1 mm) und Ordnerrücken (60 × 297 mm) lassen sich aus einer geschützten Detailansicht öffnen und direkt über den Browser drucken. Vor dem Druck den Dialog auf 100 % Skalierung stellen; die tatsächliche Ausgabe hängt vom Druckertreiber und Papier ab.
 
-Der aktuelle Prüfstand: `./aktenplan check` besteht mit 64 Unit-Tests. `./aktenplan e2e` besteht vier von fünf Browserprüfungen einschließlich axe, anonymem Zugriffsschutz, Druckschutz und OAuth-Discovery; der kombinierte Passkey-OAuth-Lauf erreicht den Callback nach dem Consent nicht. `./aktenplan npm audit --audit-level=high` meldet keine Schwachstellen, und `./aktenplan prod build` erstellt das Image. Externe ChatGPT-/Codex-Tests, ein echter GitHub-Push-Webhook und die produktive Reverse-Proxy-/HTTPS-Abnahme stehen ebenfalls aus. Details stehen in [CHANGELOG.md](CHANGELOG.md), [Implementierungsplan](docs/implementierung.md) und [Benutzung](docs/benutzung.md).
+Der zuletzt ausgeführte Vollcheck besteht mit 82 Unit-Tests. `./aktenplan e2e` besteht vier von fünf Browserprüfungen; auch der Playground wurde im Passkey-Lauf auf axe und mobile Darstellung geprüft. Der bestehende OAuth-Ende-zu-Ende-Lauf erreicht weiterhin den Callback nach dem Consent nicht. Externe ChatGPT-/Codex-Tests, ein echter GitHub-Push-Webhook und die produktive Reverse-Proxy-/HTTPS-Abnahme stehen ebenfalls aus. Details stehen in [CHANGELOG.md](CHANGELOG.md), [Implementierungsplan](docs/implementierung.md) und [Benutzung](docs/benutzung.md).
 
 Optional kann die App als eng begrenzter Paperless-AI-Klassifikationsanbieter laufen. Die Funktion ist standardmäßig deaktiviert. Einrichtung, Datenschutzgrenzen, Tests und kontrollierter Praxistest stehen in [Paperless-AI-Klassifikation](docs/paperless-ai-klassifikation.md).
+
+Bei aktiviertem Klassifikationsdienst steht angemeldeten Benutzerinnen und Benutzern außerdem der **Klassifikations-Playground** zur Verfügung. Er zeigt denselben Verarbeitungspfad wie der Paperless-AI-Endpunkt, wiederholt Tests sequenziell und erstellt redigierte Diagnoseexporte. Der OCR-Text wird für den Lauf an den konfigurierten KI-Anbieter übertragen; Details zu Export und Datenschutz stehen in der [Klassifikationsdokumentation](docs/paperless-ai-klassifikation.md).
 
 ## Lizenz
 

@@ -1,0 +1,20 @@
+version: '0.1'
+prefix: P
+groups:
+  P1:
+    title: Familie und Kinder
+    subjects:
+      P13: [Leistungen, Kindergeld]
+  P2:
+    title: Gesundheit
+    subjects:
+      P21: [Gesundheitsunterlagen, Befundberichte]
+  P5:
+    title: Sachvermögen und Fahrzeuge
+    subjects:
+      P51: [Fahrzeuge, Leasingverträge]
+      P55: [Transportleistungen, Verkehrsangelegenheiten, Mietfahrzeuge]
+  P6:
+    title: Personal
+    subjects:
+      P64: [Personalangelegenheiten, Beschäftigung, Dienstrecht, IT-Projekte, Entgelt und Bezüge]
