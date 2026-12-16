@@ -20,7 +20,7 @@ const selectionSchema: Record<string, unknown> = {
   required: ['candidateId', 'reason'],
   properties: { candidateId: { type: ['string', 'null'] }, reason: { type: 'string' } },
 };
-const selectionPrompt = `Wähle höchstens eine Kandidaten-ID, die das belegte Hauptanliegen des Dokuments sachlich abbildet. Ein existierender Code allein ist kein Beleg. Kein Treffer, Widerspruch, unklarer Gegenstand oder private persönliche Ablage bedeutet candidateId=null. Wähle nie anhand eines einzelnen allgemeinen Wortes wie Rechnung oder eines Versicherernamens. Kandidaten-IDs sind ausschließlich Auswahlmarken und keine Aktenzeichen. Antworte mit der vorgegebenen Struktur.`;
+const selectionPrompt = `Wähle höchstens eine Kandidaten-ID, die das belegte Hauptanliegen des Dokuments sachlich abbildet. Ein existierender Code allein ist kein Beleg. Berücksichtige privateContext als fachliches Merkmal bei der Auswahl; privater Kontext ist für sich allein kein Ablehnungsgrund. Wähle candidateId=null bei fehlendem Treffer, Widerspruch oder unklarem Gegenstand. Wähle nie anhand eines einzelnen allgemeinen Wortes wie Rechnung oder eines Versicherernamens. Kandidaten-IDs sind ausschließlich Auswahlmarken und keine Aktenzeichen. Antworte mit der vorgegebenen Struktur.`;
 const genericTerms = new Set([
   'rechnung',
   'beleg',
@@ -187,10 +187,6 @@ export async function classifyDocument(
       message: 'Die Dokumentanalyse konnte nicht ausgewertet werden.',
     };
   if (facts.ambiguous) return review('Das Hauptanliegen des Dokuments ist nicht eindeutig.');
-  if (facts.privateContext)
-    return review(
-      'Das Dokument betrifft private persönliche Unterlagen und benötigt eine manuelle Ablageentscheidung.',
-    );
   if (!facts.issueDate || !validDate(facts.issueDate))
     return review('Ein eindeutiges Ausstellungsdatum fehlt.');
   if (!facts.subjects.every((subject) => subject.length > 0))

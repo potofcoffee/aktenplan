@@ -191,7 +191,7 @@ describe('Parser und Klassifikationskern', () => {
     if (result.kind === 'classified') expect(result.code).toBe('P32.1-001');
   });
 
-  it('stellt private Gehaltsunterlagen ohne Teilantwort zur Prüfung zurück', async () => {
+  it('klassifiziert private Gehaltsunterlagen mit privatem Kontext unter P64.4', async () => {
     const result = await classifyDocument(
       input,
       plan,
@@ -199,8 +199,10 @@ describe('Parser und Klassifikationskern', () => {
       options,
       new AbortController().signal,
     );
-    expect(result.kind).toBe('review');
-    if (result.kind === 'review') expect(result.message).toMatch(/private persönliche Unterlagen/u);
+    expect(result.kind).toBe('classified');
+    if (result.kind !== 'classified') return;
+    expect(result.code).toBe('P64.4');
+    expect(result.customFields).toEqual([{ field_name: 'Aktenzeichen', value: 'P64.4' }]);
   });
 
   it('gibt bei ungültigem Ausstellungsdatum keine Teilklassifikation zurück', async () => {
