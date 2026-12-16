@@ -1,0 +1,15 @@
+version: '0.1'
+prefix: P
+groups:
+  P6:
+    title: Personal und Organisation
+    subjects:
+      P64: [Personalangelegenheiten, Beschäftigung, Dienstrecht, IT-Projekte, Entgelt und Bezüge]
+  P3:
+    title: Vermögen
+    subjects:
+      P32: [Sachvermögen, Fahrzeuge]
+  P0:
+    title: Finanzen
+    subjects:
+      P03: [Finanzthemen, Spezifischer Zahlungsverkehr]

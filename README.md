@@ -22,7 +22,9 @@ Das Portal bleibt bis zur Einrichtung eines initialen Administrationskontos und 
 
 Etiketten (63,5 × 38,1 mm) und Ordnerrücken (60 × 297 mm) lassen sich aus einer geschützten Detailansicht öffnen und direkt über den Browser drucken. Vor dem Druck den Dialog auf 100 % Skalierung stellen; die tatsächliche Ausgabe hängt vom Druckertreiber und Papier ab.
 
-Der aktuelle Prüfstand: `./aktenplan check` besteht mit 31 Unit-Tests; vier Browserprüfungen einschließlich axe, anonymer Zugriffssperren, Druckschutz und OAuth-Discovery bestehen. Die vollständige Passkey-OAuth-Browserstrecke bleibt offen: Passkey-Anmeldung und Consent-Seite funktionieren, danach erreicht der Browser den registrierten OAuth-Callback noch nicht. Externe ChatGPT-/Codex-Tests, ein echter GitHub-Push-Webhook und die produktive Reverse-Proxy-/HTTPS-Abnahme stehen ebenfalls aus. Details stehen in [CHANGELOG.md](CHANGELOG.md), [Implementierungsplan](docs/implementierung.md) und [Benutzung](docs/benutzung.md).
+Der aktuelle Prüfstand: `./aktenplan check` besteht mit 64 Unit-Tests. `./aktenplan e2e` besteht vier von fünf Browserprüfungen einschließlich axe, anonymem Zugriffsschutz, Druckschutz und OAuth-Discovery; der kombinierte Passkey-OAuth-Lauf erreicht den Callback nach dem Consent nicht. `./aktenplan npm audit --audit-level=high` meldet keine Schwachstellen, und `./aktenplan prod build` erstellt das Image. Externe ChatGPT-/Codex-Tests, ein echter GitHub-Push-Webhook und die produktive Reverse-Proxy-/HTTPS-Abnahme stehen ebenfalls aus. Details stehen in [CHANGELOG.md](CHANGELOG.md), [Implementierungsplan](docs/implementierung.md) und [Benutzung](docs/benutzung.md).
+
+Optional kann die App als eng begrenzter Paperless-AI-Klassifikationsanbieter laufen. Die Funktion ist standardmäßig deaktiviert. Einrichtung, Datenschutzgrenzen, Tests und kontrollierter Praxistest stehen in [Paperless-AI-Klassifikation](docs/paperless-ai-klassifikation.md).
 
 ## Lizenz
 

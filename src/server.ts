@@ -10,6 +10,7 @@ import { createPlanService, type PlanService } from './data/index.js';
 import type { PlanSnapshot } from './data/types.js';
 import { openDatabase } from './security/database.js';
 import { registerRoutes } from './http/routes.js';
+import { registerClassifierRoutes } from './classifier/routes.js';
 import { validatePushPayload, verifyGithubSignature } from './security/webhook.js';
 import { registerMcpHttp } from './mcp/http.js';
 import { withSyncLock } from './security/sync-lock.js';
@@ -122,6 +123,7 @@ const currentPlan = (): PlanService | null => {
   return activePlan;
 };
 registerRoutes(app, database, config, currentPlan);
+registerClassifierRoutes(app, config, currentPlan);
 registerOAuthInteractionRoutes(app, database, config, oauthProvider);
 registerMcpHttp(app, database, config, currentPlan, oauthProvider);
 

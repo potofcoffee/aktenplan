@@ -23,9 +23,18 @@ Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Sto
 | `WEBAUTHN_RP_NAME`               | angezeigter Passkey-RP-Name                            | `Aktenplan`                    |
 | `WEBAUTHN_RP_ID`                 | Domain des Relying Party                               | `localhost`                    |
 | `WEBAUTHN_ORIGIN`                | exakter Browser-Origin                                 | `http://localhost:8080`        |
+| `CLASSIFIER_ENABLED`             | optionale Paperless-AI-Routen                          | `false`                        |
+| `CLASSIFIER_TOKEN`               | eigener Paperless-Dienstschlüssel                      | leer                           |
+| `MISTRAL_API_KEY`                | Mistral-Upstreamschlüssel                              | leer                           |
+| `CLASSIFIER_MODEL`               | internes Modell                                        | `mistral-small-latest`         |
+| `CLASSIFIER_MAX_CANDIDATES`      | Höchstzahl fachlicher Suchtreffer                      | `12`                           |
+| `CLASSIFIER_ARCHIVE_MEMBERS`     | geschützte JSON-Liste zulässiger Namensbezüge          | `[]`                           |
+| `CLASSIFIER_ALIASES`             | geschütztes JSON-Objekt für Titelnamen                 | `{}`                           |
 
 Der private Deploy Key muss für die Anwendungs-UID `999` lesbar sein. Bei lokalen Bind-Mounts stellt Compose dies über die ergänzende Gruppe `AKTENPLAN_SECRET_GID` her; setze sie auf die Hostgruppe, der die Secret-Datei gehört, und verwende für den privaten Schlüssel Gruppen-Leserecht (`0640`). Der öffentliche `known_hosts`-Inhalt darf `0644` haben.
 
 Das Datenrepository wird über SSH mit dem read-only Deploy Key abgerufen. Der HTTPS-Remote wird nicht unterstützt. Die in `.env.example` enthaltenen Werte `BENUTZER/REPOSITORY` sind durch das tatsächliche `owner/repo` zu ersetzen.
 
 Der private Backup-Schlüssel muss für die Anwendungs-UID `999` lesbar sein, aber darf nicht im Repository oder im Backup-Archiv liegen. Die öffentliche Empfängerkennung darf in `.env` gespeichert werden. Die Laufzeitvalidierung in `src/config/env.ts` ist maßgeblich.
+
+Details zu Einrichtung, Rotation, Tests und Grenzen des optionalen Paperless-AI-Adapters stehen in [Paperless-AI-Klassifikation](../paperless-ai-klassifikation.md).

@@ -10,6 +10,9 @@ Hostseitig werden Docker Engine und das Compose-Plugin benötigt; Node.js muss n
 - `./aktenplan test`: Unit-Tests im Docker-Container ausführen.
 - `./aktenplan check`: Formatierung, Lint, Typprüfung, Unit-Tests und Build ausführen.
 - `./aktenplan e2e`: eine isolierte Docker-Testumgebung mit synthetischen YAML-Daten und HTTPS hochfahren und Playwright-/axe-Tests starten; danach wird die Umgebung entfernt.
+
+Die Paperless-AI-Klassifikation wird mit synthetischen YAML-Snapshots und simulierten Modellantworten getestet. Diese Tests prüfen Vertrag und Fachregeln, nicht die Qualität oder Verfügbarkeit des echten Mistral-Modells. Für den aktuellen Browserprüfstand und die offenen Live-Prüfungen siehe [Paperless-AI-Klassifikation](paperless-ai-klassifikation.md#lokale-abnahme-und-offene-live-prüfungen).
+
 - `./aktenplan npm audit --audit-level=high`: Abhängigkeiten auf bekannte Schwachstellen prüfen.
 - `./aktenplan prod build`: Produktionsimage lokal reproduzierbar bauen.
 

@@ -1,0 +1,7 @@
+version: '0.1'
+stichwoerter:
+  Gehaltsmitteilung: [P64.4]
+  Entgeltabrechnung: [P64.4]
+  IT-Projekt: [P64.3]
+  Fahrzeugreparatur: [P32.1-001]
+  Werkstattrechnung: [P32.1-001]
