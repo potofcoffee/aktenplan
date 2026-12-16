@@ -112,6 +112,43 @@ describe('redigierte Diagnoseexporte', () => {
     expect(extended).toContain('Vertrauliches Detail');
   });
 
+  it('exportiert auch angebotene Kandidaten ohne Diagnosefelder in beiden Modi', () => {
+    const trace = createClassificationTrace(
+      { today: '2026-12-16', fileName: null, content: 'OCR', paperlessInstructions: '' },
+      'synthetic-model',
+      'synthetic-commit',
+    );
+    trace.selection = {
+      offered: [
+        {
+          id: 'c1',
+          code: 'P1.1',
+          label: 'Synthetische Position',
+          path: ['P1 Hauptgruppe', 'P1.1 Synthetische Position'],
+          keywords: ['Begriff'],
+          evidence: 4,
+          origins: ['lexikalisch'],
+        },
+      ],
+      candidateId: 'c1',
+      code: 'P1.1',
+      reason: 'Synthetische Begründung',
+      alternativeId: null,
+      ambiguous: false,
+      accepted: true,
+      acceptedCode: 'P1.1',
+      rejectionReasons: [],
+      validation: null,
+      conflict: null,
+      deviationJustification: null,
+    };
+    for (const includeFacts of [false, true]) {
+      const data = sanitizeDiagnosticTrace(trace, { includeFacts });
+      expect(data['selection']).toMatchObject({ code: 'P1.1', acceptedCode: 'P1.1' });
+      expect(diagnosticMarkdown(data)).toContain('P1.1');
+    }
+  });
+
   it('nimmt Fakten nur im ausdrücklich erweiterten Export auf und rendert Markdown', () => {
     const trace = createClassificationTrace(
       { today: '2026-12-16', fileName: null, content: 'OCR', paperlessInstructions: '' },

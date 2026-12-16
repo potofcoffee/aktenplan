@@ -1,4 +1,9 @@
-import type { ClassificationTrace, DiagnosticCandidate, ValidationDetail } from './types.js';
+import type {
+  ClassificationTrace,
+  DiagnosticCandidate,
+  EvidenceSource,
+  ValidationDetail,
+} from './types.js';
 import { maskIdentifiers } from './redaction.js';
 
 export interface DiagnosticExportOptions {
@@ -38,6 +43,16 @@ function sanitizeValidation(
   };
 }
 
+function strings(value: readonly unknown[] | undefined | null): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string')
+    : [];
+}
+
+function evidenceSources(value: unknown): readonly EvidenceSource[] {
+  return Array.isArray(value) ? (value as readonly EvidenceSource[]) : [];
+}
+
 function codePath(
   candidate: { readonly path?: readonly unknown[] } | null | undefined,
   includeFacts: boolean,
@@ -62,14 +77,14 @@ function sanitizeCandidate(candidate: unknown, includeFacts: boolean): unknown {
       ...item,
       label: masked(item.label),
       classificationHint: item.classificationHint ? masked(item.classificationHint) : null,
-      matchedKeywords: item.matchedKeywords.map(masked),
-      matchedAncestorTerms: item.matchedAncestorTerms.map(masked),
-      matchedTerms: (item.matchedTerms ?? []).map(masked),
-      evidenceSources: (item.evidenceSources ?? []).map((source) => ({
+      matchedKeywords: strings(item.matchedKeywords).map(masked),
+      matchedAncestorTerms: strings(item.matchedAncestorTerms).map(masked),
+      matchedTerms: strings(item.matchedTerms).map(masked),
+      evidenceSources: evidenceSources(item.evidenceSources).map((source) => ({
         ...source,
         term: masked(source.term),
       })),
-      triggeredBy: item.triggeredBy.map(masked),
+      triggeredBy: strings(item.triggeredBy).map(masked),
     };
   return {
     id: item.id,
@@ -79,7 +94,7 @@ function sanitizeCandidate(candidate: unknown, includeFacts: boolean): unknown {
     path: codePath(item, false),
     evidence: item.evidence,
     evidenceParts: item.evidenceParts,
-    evidenceSources: (item.evidenceSources ?? []).map((source, index) => ({
+    evidenceSources: evidenceSources(item.evidenceSources).map((source, index) => ({
       ...source,
       term: `Begriff ${index + 1}`,
     })),
@@ -92,7 +107,7 @@ function sanitizeCandidate(candidate: unknown, includeFacts: boolean): unknown {
     matchedKeywords: [],
     matchedAncestorTerms: [],
     matchedTerms: [],
-    triggeredBy: item.triggeredBy.map((_, index) => `Suchanfrage ${index + 1}`),
+    triggeredBy: strings(item.triggeredBy).map((_, index) => `Suchanfrage ${index + 1}`),
     offered: item.offered,
     excludedReason: item.excludedReason,
   };
