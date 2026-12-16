@@ -16,7 +16,7 @@ Docker Engine mit Compose Plugin und GitHub-Deploy-Key für das Datenrepository.
 
 Die lokale Standardadresse ist `http://localhost:8080`; `HOST_PORT` kann in `.env` auf einen freien Port gesetzt werden. Das Kontrollskript installiert und verwendet Node.js ausschließlich im Docker-Container. Befehlsübersicht: `./aktenplan help`.
 
-Das Portal bleibt bis zur Einrichtung eines initialen Administrationskontos und Einladungszugangs gesperrt. Fachinhalte werden nie anonym ausgeliefert.
+Das Portal bleibt bis zur Einrichtung eines initialen Administrationskontos und Einladungszugangs gesperrt. Fachansichten benötigen einen Passkey. Die beiden KI-Kompaktexporte sind als ausdrücklich freizugebende, dauerhaft signierte Links ohne weitere Anmeldung abrufbar; wer einen solchen Link besitzt, kann den aktuellen Export lesen.
 
 ## Status und Dokumentation
 

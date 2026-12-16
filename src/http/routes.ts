@@ -5,8 +5,14 @@ import type Database from 'better-sqlite3';
 import type { AppConfig } from '../config/env.js';
 import { getUserSession, registerAuthRoutes } from '../security/auth.js';
 import type { PlanService } from '../data/index.js';
-import type { PlanNode } from '../data/types.js';
+import type { PlanNode, PlanSnapshot } from '../data/types.js';
 import { serializeYamlExport, verifySignedExportSignature } from '../security/signed-export.js';
+import {
+  buildPromptExport,
+  createSignedPromptExportUrl,
+  verifyPromptExportQuery,
+  type PromptExport,
+} from '../security/prompt-export.js';
 
 const escapeHtml = (value: string): string =>
   value.replace(
@@ -24,7 +30,7 @@ const linkFor = (code: string): string => `/az/${encodeURIComponent(code)}`;
 
 function layout(title: string, content: string, authenticated: boolean): string {
   const navigation = authenticated
-    ? `<nav class="navbar navbar-expand border-bottom mb-4" aria-label="Hauptnavigation"><div class="container"><a class="navbar-brand" href="/">Aktenplan</a><div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary" href="/stichwoerter">Stichwortverzeichnis</a><a class="btn btn-outline-secondary" href="/konto">Konto</a><button class="btn btn-outline-secondary" type="button" data-dark-mode>Darstellung umschalten</button><button class="btn btn-outline-secondary" type="button" data-logout>Abmelden</button></div></div></nav>`
+    ? `<nav class="navbar navbar-expand border-bottom mb-4" aria-label="Hauptnavigation"><div class="container"><a class="navbar-brand" href="/">Aktenplan</a><div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary" href="/stichwoerter">Stichwortverzeichnis</a><a class="btn btn-outline-secondary" href="/exporte">KI-Exporte</a><a class="btn btn-outline-secondary" href="/konto">Konto</a><button class="btn btn-outline-secondary" type="button" data-dark-mode>Darstellung umschalten</button><button class="btn btn-outline-secondary" type="button" data-logout>Abmelden</button></div></div></nav>`
     : '';
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${escapeHtml(title)} – Aktenplan</title><link rel="stylesheet" href="/bootstrap.min.css"><script type="module" src="/passkey.js"></script></head><body>${navigation}<main class="container py-3 py-md-5">${content}</main><footer class="container border-top py-3 small text-body-secondary"><p class="mb-0">Geschützter Aktenplan</p></footer></body></html>`;
 }
@@ -57,6 +63,32 @@ function requireSession(
   return false;
 }
 
+const promptExportCache = new WeakMap<PlanSnapshot, Map<boolean, PromptExport>>();
+
+function cachedPromptExport(snapshot: PlanSnapshot, includeKeywords: boolean): PromptExport {
+  let variants = promptExportCache.get(snapshot);
+  if (!variants) {
+    variants = new Map<boolean, PromptExport>();
+    promptExportCache.set(snapshot, variants);
+  }
+  let result = variants.get(includeKeywords);
+  if (!result) {
+    result = buildPromptExport(snapshot, includeKeywords);
+    variants.set(includeKeywords, result);
+  }
+  return result;
+}
+
+function promptExportCard(
+  title: string,
+  description: string,
+  url: string,
+  exportData: PromptExport,
+  id: string,
+): string {
+  return `<section class="card mb-4" aria-labelledby="${id}-heading"><div class="card-body"><h2 id="${id}-heading" class="h4">${title}</h2><p>${description}</p><dl class="row"><dt class="col-sm-4">Aktenzeichen</dt><dd class="col-sm-8">${new Intl.NumberFormat('de-DE').format(exportData.entryCount)}</dd><dt class="col-sm-4">Exportgröße</dt><dd class="col-sm-8">${new Intl.NumberFormat('de-DE').format(exportData.byteLength)} Byte</dd></dl><label class="form-label" for="${id}-url">Signierte URL</label><div class="input-group"><input class="form-control font-monospace" id="${id}-url" type="url" value="${escapeHtml(url)}" readonly spellcheck="false"><button class="btn btn-outline-secondary" type="button" data-copy-url="${escapeHtml(url)}">URL kopieren</button></div><p class="mt-3 mb-0"><a class="btn btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Vorschau öffnen</a></p></div></section>`;
+}
+
 export function registerRoutes(
   app: FastifyInstance,
   database: Database.Database,
@@ -82,6 +114,45 @@ export function registerRoutes(
       .type('application/yaml; charset=utf-8')
       .send(serializeYamlExport(plan.snapshot));
   });
+  app.get<{ Querystring: Record<string, unknown> }>(
+    '/aktenplan.prompt.txt',
+    async (request, reply) => {
+      if (!verifyPromptExportQuery(request.query, config.APP_SECRET))
+        return reply
+          .code(403)
+          .header('Cache-Control', 'no-store')
+          .send({ fehler: 'Ungültige Export-Signatur' });
+
+      const includeKeywords = request.query['keywords'] === '1';
+      const plan = getPlan();
+      if (!plan)
+        return reply
+          .code(503)
+          .header('Cache-Control', 'no-store')
+          .send({ fehler: 'Datenbestand nicht verfügbar' });
+
+      let exportData: PromptExport;
+      try {
+        exportData = cachedPromptExport(plan.snapshot, includeKeywords);
+      } catch {
+        request.log.error('KI-Kompaktexport konnte nicht erstellt werden.');
+        return reply
+          .code(503)
+          .header('Cache-Control', 'no-store')
+          .send({ fehler: 'KI-Kompaktexport nicht verfügbar' });
+      }
+
+      const condition = request.headers['if-none-match'];
+      const matchingEtags =
+        typeof condition === 'string'
+          ? condition.split(',').map((etag) => etag.trim().replace(/^W\//u, ''))
+          : [];
+      const headers = reply.header('Cache-Control', 'no-store').header('ETag', exportData.etag);
+      if (matchingEtags.includes('*') || matchingEtags.includes(exportData.etag))
+        return headers.code(304).send();
+      return headers.type('text/plain; charset=utf-8').send(exportData.body);
+    },
+  );
   app.get('/bootstrap.min.css', async (_request, reply) => {
     const css = await readFile(path.resolve('public/bootstrap.min.css'));
     return reply
@@ -140,6 +211,47 @@ export function registerRoutes(
       .header('Cache-Control', 'no-store')
       .type('text/html; charset=utf-8')
       .send(layout('Aktenplansuche', content, true));
+  });
+
+  app.get('/exporte', async (request, reply) => {
+    if (!requireSession(request, reply, database, config)) return;
+    const plan = getPlan();
+    if (!plan)
+      return reply
+        .code(503)
+        .header('Cache-Control', 'no-store')
+        .type('text/html; charset=utf-8')
+        .send(
+          layout(
+            'Exporte nicht verfügbar',
+            '<h1>KI-Exporte nicht verfügbar</h1><p>Es liegt noch kein gültiger Datenstand vor.</p>',
+            true,
+          ),
+        );
+    try {
+      const plain = cachedPromptExport(plan.snapshot, false);
+      const withKeywords = cachedPromptExport(plan.snapshot, true);
+      const plainUrl = createSignedPromptExportUrl(config.APP_URL, config.APP_SECRET, false);
+      const keywordUrl = createSignedPromptExportUrl(config.APP_URL, config.APP_SECRET, true);
+      const content = `<h1>KI-Exporte</h1><p>Diese dauerhaft gültigen Links geben den jeweils aktuellen, geprüften Aktenplan frei. Behandle sie wie Zugangsdaten.</p>${promptExportCard('KI-Kompaktexport', 'Eine Zeile je Aktenzeichen und Bezeichnung.', plainUrl, plain, 'prompt-plain')}${promptExportCard('KI-Kompaktexport mit Stichwörtern', 'Zusätzlich die expliziten Stichwörter je Aktenzeichen.', keywordUrl, withKeywords, 'prompt-keywords')}<p class="small text-body-secondary" role="status" aria-live="polite" data-auth-status></p>`;
+      return reply
+        .header('Cache-Control', 'no-store')
+        .type('text/html; charset=utf-8')
+        .send(layout('KI-Exporte', content, true));
+    } catch {
+      request.log.error('KI-Exportübersicht konnte nicht erstellt werden.');
+      return reply
+        .code(503)
+        .header('Cache-Control', 'no-store')
+        .type('text/html; charset=utf-8')
+        .send(
+          layout(
+            'Exporte nicht verfügbar',
+            '<h1>KI-Exporte nicht verfügbar</h1><p>Der gültige Datenbestand konnte nicht exportiert werden.</p>',
+            true,
+          ),
+        );
+    }
   });
 
   app.get('/stichwoerter', async (request, reply) => {

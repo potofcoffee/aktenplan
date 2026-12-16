@@ -60,7 +60,7 @@ describe('MCP-Fachwerkzeuge', () => {
     const plan = createPlanService(await loadSnapshot(fixture, 'abc123'));
     const info = createAktenplanTools(plan).get_aktenplan_info();
 
-    expect(info).toMatchObject({ commit: 'abc123', praefixe: ['A', 'B'] });
+    expect(info).toMatchObject({ commit: 'abc123', praefixe: ['A', 'B', 'G'] });
     expect(info.anzahlAktenzeichen).toBe(plan.snapshot.nodes.length);
   });
 });

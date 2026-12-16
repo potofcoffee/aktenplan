@@ -1,4 +1,9 @@
 status: entwurf
 akten:
   A11.1-001: Synthetischer Vorgang eins
+  A11.1-002: "Müller\n  Straße"
+  A11.1-010: Synthetischer Vorgang zehn
   B21-001: Synthetischer Vorgang zwei
+  G41.1-010: Stromzähler zehn
+  G41.1-002: "Stromzähler\n  zwei"
+  G41.2-001: Wasserzähler

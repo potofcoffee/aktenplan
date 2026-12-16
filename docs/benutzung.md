@@ -22,3 +22,23 @@ Die Druckansicht blendet Navigation und Steuerelemente auf Papier aus. Im Druckd
 ## Exporte und Darstellung
 
 HTML, JSON und Markdown sowie der Export eines Teilbaums oder des gesamten Plans sind ebenfalls geschützt. Exporte enthalten ausschließlich den aktiven validierten YAML-Datenbestand. Der Dark Mode kann in der Kopfzeile umgeschaltet werden; die Auswahl wird lokal im Browser gespeichert.
+
+## KI-Kompaktexporte
+
+Unter **KI-Exporte** stehen zwei Textvarianten zur Verfügung:
+
+- **KI-Kompaktexport**: eine Zeile je Aktenzeichen und Bezeichnung.
+- **KI-Kompaktexport mit Stichwörtern**: zusätzlich die im Stichwortregister tatsächlich zugeordneten Stichwörter.
+
+Für beide Varianten zeigt die geschützte Exportoberfläche die dauerhaft signierte URL, eine Kopierfunktion, eine Vorschau sowie Anzahl und Größe der Einträge. `GET /aktenplan.prompt.txt` liefert Klartext; `?keywords=1` aktiviert Stichwörter. Ohne Stichwortparameter ist diese Erweiterung deaktiviert.
+
+Die Signatur ist ein HMAC-SHA-256 über den Endpunkt und die gewählte Stichwortvariante, mit `APP_SECRET`. Die URL läuft nicht ab und ist ein Bearer-Zugang: Jede Person oder jeder Dienst mit dem Link erhält den vollständigen aktuellen Aktenplan. Links sind vertraulich zu behandeln. Nach einer Änderung des Datenbestands liefert derselbe Link den neuen gültigen Snapshot. Widerrufen werden alle Links durch Rotation von `APP_SECRET`.
+
+### Paperless-AI konfigurieren
+
+1. Im Aktenplan **KI-Exporte** öffnen und die gewünschte URL kopieren.
+2. In Paperless-AI zu **Einstellungen → Prompts & Regeln → Externe Daten** gehen.
+3. Methode **GET** wählen und die signierte URL eintragen.
+4. Timeout auf `10000` ms setzen. Header und Body leer beziehungsweise `{}` lassen; Transformation leer lassen.
+
+Paperless-AI und der konfigurierte KI-Anbieter erhalten bei der Klassifizierung den gesamten verknüpften Export. Vor dem Einsatz sind deren Auftragsverarbeitung, Speicherfristen, Datenregion und Zugriffsschutz zu prüfen. Die URL darf nicht in öffentliche Prompts, Tickets oder Logs kopiert werden.

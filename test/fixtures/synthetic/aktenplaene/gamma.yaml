@@ -1,0 +1,8 @@
+version: '0.1'
+prefix: G
+groups:
+  G4:
+    title: Ämter und Öl
+    subjects:
+      G41: ["Versorgung    und\nEnergie", Strom, "Wasser\n und Abwasser", Entsorgung]
+      G42: [Wärme]

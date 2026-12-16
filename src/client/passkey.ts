@@ -96,6 +96,21 @@ document
     })();
   });
 
+document.querySelectorAll<HTMLButtonElement>('[data-copy-url]').forEach((button) => {
+  button.addEventListener('click', (): void => {
+    void (async (): Promise<void> => {
+      try {
+        await navigator.clipboard.writeText(button.dataset['copyUrl'] ?? '');
+        status('Signierte URL kopiert.');
+      } catch {
+        const input = button.closest('.card')?.querySelector<HTMLInputElement>('input[type="url"]');
+        input?.select();
+        status('Kopieren nicht möglich. Die URL ist markiert und kann manuell kopiert werden.');
+      }
+    })();
+  });
+});
+
 document
   .querySelector<HTMLButtonElement>('[data-dark-mode]')
   ?.addEventListener('click', (): void => {

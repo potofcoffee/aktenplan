@@ -2,3 +2,8 @@ version: '0.1'
 stichwoerter:
   Beispiel: [A11, A11.1]
   Muster: [B21-001]
+  Ölrechnung: [G41.1]
+  Strom: [G41.1]
+  Stromrechnung: [G41.1, G41.2]
+  stromrechnung: [G41.1]
+  Entsorgung: [G41.3]
