@@ -46,11 +46,7 @@ export function hasClassificationProfile(schema: PaperlessSchema): boolean {
     !('custom_fields' in schema.properties)
   )
     return false;
-  if (
-    !schema.required.includes('title') ||
-    !schema.required.includes('document_date') ||
-    !schema.required.includes('custom_fields')
-  )
+  if (!schema.required.includes('title') || !schema.required.includes('document_date'))
     return false;
   if (!isRecord(custom)) return false;
   if (isRecord(custom['items']) && isRecord(custom['items']['properties'])) {

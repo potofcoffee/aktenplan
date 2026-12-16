@@ -5,6 +5,7 @@ import {
   readDocumentSchema,
 } from '../../src/classifier/paperless.js';
 import type { ClassificationResult } from '../../src/classifier/types.js';
+import { paperlessAi411Schema } from '../fixtures/classifier/paperless-ai-v4.11-schema.js';
 
 const schema = {
   type: 'object',
@@ -61,13 +62,47 @@ const result = {
 } satisfies ClassificationResult;
 
 describe('Vertrag für Paperless-AI', () => {
+  it('akzeptiert und serialisiert das Profil aus Paperless-AI 4.11.0 mit optionalem custom_fields', () => {
+    const parsed = readDocumentSchema(paperlessAi411Schema);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.required).toEqual(['title', 'document_date', 'language']);
+    expect(hasClassificationProfile(parsed!)).toBe(true);
+
+    const value = buildPaperlessValue(result, parsed!);
+    expect(value).toEqual({
+      title: 'P64.4_20260601 Muster, Erika Gehaltsmitteilung Juni 2026',
+      document_date: '2026-06-01',
+      language: 'de',
+      custom_fields: [{ field_name: 'Aktenzeichen', value: 'P64.4' }],
+    });
+    expect(
+      hasClassificationProfile({
+        ...parsed!,
+        properties: {
+          ...parsed!.properties,
+          custom_fields: {
+            ...paperlessAi411Schema.properties.custom_fields,
+            items: {
+              ...paperlessAi411Schema.properties.custom_fields.items,
+              properties: {
+                ...paperlessAi411Schema.properties.custom_fields.items.properties,
+                field_name: { type: 'string', enum: ['Andere Angabe'] },
+              },
+            },
+          },
+        },
+      }),
+    ).toBe(false);
+  });
+
   it('akzeptiert ein begrenztes internes Schema und verlangt das Klassifikationsprofil', () => {
     const parsed = readDocumentSchema(schema);
     expect(parsed).not.toBeNull();
     expect(hasClassificationProfile(parsed!)).toBe(true);
     expect(hasClassificationProfile({ ...parsed!, required: ['title', 'document_date'] })).toBe(
-      false,
+      true,
     );
+    expect(hasClassificationProfile({ ...parsed!, required: ['title'] })).toBe(false);
   });
 
   it('lehnt externe Referenzen und komplexe Schemaoperatoren ab', () => {

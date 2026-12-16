@@ -5,6 +5,7 @@ import { loadSnapshot } from '../../src/data/loader.js';
 import { createPlanService, type PlanService } from '../../src/data/index.js';
 import { registerClassifierRoutes } from '../../src/classifier/routes.js';
 import type { AppConfig } from '../../src/config/env.js';
+import { paperlessAi411Schema } from '../fixtures/classifier/paperless-ai-v4.11-schema.js';
 
 const token = 'synthetic-classifier-token-with-32-characters';
 let plan: PlanService;
@@ -65,42 +66,7 @@ function responseBody(response: { readonly body: string }): TestCompletion {
   };
 }
 
-const contract = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['title', 'document_date', 'custom_fields'],
-  properties: {
-    title: { type: 'string' },
-    document_date: { type: 'string' },
-    correspondent: { type: 'string', enum: ['Beispielwerk', ''] },
-    document_type: { type: 'string', enum: ['Gehaltsmitteilung', ''] },
-    language: { type: 'string', enum: ['de'] },
-    tags: { type: 'array', items: { type: 'string', enum: ['Eingang'] } },
-    custom_fields: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['field_name', 'value'],
-        properties: {
-          field_name: { type: 'string', enum: ['Aktenzeichen'] },
-          value: { type: 'string' },
-        },
-      },
-    },
-    events: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          title: { type: 'string' },
-          date: { type: 'string' },
-          time: { type: 'string' },
-          kind: { type: 'string' },
-        },
-      },
-    },
-  },
-};
+const contract = paperlessAi411Schema;
 
 const chatBody = {
   model: 'aktenplan-classifier',
@@ -236,14 +202,32 @@ describe('OpenAI-kompatible Klassifikationsrouten', () => {
       payload: chatBody,
     });
     expect(response.statusCode).toBe(200);
-    const content = JSON.parse(
-      responseBody(response).choices?.[0]?.message.content ?? '{}',
-    ) as Record<string, unknown>;
-    expect(content['title']).toBe('P64.4_20260601 Muster, Erika Gehaltsmitteilung Juni 2026');
-    expect(content['document_date']).toBe('2026-06-01');
-    expect(content['correspondent']).toBe('Beispielwerk');
-    expect(content['custom_fields']).toEqual([{ field_name: 'Aktenzeichen', value: 'P64.4' }]);
-    expect(responseBody(response).usage?.total_tokens).toBe(300);
+    const envelope = response.json<{
+      object: string;
+      model: string;
+      choices: Array<{ message: { role: string; content: string }; finish_reason: string }>;
+      usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+    }>();
+    expect(envelope.object).toBe('chat.completion');
+    expect(envelope.model).toBe('aktenplan-classifier');
+    expect(envelope.choices[0]?.message.role).toBe('assistant');
+    expect(envelope.choices[0]?.finish_reason).toBe('stop');
+    expect(envelope.choices[0]?.message.content).toBeTypeOf('string');
+    const content = JSON.parse(envelope.choices[0]?.message.content ?? '{}') as Record<
+      string,
+      unknown
+    >;
+    expect(content).toEqual({
+      title: 'P64.4_20260601 Muster, Erika Gehaltsmitteilung Juni 2026',
+      document_date: '2026-06-01',
+      language: 'de',
+      custom_fields: [{ field_name: 'Aktenzeichen', value: 'P64.4' }],
+    });
+    expect(envelope.usage).toEqual({
+      prompt_tokens: 200,
+      completion_tokens: 100,
+      total_tokens: 300,
+    });
     expect(getPlan).toHaveBeenCalledTimes(1);
     await app.close();
   });
