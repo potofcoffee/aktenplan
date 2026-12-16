@@ -6,6 +6,8 @@ export interface PlanNode {
   readonly prefix: string;
   readonly parentCode: string | null;
   readonly keywords: readonly string[];
+  /** Optionaler fachlicher Zuordnungshinweis aus dem YAML (Geltungsbereich und Abgrenzung). */
+  readonly classificationHint: string | null;
 }
 export interface PlanSnapshot {
   readonly nodes: readonly PlanNode[];

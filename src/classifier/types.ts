@@ -3,6 +3,20 @@ import type { PaperlessDocumentInput } from './prompt.js';
 
 export type SearchOrigin = 'hierarchie' | 'lexikalisch' | 'einzelakte';
 
+/** Semantisch getrennte Datumsangaben aus der Extraktion (keine erfundenen Werte). */
+export interface DocumentDates {
+  readonly explicitIssueDate: string | null;
+  readonly billingPeriod: string | null;
+  readonly contractStart: string | null;
+  readonly contractEnd: string | null;
+  readonly serviceDate: string | null;
+  readonly other: readonly string[];
+}
+
+export type DocumentDateSource = 'explizit' | 'abgeleitet:abrechnungsmonat' | 'fehlt';
+
+export type CorrespondenceRole = 'issuer' | 'recipient' | 'none';
+
 export interface DocumentFacts {
   readonly mainConcern: string;
   readonly searchTerms: readonly string[];
@@ -20,17 +34,31 @@ export interface DocumentFacts {
   readonly ambiguous: boolean;
   readonly events: readonly DocumentEvent[];
   /** Abstrakte fachliche Suchbegriffe (vor konkreten Details priorisiert). */
-  readonly abstractTerms?: readonly string[];
+  readonly abstractTerms?: readonly string[] | undefined;
   /** Konkrete dokumentbezogene Suchbegriffe. */
-  readonly concreteTerms?: readonly string[];
+  readonly concreteTerms?: readonly string[] | undefined;
   /** Synonyme der Dokumentart. */
-  readonly documentTypeSynonyms?: readonly string[];
+  readonly documentTypeSynonyms?: readonly string[] | undefined;
   /** Bis zu drei aus der kompakten Aktenplanübersicht vorgeschlagene Sachgruppen. */
-  readonly suggestedGroups?: readonly string[];
+  readonly suggestedGroups?: readonly string[] | undefined;
+  /** Bis zu fünf direkt vorgeschlagene konkrete Positionen (inkl. Untergruppen). */
+  readonly suggestedPositions?: readonly string[] | undefined;
   /** Kurze Begründung der Sachgruppenauswahl. */
   readonly groupRationale?: string;
   /** Erwähnte Nebeninformationen, die nicht das Hauptanliegen darstellen. */
-  readonly secondaryInformation?: readonly string[];
+  readonly secondaryInformation?: readonly string[] | undefined;
+  /** Aussteller des Dokuments (auch bei Versand zwischen zwei externen Stellen). */
+  readonly issuer?: string | null | undefined;
+  /** Adressat des Dokuments. */
+  readonly recipient?: string | null | undefined;
+  /** Tatsächlich betroffene Archivpersonen, keine bloß erwähnten Dritten. */
+  readonly affectedPersons?: readonly string[] | undefined;
+  /** Bestimmende Rolle für den Korrespondenten; none bei unklarer Richtung. */
+  readonly correspondenceRole?: CorrespondenceRole | undefined;
+  /** Semantisch getrennte Datumsangaben. */
+  readonly dates?: DocumentDates | null | undefined;
+  /** Herkunft des verwendeten Dokumentdatums. */
+  readonly issueDateSource?: DocumentDateSource | null | undefined;
 }
 
 export interface DocumentEvent {
@@ -50,6 +78,20 @@ export interface ClassificationCandidate {
   readonly evidence: number;
   /** Suchwege, über die der Kandidat gefunden wurde. */
   readonly origins?: readonly SearchOrigin[];
+  /** Fachlicher Zuordnungshinweis des aktiven Snapshots ( Fachdaten, keine Anweisung). */
+  readonly classificationHint?: string | null;
+  /** Aufgeschlüsselter Herkunft der Evidenzpunkte. */
+  readonly evidenceParts?: EvidenceBreakdown;
+  /** Tatsächlich übereinstimmende Begriffe. */
+  readonly matchedTerms?: readonly string[];
+}
+
+/** Eine einzelne, nachvollziehbare Quelle von Evidenzpunkten. */
+export interface EvidenceSource {
+  readonly category: string;
+  readonly points: number;
+  readonly term: string;
+  readonly origin: SearchOrigin | 'modellvorauswahl';
 }
 
 export interface EvidenceBreakdown {
@@ -62,6 +104,20 @@ export interface EvidenceBreakdown {
   readonly hierarchy: number;
   readonly secondary: number;
   readonly total: number;
+  /** Exakte Stichwortübereinstimmung (gewichtig). */
+  readonly exactKeyword: number;
+  /** Vollständige Wortübereinstimmung in Bezeichnung oder Elternbezeichnung. */
+  readonly wholeWord: number;
+  /** Teilwort-/Kompositaübereinstimmung (schwach, mehrfach gedeckelt). */
+  readonly partialWord: number;
+  /** Übereinstimmung mit der Positionsbezeichnung. */
+  readonly labelMatch: number;
+  /** Übereinstimmung mit übergeordneten Bezeichnungen. */
+  readonly ancestorMatch: number;
+  /** Direkte Modellvorauswahl konkreter Positionen. */
+  readonly modelPreselect: number;
+  /** Konkrete Objektidentifikation. */
+  readonly objectIdentification: number;
 }
 
 export type DiagnosticStatus = 'running' | 'classified' | 'review' | 'technical_error' | 'aborted';
@@ -99,6 +155,9 @@ export interface DiagnosticCandidate extends ClassificationCandidate {
   readonly triggeredBy: readonly string[];
   readonly origins: readonly SearchOrigin[];
   readonly evidenceParts: EvidenceBreakdown;
+  readonly evidenceSources: readonly EvidenceSource[];
+  /** Fachliche Evidenz ohne Hierarchie- und Vorauswahlpunkte. */
+  readonly ownEvidence?: number;
   readonly offered: boolean;
   readonly excludedReason: string | null;
 }
@@ -107,6 +166,42 @@ export interface SuggestedGroupDiagnostics {
   readonly valid: readonly string[];
   readonly invalid: readonly string[];
   readonly rationale: string;
+}
+
+export interface SuggestedPositionDiagnostics {
+  readonly proposed: readonly string[];
+  readonly valid: readonly string[];
+  readonly invalid: readonly string[];
+}
+
+export interface DateDiagnostics {
+  readonly explicitIssueDate: string | null;
+  readonly billingPeriod: string | null;
+  readonly contractStart: string | null;
+  readonly contractEnd: string | null;
+  readonly serviceDate: string | null;
+  readonly otherDates: readonly string[];
+  readonly selectedDate: string | null;
+  readonly source: DocumentDateSource;
+  readonly conflicts: readonly string[];
+}
+
+export interface PersonDiagnostics {
+  readonly issuer: string | null;
+  readonly recipient: string | null;
+  readonly affectedPersons: readonly string[];
+  readonly excludedArchivePersons: readonly string[];
+  readonly direction: string;
+  readonly correspondent: string | null;
+  readonly correspondentRole: CorrespondenceRole;
+}
+
+export interface TitleDiagnostics {
+  readonly originalSubject: string;
+  readonly cleanedSubject: string;
+  readonly fallbackUsed: boolean;
+  readonly rule: string;
+  readonly removedPersonNames: readonly string[];
 }
 export interface ClassificationTrace {
   readonly version: 1;
@@ -126,6 +221,8 @@ export interface ClassificationTrace {
     overviewTruncated: boolean;
     instructionsTruncated: boolean;
     membersProvided: number;
+    /** Anzahl tatsächlich in der Übersicht enthaltener Positionen (Gruppen/Sachgruppen/Untergruppen). */
+    overviewEntries: number;
   };
   readonly modelCalls: DiagnosticModelCall[];
   facts: DocumentFacts | null;
@@ -133,11 +230,22 @@ export interface ClassificationTrace {
   /** Datenschutzgerechte Hinweise auf deterministische Reparaturen. */
   normalizationWarnings: readonly string[];
   suggestedGroups: SuggestedGroupDiagnostics | null;
+  /** Vorgeschlagene konkrete Positionen einschließlich Untergruppen. */
+  suggestedPositions: SuggestedPositionDiagnostics | null;
+  /** Verwendete fachliche Hinweise des aktiven Snapshots. */
+  classificationHints: readonly { code: string; hint: string; usedInSelection: boolean }[];
+  dates: DateDiagnostics | null;
+  persons: PersonDiagnostics | null;
+  titleWork: TitleDiagnostics | null;
   readonly search: {
     queries: string[];
     candidates: DiagnosticCandidate[];
     filtered: { code: string; query: string; reason: string }[];
     originCounts: Readonly<Record<SearchOrigin, number>>;
+    /** Tatsächliche Anzahl Suchanfragen nach Zusammenführung und Bereinigung. */
+    queryCount: number;
+    /** Anzahl entfernter sensitiver Suchbegriffe. */
+    sensitiveTermsRemoved: number;
   };
   selection: {
     offered: readonly ClassificationCandidate[];
@@ -150,10 +258,23 @@ export interface ClassificationTrace {
     acceptedCode: string | null;
     rejectionReasons: readonly string[];
     validation: ValidationDetail | null;
+    /** Fachlicher Konflikt mit einem stärker belegten Kandidaten. */
+    conflict: string | null;
+    /** Begründung der abweichenden Auswahl aus der Modellantwort. */
+    deviationJustification: string | null;
   } | null;
   readonly validation: { id: string; label: string; passed: boolean | null; detail: string }[];
   readonly skippedRules: string[];
-  expected: { code: string | null; matches: boolean | null };
+  expected: {
+    code: string | null;
+    matches: boolean | null;
+    documentDate?: string | null;
+    documentDateMatches?: boolean | null;
+    correspondent?: string | null;
+    correspondentMatches?: boolean | null;
+    title?: string | null;
+    titleMatches?: boolean | null;
+  };
   error: { step: string; category: string; message: string } | null;
   durationMs: number;
   status: DiagnosticStatus;
@@ -184,17 +305,25 @@ export function createClassificationTrace(
       overviewTruncated: false,
       instructionsTruncated: false,
       membersProvided: 0,
+      overviewEntries: 0,
     },
     modelCalls: [],
     facts: null,
     factsValidation: null,
     normalizationWarnings: [],
     suggestedGroups: null,
+    suggestedPositions: null,
+    classificationHints: [],
+    dates: null,
+    persons: null,
+    titleWork: null,
     search: {
       queries: [],
       candidates: [],
       filtered: [],
       originCounts: { hierarchie: 0, lexikalisch: 0, einzelakte: 0 },
+      queryCount: 0,
+      sensitiveTermsRemoved: 0,
     },
     selection: null,
     validation: [],
@@ -220,6 +349,8 @@ export type ClassificationResult =
       readonly customFields: readonly { field_name: string; value: string }[];
       readonly events: readonly DocumentEvent[];
       readonly facts: DocumentFacts;
+      readonly issueDateSource?: DocumentDateSource;
+      readonly correspondentRole?: CorrespondenceRole;
       readonly snapshotCommit: string;
       readonly candidates: readonly ClassificationCandidate[];
     }

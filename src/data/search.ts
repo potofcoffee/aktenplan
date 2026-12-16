@@ -24,8 +24,16 @@ export class PlanSearch {
 
   constructor(private readonly snapshot: PlanSnapshot) {
     this.index = new MiniSearch<PlanNode>({
-      fields: ['code', 'title', 'keywords'],
-      storeFields: ['code', 'title', 'kind', 'prefix', 'parentCode', 'keywords'],
+      fields: ['code', 'title', 'keywords', 'classificationHint'],
+      storeFields: [
+        'code',
+        'title',
+        'kind',
+        'prefix',
+        'parentCode',
+        'keywords',
+        'classificationHint',
+      ],
       idField: 'code',
       tokenize: (value: string): string[] =>
         normalize(value)
@@ -66,7 +74,13 @@ export class PlanSearch {
         const score = exact + titleHit + result.score;
         const previous = hits.get(node.code);
         if (!previous || score > previous.score)
-          hits.set(node.code, { node, score, excerpt: [node.title, ...node.keywords].join(' · ') });
+          hits.set(node.code, {
+            node,
+            score,
+            excerpt: [node.title, node.classificationHint ?? '', ...node.keywords]
+              .filter(Boolean)
+              .join(' · '),
+          });
       }
     }
     return [...hits.values()]

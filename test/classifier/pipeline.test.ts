@@ -59,6 +59,39 @@ function fakeModel(extracted: unknown, selected: unknown): ModelClient {
   };
 }
 
+/** Wählt die Kandidaten-ID anhand des hierarchischen Pfads statt einer festen laufenden Nummer. */
+function pathModel(extracted: unknown, code: string): ModelClient {
+  let call = 0;
+  return {
+    complete(
+      messages,
+    ): Promise<{ content: string; promptTokens: number; completionTokens: number }> {
+      call += 1;
+      if (call === 1)
+        return Promise.resolve({
+          content: JSON.stringify(extracted),
+          promptTokens: 10,
+          completionTokens: 5,
+        });
+      const payload = JSON.parse(messages[1]?.content ?? '{}') as {
+        kandidaten?: Array<{ id: string; path: string[] }>;
+      };
+      const candidate = payload.kandidaten?.find((item) =>
+        item.path.some((part) => part.startsWith(`${code} `)),
+      );
+      return Promise.resolve({
+        content: JSON.stringify({
+          candidateId: candidate?.id ?? null,
+          reason: `Synthetischer Testfall ${code}`,
+        }),
+        promptTokens: 8,
+        completionTokens: 3,
+      });
+    },
+    usage: () => ({ promptTokens: call * 10, completionTokens: call * 5 }),
+  };
+}
+
 const input = {
   today: '2026-07-30',
   fileName: 'scan-20260730.pdf',
@@ -272,14 +305,15 @@ describe('Parser und Klassifikationskern', () => {
     const result = await classifyDocument(
       input,
       zeroPlan,
-      fakeModel(
+      pathModel(
         facts({
           mainConcern: 'Spezifischer Zahlungsverkehr',
+          documentType: 'Zahlungsverkehr',
           searchTerms: ['Spezifischer Zahlungsverkehr', 'Finanzen'],
           subject: 'Zahlungsbeleg',
           objects: [],
         }),
-        { candidateId: 'c1', reason: 'Zahlungsverkehr' },
+        'P03.1',
       ),
       options,
       new AbortController().signal,
@@ -296,16 +330,13 @@ describe('Parser und Klassifikationskern', () => {
       documentType: 'Werkstattrechnung',
       subjects: [],
       subject: 'Werkstattrechnung Fahrzeug',
-      objects: ['Musterwagen'],
+      objects: ['Synthetisches Fahrzeug Beispiel'],
       additionalInformation: [],
     });
     const result = await classifyDocument(
       input,
       plan,
-      fakeModel(vehicleFacts, {
-        candidateId: 'c1',
-        reason: 'Werkstattrechnung für das identifizierte Fahrzeug',
-      }),
+      pathModel(vehicleFacts, 'P32.1-001'),
       options,
       new AbortController().signal,
     );

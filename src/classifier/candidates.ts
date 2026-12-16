@@ -6,6 +6,7 @@ import type {
   DiagnosticCandidate,
   DocumentFacts,
   EvidenceBreakdown,
+  EvidenceSource,
   SearchOrigin,
 } from './types.js';
 
@@ -48,6 +49,10 @@ const stopwords = new Set([
   'ohne',
 ]);
 
+/**
+ * Synonymgruppen ab vier Einträgen gelten als allgemeine Wortbestandteile. Ein solcher
+ * Bestandteil (etwa Kfz/Fahrzeug/Auto) darf nur einmal stark gewichtet werden.
+ */
 const synonymGroups: readonly (readonly string[])[] = [
   [
     'gehaltsmitteilung',
@@ -64,6 +69,7 @@ const synonymGroups: readonly (readonly string[])[] = [
   ['fahrzeug', 'kraftfahrzeug', 'kfz', 'auto'],
   ['leasingvertrag', 'fahrzeugleasing'],
 ];
+const genericGroups = synonymGroups.filter((group) => group.length >= 4);
 
 const normalize = (value: string): string =>
   value
@@ -87,21 +93,29 @@ function stem(token: string): string {
   return token;
 }
 
-function tokenMatch(left: string, right: string): boolean {
-  if (left === right) return true;
-  if (stem(left) === stem(right)) return true;
-  return synonymGroups.some((group) => group.includes(left) && group.includes(right));
+interface WordMatch {
+  readonly strong: boolean;
+  /** Identifiziert das allgemeine Synonymkonzept zusammen mit dem Faktenwort. */
+  readonly genericKey: string | null;
 }
 
-/** Anteil der suchrelevanten Tokens, die im Label vorkommen (0 bis 1). */
-function overlap(labelTokens: readonly string[], query: string): number {
-  const needle = tokenize(query);
-  if (!needle.length || !labelTokens.length) return 0;
-  let matched = 0;
-  for (const token of needle) {
-    if (labelTokens.some((labelToken) => tokenMatch(labelToken, token))) matched += 1;
+/** Wortgrenzenbasierte Übereinstimmung ohne Teilzeichenketten-Treffer. */
+function wordMatch(left: string, right: string): WordMatch | null {
+  if (left === right) return { strong: true, genericKey: null };
+  if (stem(left) === stem(right)) return { strong: true, genericKey: null };
+  const synonymIndex = synonymGroups.findIndex(
+    (group) => group.includes(left) && group.includes(right),
+  );
+  if (synonymIndex >= 0) {
+    const generic = genericGroups.some((group) => group.includes(left) && group.includes(right));
+    return { strong: true, genericKey: generic ? `${synonymIndex}|${right}` : null };
   }
-  return matched / needle.length;
+  return null;
+}
+
+function partialMatch(left: string, right: string): boolean {
+  if (left.length < 4 || right.length < 4) return false;
+  return left.includes(right) || right.includes(left);
 }
 
 function ancestors(plan: PlanService, node: PlanNode): PlanNode[] {
@@ -114,7 +128,48 @@ function ancestors(plan: PlanService, node: PlanNode): PlanNode[] {
   return found;
 }
 
+type LegacyBucket =
+  | 'mainConcern'
+  | 'documentType'
+  | 'abstract'
+  | 'concrete'
+  | 'keyword'
+  | 'object'
+  | 'hierarchy'
+  | 'secondary';
+type PrimaryBucket =
+  | 'exactKeyword'
+  | 'wholeWord'
+  | 'partialWord'
+  | 'labelMatch'
+  | 'ancestorMatch'
+  | 'modelPreselect'
+  | 'objectIdentification'
+  | 'hierarchy'
+  | 'secondary';
 type MutableParts = { -readonly [K in keyof EvidenceBreakdown]: number };
+
+const primaryCaps: Readonly<Record<PrimaryBucket, number>> = {
+  exactKeyword: 10,
+  wholeWord: 8,
+  partialWord: 2,
+  labelMatch: 8,
+  ancestorMatch: 5,
+  modelPreselect: 8,
+  objectIdentification: 8,
+  hierarchy: 6,
+  secondary: 2,
+};
+const legacyCaps: Readonly<Record<LegacyBucket, number>> = {
+  mainConcern: 12,
+  documentType: 10,
+  abstract: 12,
+  concrete: 8,
+  keyword: 9,
+  object: 6,
+  hierarchy: 6,
+  secondary: 2,
+};
 
 function emptyParts(): MutableParts {
   return {
@@ -127,85 +182,217 @@ function emptyParts(): MutableParts {
     hierarchy: 0,
     secondary: 0,
     total: 0,
+    exactKeyword: 0,
+    wholeWord: 0,
+    partialWord: 0,
+    labelMatch: 0,
+    ancestorMatch: 0,
+    modelPreselect: 0,
+    objectIdentification: 0,
   };
 }
 
-const partCaps: Readonly<Record<keyof Omit<EvidenceBreakdown, 'total'>, number>> = {
-  mainConcern: 12,
-  documentType: 10,
-  abstract: 12,
-  concrete: 8,
-  keyword: 9,
-  object: 6,
-  hierarchy: 6,
-  secondary: 2,
-};
-
+/** Summiert nur primäre Buckets; alte Felder bleiben als dekorierte Teilansicht erhalten. */
 function finalize(parts: MutableParts): MutableParts {
+  for (const key of Object.keys(primaryCaps) as PrimaryBucket[])
+    parts[key] = Math.min(parts[key], primaryCaps[key]);
+  for (const key of Object.keys(legacyCaps) as LegacyBucket[])
+    parts[key] = Math.min(parts[key], legacyCaps[key]);
   let total = 0;
-  for (const key of Object.keys(partCaps) as (keyof typeof partCaps)[]) {
-    parts[key] = Math.min(parts[key], partCaps[key]);
-    total += parts[key];
-  }
-  return { ...parts, total: Math.round(total * 10) / 10 };
+  for (const key of Object.keys(primaryCaps) as PrimaryBucket[]) total += parts[key];
+  parts.total = Math.round(total * 10) / 10;
+  return parts;
 }
 
-function factConcepts(facts: DocumentFacts): string[] {
-  return tokenize(
-    [
-      facts.mainConcern,
-      facts.documentType,
-      ...(facts.documentTypeSynonyms ?? []),
-      ...(facts.abstractTerms ?? []),
-      ...(facts.concreteTerms ?? []),
-      ...facts.searchTerms,
-      ...facts.objects,
-    ].join(' '),
-  );
+function mergeParts(target: MutableParts, source: MutableParts): void {
+  for (const key of Object.keys(emptyParts()) as (keyof MutableParts)[]) target[key] += source[key];
+  finalize(target);
 }
 
-function scoreText(plan: PlanService, node: PlanNode, facts: DocumentFacts): MutableParts {
+interface FactEntry {
+  readonly text: string;
+  readonly tokens: readonly string[];
+  readonly legacy: LegacyBucket;
+  readonly origin: SearchOrigin;
+}
+
+function factEntries(facts: DocumentFacts): FactEntry[] {
+  const entries: FactEntry[] = [];
+  const push = (text: string | undefined | null, legacy: LegacyBucket): void => {
+    if (!text?.trim()) return;
+    entries.push({ text, tokens: tokenize(text), legacy, origin: 'lexikalisch' });
+  };
+  push(facts.mainConcern, 'mainConcern');
+  push(facts.documentType, 'documentType');
+  for (const synonym of facts.documentTypeSynonyms ?? []) push(synonym, 'documentType');
+  for (const term of facts.abstractTerms ?? []) push(term, 'abstract');
+  for (const term of facts.concreteTerms ?? []) push(term, 'concrete');
+  for (const term of facts.searchTerms) push(term, 'keyword');
+  for (const object of facts.objects) push(object, 'object');
+  for (const note of facts.secondaryInformation ?? []) push(note, 'secondary');
+  return entries;
+}
+
+export interface NodeScore {
+  readonly parts: MutableParts;
+  readonly sources: readonly EvidenceSource[];
+  readonly matchedTerms: readonly string[];
+  readonly matchedKeywords: readonly string[];
+  readonly matchedAncestorTerms: readonly string[];
+  readonly ownEvidence: number;
+}
+
+function scoreNode(
+  plan: PlanService,
+  node: PlanNode,
+  facts: DocumentFacts,
+  preselect: number,
+): NodeScore {
   const parts = emptyParts();
-  const labelTokens = tokenize(
-    [node.title, ...ancestors(plan, node).map((parent) => parent.title)].join(' '),
-  );
-  const concepts = factConcepts(facts);
-  parts.mainConcern = overlap(labelTokens, facts.mainConcern) * 6;
-  const docTypes = [facts.documentType, ...(facts.documentTypeSynonyms ?? [])];
-  parts.documentType = Math.max(0, ...docTypes.map((type) => overlap(labelTokens, type) * 5));
-
-  let abstractHits = 0;
-  for (const term of (facts.abstractTerms ?? []).slice(0, 3))
-    if (overlap(labelTokens, term) > 0) abstractHits += 1;
-  parts.abstract = abstractHits * 4;
-
-  let concreteHits = 0;
-  for (const term of (facts.concreteTerms ?? []).slice(0, 3))
-    if (overlap(labelTokens, term) > 0) concreteHits += 1;
-  parts.concrete = concreteHits * 2;
-
+  const sources: EvidenceSource[] = [];
+  const matchedTerms = new Set<string>();
   const matchedKeywords = new Set<string>();
-  for (const keyword of node.keywords) {
-    const keywordTokens = tokenize(plan.snapshot.keywordLabels.get(normalize(keyword)) ?? keyword);
-    if (!keywordTokens.length) continue;
-    if (keywordTokens.some((token) => concepts.some((concept) => tokenMatch(concept, token)))) {
-      matchedKeywords.add(normalize(keyword));
-      if (matchedKeywords.size >= 3) break;
+  const matchedAncestors = new Set<string>();
+  const genericUsed = new Set<string>();
+  const countedConcepts = new Set<string>();
+  const entries = factEntries(facts);
+  const labelTokens = tokenize(node.title);
+  const ancestorTokens = [
+    ...new Set(ancestors(plan, node).flatMap((parent) => tokenize(parent.title))),
+  ];
+
+  const add = (
+    primary: PrimaryBucket,
+    legacy: LegacyBucket,
+    points: number,
+    term: string,
+    origin: SearchOrigin | 'modellvorauswahl',
+  ): void => {
+    const key = `${primary}|${normalize(term)}`;
+    if (countedConcepts.has(key)) return;
+    if (points <= 0) return;
+    countedConcepts.add(key);
+    parts[primary] += points;
+    if (legacy !== primary) parts[legacy] += points;
+    sources.push({ category: primary, points, term: term.slice(0, 80), origin });
+    matchedTerms.add(term.slice(0, 80));
+  };
+
+  // Exakte Stichworttreffer und Wortübereinstimmungen, getrennt nach Stärke.
+  for (const rawKeyword of node.keywords) {
+    const keyword = plan.snapshot.keywordLabels.get(normalize(rawKeyword)) ?? rawKeyword;
+    const keywordKey = normalize(keyword);
+    if (!keywordKey) continue;
+    const exact = entries.find(
+      (entry) => normalize(entry.text) === keywordKey || entry.tokens.includes(keywordKey),
+    );
+    if (exact) {
+      add('exactKeyword', exact.legacy, 4, keyword, 'lexikalisch');
+      matchedKeywords.add(keyword);
+      continue;
+    }
+    const keywordTokens = tokenize(keyword);
+    let strong = false;
+    let partial = false;
+    for (const keywordToken of keywordTokens) {
+      for (const entry of entries) {
+        if (entry.legacy === 'secondary') continue;
+        for (const factToken of entry.tokens) {
+          const match = wordMatch(keywordToken, factToken);
+          if (match?.strong) {
+            if (match.genericKey && genericUsed.has(match.genericKey)) continue;
+            if (match.genericKey) genericUsed.add(match.genericKey);
+            add('wholeWord', entry.legacy, 2, keyword, 'lexikalisch');
+            matchedKeywords.add(keyword);
+            strong = true;
+          } else if (!strong && partialMatch(keywordToken, factToken)) {
+            partial = true;
+          }
+        }
+      }
+    }
+    if (!strong && partial) {
+      add('partialWord', 'keyword', 0.5, keyword, 'lexikalisch');
+      matchedKeywords.add(keyword);
     }
   }
-  parts.keyword = matchedKeywords.size * 3;
 
-  let objectHits = 0;
-  for (const object of facts.objects.slice(0, 2))
-    if (overlap(labelTokens, object) > 0) objectHits += 1;
-  parts.object = objectHits * 2;
+  // Positionsbezeichnung und übergeordnete Bezeichnungen.
+  for (const entry of entries) {
+    if (entry.legacy === 'secondary') continue;
+    const labelHits = entry.tokens.filter((token) =>
+      labelTokens.some((labelToken) => Boolean(wordMatch(labelToken, token))),
+    );
+    if (labelHits.length) {
+      const full = labelHits.length >= labelTokens.length && labelTokens.length > 1;
+      const weight = entry.legacy === 'mainConcern' || entry.legacy === 'documentType' ? 1 : 0.6;
+      add(
+        full ? 'labelMatch' : 'wholeWord',
+        entry.legacy,
+        (full ? 2.5 : 1.5) * weight,
+        full ? node.title : (labelHits[0] ?? node.title),
+        'lexikalisch',
+      );
+    }
+    const ancestorHits = entry.tokens.filter((token) =>
+      ancestorTokens.some((ancestorToken) => Boolean(wordMatch(ancestorToken, token))),
+    );
+    if (ancestorHits.length) {
+      add('ancestorMatch', 'hierarchy', 0.8, ancestorHits[0] ?? '', 'lexikalisch');
+      matchedAncestors.add(ancestorHits[0] ?? '');
+    }
+  }
 
-  let secondaryHits = 0;
-  for (const note of (facts.secondaryInformation ?? []).slice(0, 2))
-    if (overlap(labelTokens, note) > 0) secondaryHits += 1;
-  parts.secondary = secondaryHits * 0.5;
+  // Konkrete Objektidentifikation (nur bei tatsächlich benannten Objekten).
+  for (const object of facts.objects) {
+    const objectTokens = tokenize(object);
+    const identified =
+      objectTokens.some((token) =>
+        labelTokens.some((labelToken) => Boolean(wordMatch(labelToken, token))),
+      ) ||
+      node.keywords.some((keyword) =>
+        tokenize(plan.snapshot.keywordLabels.get(normalize(keyword)) ?? keyword).some((token) =>
+          objectTokens.some((objectToken) => Boolean(wordMatch(token, objectToken))),
+        ),
+      );
+    if (identified) {
+      add('objectIdentification', 'object', 2.5, object, 'einzelakte');
+      break;
+    }
+  }
 
-  return finalize(parts);
+  // Nebeninformationen bleiben ausdrücklich schwach gewichtet.
+  for (const note of (facts.secondaryInformation ?? []).slice(0, 2)) {
+    if (
+      tokenize(note).some((token) =>
+        labelTokens.some((labelToken) => Boolean(wordMatch(labelToken, token))),
+      )
+    )
+      add('secondary', 'secondary', 0.5, note, 'lexikalisch');
+  }
+
+  if (preselect > 0)
+    add('modelPreselect', 'hierarchy', preselect, 'Modellvorauswahl', 'modellvorauswahl');
+
+  const result = finalize(parts);
+  const ownEvidence =
+    Math.round(
+      (result.exactKeyword +
+        result.wholeWord +
+        result.partialWord +
+        result.labelMatch +
+        result.ancestorMatch +
+        result.objectIdentification) *
+        10,
+    ) / 10;
+  return {
+    parts: result,
+    sources,
+    matchedTerms: [...matchedTerms],
+    matchedKeywords: [...matchedKeywords],
+    matchedAncestorTerms: [...matchedAncestors],
+    ownEvidence,
+  };
 }
 
 interface ScoreState {
@@ -213,14 +400,14 @@ interface ScoreState {
   parts: MutableParts;
   readonly origins: Set<SearchOrigin>;
   readonly queries: string[];
+  readonly sources: Map<string, EvidenceSource>;
+  readonly matchedTerms: Set<string>;
+  readonly matchedKeywords: Set<string>;
+  readonly matchedAncestors: Set<string>;
   searchScore: number;
   bonus: number;
   rank: number;
-}
-
-function mergeParts(target: MutableParts, source: MutableParts): void {
-  for (const key of Object.keys(partCaps) as (keyof typeof partCaps)[]) target[key] += source[key];
-  finalize(target);
+  ownEvidence: number;
 }
 
 export interface CandidateBuildResult {
@@ -253,7 +440,7 @@ export function buildCandidates(
   const add = (
     node: PlanNode,
     origin: SearchOrigin,
-    parts: MutableParts,
+    score: NodeScore,
     query: string,
     searchScore: number,
     bonus: number,
@@ -262,22 +449,35 @@ export function buildCandidates(
     if (!existing) {
       const state: ScoreState = {
         code: node.code,
-        parts,
+        parts: { ...score.parts },
         origins: new Set([origin]),
         queries: [query],
+        sources: new Map(
+          score.sources.map((source) => [`${source.category}|${source.term}`, source]),
+        ),
+        matchedTerms: new Set(score.matchedTerms),
+        matchedKeywords: new Set(score.matchedKeywords),
+        matchedAncestors: new Set(score.matchedAncestorTerms),
         searchScore,
         bonus,
         rank: 0,
+        ownEvidence: score.ownEvidence,
       };
       state.rank = Math.round(state.parts.total * 10 + state.bonus + Math.min(searchScore, 5));
       scores.set(node.code, state);
       return;
     }
-    mergeParts(existing.parts, parts);
+    mergeParts(existing.parts, score.parts);
     existing.origins.add(origin);
     if (!existing.queries.includes(query)) existing.queries.push(query);
+    for (const source of score.sources)
+      existing.sources.set(`${source.category}|${source.term}`, source);
+    for (const term of score.matchedTerms) existing.matchedTerms.add(term);
+    for (const term of score.matchedKeywords) existing.matchedKeywords.add(term);
+    for (const term of score.matchedAncestorTerms) existing.matchedAncestors.add(term);
     existing.searchScore = Math.max(existing.searchScore, searchScore);
     existing.bonus = Math.max(existing.bonus, bonus);
+    existing.ownEvidence = Math.max(existing.ownEvidence, score.ownEvidence);
     existing.rank = Math.round(
       existing.parts.total * 10 + existing.bonus + Math.min(existing.searchScore, 5),
     );
@@ -288,7 +488,7 @@ export function buildCandidates(
       trace.search.filtered.push({ code, query, reason });
   };
 
-  // A: Lexikalische Suche über Hauptanliegen, Dokumentart, abstrakte/konkrete Begriffe und Objekte.
+  // A: Unabhängige lexikalische Suche über alle Ebenen und außerhalb der Vorauswahl.
   for (const query of queries) {
     const hits = plan.search.search(query, 40);
     if (trace) {
@@ -302,46 +502,60 @@ export function buildCandidates(
       }
     }
     for (const result of hits) {
-      const parts = scoreText(plan, result.node, facts);
-      if (parts.total <= 0) {
+      const score = scoreNode(plan, result.node, facts, 0);
+      if (score.parts.total <= 0) {
         filtered(result.node.code, query, 'Keine fachliche Übereinstimmung');
+        continue;
+      }
+      if (result.node.kind === 'file' && (!hasObject || score.parts.objectIdentification <= 0)) {
+        filtered(result.node.code, query, 'Einzelakte ohne konkreten Objektbezug');
         continue;
       }
       const bonus =
         result.node.kind === 'file' && hasObject ? 3 : result.node.kind === 'subsubject' ? 2 : 0;
-      add(result.node, 'lexikalisch', parts, query, result.score, bonus);
+      add(result.node, 'lexikalisch', score, query, result.score, bonus);
     }
   }
 
-  // B: Hierarchische Suche aus der validierten Sachgruppenvorauswahl.
-  for (const groupCode of facts.suggestedGroups ?? []) {
-    const group = plan.snapshot.byCode.get(groupCode);
-    if (!group) {
-      filtered(groupCode, 'Sachgruppenvorauswahl', 'Sachgruppe nicht im Snapshot');
+  // B: Hierarchische Suche aus gültigen Sachgruppen und direkt vorgeschlagenen Positionen.
+  const preselect = new Map<string, number>();
+  for (const code of facts.suggestedGroups ?? [])
+    preselect.set(code, Math.max(preselect.get(code) ?? 0, 2));
+  for (const code of facts.suggestedPositions ?? [])
+    preselect.set(code, Math.max(preselect.get(code) ?? 0, 5));
+  for (const [code, points] of preselect) {
+    const node = plan.snapshot.byCode.get(code);
+    if (!node) {
+      filtered(code, 'Modellvorauswahl', 'Position nicht im Snapshot');
       continue;
     }
-    const groupParts = emptyParts();
-    groupParts.hierarchy = 3;
-    add(group, 'hierarchie', finalize(groupParts), 'Sachgruppenvorauswahl', 0, 0);
-    const children = plan.snapshot.children.get(group.code) ?? [];
+    const score = scoreNode(plan, node, facts, points);
+    score.parts.hierarchy = Math.max(score.parts.hierarchy, points >= 5 ? 4 : 3);
+    finalize(score.parts);
+    add(node, 'hierarchie', score, 'Modellvorauswahl', 0, node.kind === 'subsubject' ? 2 : 0);
+    const children = plan.snapshot.children.get(node.code) ?? [];
     const descendants = [
       ...children,
       ...children.flatMap((child) => plan.snapshot.children.get(child.code) ?? []),
     ];
-    for (const node of descendants) {
-      if (node.kind === 'file' && !hasObject) {
-        filtered(node.code, groupCode, 'Einzelakte ohne konkreten Objektbezug');
+    for (const child of descendants) {
+      if (child.kind === 'file' && !hasObject) {
+        filtered(child.code, code, 'Einzelakte ohne konkreten Objektbezug');
         continue;
       }
-      const parts = scoreText(plan, node, facts);
-      parts.hierarchy = node.kind === 'group' ? 3 : 2;
-      finalize(parts);
-      const bonus = node.kind === 'file' && hasObject ? 3 : node.kind === 'subsubject' ? 2 : 0;
-      add(node, 'hierarchie', parts, groupCode, 0, bonus);
+      const childScore = scoreNode(plan, child, facts, 0);
+      if (child.kind === 'file' && childScore.parts.objectIdentification <= 0) {
+        filtered(child.code, code, 'Einzelakte ohne konkreten Objektbezug');
+        continue;
+      }
+      childScore.parts.hierarchy = child.kind === 'group' ? 3 : 2;
+      finalize(childScore.parts);
+      const bonus = child.kind === 'file' && hasObject ? 3 : child.kind === 'subsubject' ? 2 : 0;
+      add(child, 'hierarchie', childScore, code, 0, bonus);
     }
   }
 
-  // C: Gezielte Suche nach passenden Einzelakten bei konkretem Objektbezug.
+  // C: Gezielte Objektsuche nach Einzelakten – ausschließlich bei konkreter Objektidentifikation.
   if (hasObject) {
     const objectQueries = [...new Set([...facts.objects, ...(facts.concreteTerms ?? [])])].slice(
       0,
@@ -350,16 +564,21 @@ export function buildCandidates(
     for (const query of objectQueries) {
       for (const result of plan.search.search(query, 40)) {
         if (result.node.kind !== 'file') continue;
-        const parts = scoreText(plan, result.node, facts);
-        parts.object += 2;
-        finalize(parts);
-        add(result.node, 'einzelakte', parts, query, result.score, 3);
+        const score = scoreNode(plan, result.node, facts, 0);
+        if (score.parts.objectIdentification <= 0) {
+          filtered(result.node.code, query, 'Einzelakte ohne konkreten Objektbezug');
+          continue;
+        }
+        score.parts.objectIdentification += 2;
+        finalize(score.parts);
+        add(result.node, 'einzelakte', score, query, result.score, 3);
       }
     }
   }
 
   const ordered = [...scores.values()].sort(
-    (a, b) => b.rank - a.rank || a.code.localeCompare(b.code, 'de'),
+    (a, b) =>
+      b.ownEvidence - a.ownEvidence || b.rank - a.rank || a.code.localeCompare(b.code, 'de'),
   );
   const cap = Math.max(1, Math.ceil(max / 2));
   const chosen: ScoreState[] = [];
@@ -396,10 +615,12 @@ export function buildCandidates(
       keywords: node.keywords.slice(0, 30),
       evidence: Math.round(state.parts.total),
       origins: [...state.origins],
+      classificationHint: node.classificationHint,
+      evidenceParts: state.parts,
+      matchedTerms: [...state.matchedTerms].slice(0, 12),
     };
   });
 
-  const concepts = factConcepts(facts);
   const diagnostics: DiagnosticCandidate[] = candidates.map((candidate) => {
     const state = scores.get(candidate.code)!;
     const node = plan.snapshot.byCode.get(candidate.code)!;
@@ -409,20 +630,13 @@ export function buildCandidates(
       searchScore: state.searchScore,
       specificityBonus: state.bonus,
       rank: state.rank,
-      matchedKeywords: node.keywords.filter((keyword) => {
-        const keywordTokens = tokenize(
-          plan.snapshot.keywordLabels.get(normalize(keyword)) ?? keyword,
-        );
-        return keywordTokens.some((token) =>
-          concepts.some((concept) => tokenMatch(concept, token)),
-        );
-      }),
-      matchedAncestorTerms: [
-        ...new Set(ancestors(plan, node).flatMap((parent) => tokenize(parent.title))),
-      ].filter((term) => concepts.includes(term)),
+      matchedKeywords: [...state.matchedKeywords],
+      matchedAncestorTerms: [...state.matchedAncestors],
       triggeredBy: [...new Set(state.queries)].slice(0, 8),
       origins: [...state.origins],
       evidenceParts: state.parts,
+      evidenceSources: [...state.sources.values()].slice(0, 30),
+      ownEvidence: state.ownEvidence,
       offered: true,
       excludedReason: null,
     };

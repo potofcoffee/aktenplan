@@ -1,0 +1,44 @@
+version: '0.1'
+prefix: P
+groups:
+  P2:
+    title: Gesundheit
+    classification_hint: 'Ärztliche Befunde und Behandlungsunterlagen der Archivperson; keine Abrechnungen.'
+    subjects:
+      P21:
+        - title: Medizinische Versorgung
+          classification_hint: 'Behandlungsdokumente der Archivperson, abgegrenzt von Zahlungsunterlagen.'
+        - title: Befundberichte
+          classification_hint: 'Befundberichte und Arztbriefe mit Diagnose, auch wenn Therapieempfehlungen enthalten sind.'
+        - title: Behandlungspläne
+          classification_hint: 'Eigenständige Behandlungspläne ohne Befundcharakter.'
+  P5:
+    title: Sachvermögen und Fahrzeuge
+    subjects:
+      P51:
+        - title: Fahrzeugangelegenheiten
+          classification_hint: 'Eigene Fahrzeuge, Kauf, Leasing und Versicherungen; nicht die Anmietung.'
+        - title: Fahrzeuge
+          classification_hint: 'Kauf und Leasing eigener Fahrzeuge.'
+        - title: Kraftfahrzeugversicherungen
+          classification_hint: 'Versicherungsverträge und Rechnungen für ein bekanntes Fahrzeug.'
+      P55:
+        - title: Verkehrsangelegenheiten
+        - title: Transportleistungen
+        - title: Mietfahrzeuge
+          classification_hint: 'Anmietung von Kraftfahrzeugen, auch mit umfangreichen AGB und Versicherungsbedingungen.'
+      P56:
+        - title: Werkstatt und Reparatur
+          classification_hint: 'Reparaturaufträge und Werkstattrechnungen für ein identifiziertes Fahrzeug.'
+        - title: Synthetisches Referenzfahrzeug
+          classification_hint: 'Einzelfahrzeug mit konkreter Objektbezeichnung.'
+  P6:
+    title: Personal
+    subjects:
+      P64:
+        - title: Personalangelegenheiten
+        - title: Beschäftigung
+        - title: Dienstrecht
+        - title: IT-Projekte
+        - title: Entgelt und Bezüge
+          classification_hint: 'Gehaltsabrechnungen und Vergütungsunterlagen; Bank- und Steuerdaten sind Nebeninformationen.'

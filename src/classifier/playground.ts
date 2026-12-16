@@ -20,6 +20,13 @@ const inputSchema = z.object({
   referenceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
   paperlessInstructions: z.string().max(32_000).default(''),
   expectedCode: z.string().max(40).nullable().default(null),
+  expectedDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/u)
+    .nullable()
+    .default(null),
+  expectedCorrespondent: z.string().max(160).nullable().default(null),
+  expectedTitle: z.string().max(240).nullable().default(null),
   repetitions: z.number().int().min(1).max(3).default(1),
 });
 const exportSchema = z.object({
@@ -31,6 +38,16 @@ const exportSchema = z.object({
 const searchSchema = z.object({ query: z.string().trim().min(1).max(200) });
 const jsonObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Optionaler Sollwertvergleich; nicht angegebene Erwartungen bleiben neutral. */
+function matchesExpectation(
+  result: unknown,
+  field: 'code' | 'documentDate' | 'correspondent' | 'title',
+  expected: string | null,
+): boolean | null {
+  if (expected === null) return null;
+  return jsonObject(result) && result['kind'] === 'classified' && result[field] === expected;
+}
 
 function requireSession(
   request: FastifyRequest,
@@ -55,7 +72,7 @@ function page(content: string): string {
 }
 function playgroundHtml(): string {
   return page(
-    `<script type="module" src="/passkey.js"></script><h1>Klassifikations-Playground</h1><p>Untersucht die aktuelle Klassifikationspipeline mit einem nicht gespeicherten Testlauf. Das Ergebnis verändert weder Dokumente noch Aktenplan.</p><div class="alert alert-warning" role="note">Der eingegebene Dokumenttext und die Hinweise werden für diese Analyse an den konfigurierten KI-Anbieter übertragen. Verwende nur Inhalte, die du dort verarbeiten lassen darfst.</div><form id="classifier-form" novalidate><div class="mb-3"><label class="form-label" for="ocr">OCR-Text</label><textarea class="form-control" id="ocr" name="content" rows="10" maxlength="100000" required></textarea><div class="form-text">Maximal 100.000 Zeichen. Der Inhalt bleibt nur für diesen Browserlauf im Arbeitsspeicher.</div></div><div class="mb-3"><label class="form-label" for="file">UTF-8-Textdatei</label><input class="form-control" id="file" type="file" accept=".txt,text/plain"><div class="form-text" id="file-status" aria-live="polite"></div></div><div class="row g-3"><div class="col-12 col-md-6"><label class="form-label" for="filename">Ursprünglicher Dateiname (optional)</label><input class="form-control" id="filename" maxlength="260"></div><div class="col-12 col-md-6"><label class="form-label" for="reference-date">Referenzdatum</label><input class="form-control" id="reference-date" type="date" required></div></div><div class="mt-3 mb-3"><label class="form-label" for="instructions">Paperless-AI-Metadatenhinweise (optional)</label><textarea class="form-control" id="instructions" rows="3" maxlength="32000"></textarea></div><div class="mb-3"><label class="form-label" for="expected">Erwartetes Aktenzeichen (optional)</label><input class="form-control" id="expected" maxlength="40" aria-describedby="expected-results"><div id="expected-results" class="list-group mt-1" role="listbox" aria-label="Aktenplansuche"></div></div><div class="form-check mb-3"><input class="form-check-input" id="repeat" type="checkbox"><label class="form-check-label" for="repeat">Dreimal sequenziell ausführen</label></div><button class="btn btn-primary" type="submit">Klassifikation ausführen</button><button class="btn btn-outline-secondary ms-2 d-none" id="cancel" type="button">Läufe abbrechen</button><p class="mt-3" role="status" aria-live="polite" id="run-status"></p></form><section id="results" class="mt-4" aria-live="polite"></section>`,
+    `<script type="module" src="/passkey.js"></script><h1>Klassifikations-Playground</h1><p>Untersucht die aktuelle Klassifikationspipeline mit einem nicht gespeicherten Testlauf. Das Ergebnis verändert weder Dokumente noch Aktenplan.</p><div class="alert alert-warning" role="note">Der eingegebene Dokumenttext und die Hinweise werden für diese Analyse an den konfigurierten KI-Anbieter übertragen. Verwende nur Inhalte, die du dort verarbeiten lassen darfst.</div><form id="classifier-form" novalidate><div class="mb-3"><label class="form-label" for="ocr">OCR-Text</label><textarea class="form-control" id="ocr" name="content" rows="10" maxlength="100000" required></textarea><div class="form-text">Maximal 100.000 Zeichen. Der Inhalt bleibt nur für diesen Browserlauf im Arbeitsspeicher.</div></div><div class="mb-3"><label class="form-label" for="file">UTF-8-Textdatei</label><input class="form-control" id="file" type="file" accept=".txt,text/plain"><div class="form-text" id="file-status" aria-live="polite"></div></div><div class="row g-3"><div class="col-12 col-md-6"><label class="form-label" for="filename">Ursprünglicher Dateiname (optional)</label><input class="form-control" id="filename" maxlength="260"></div><div class="col-12 col-md-6"><label class="form-label" for="reference-date">Referenzdatum</label><input class="form-control" id="reference-date" type="date" required></div></div><div class="mt-3 mb-3"><label class="form-label" for="instructions">Paperless-AI-Metadatenhinweise (optional)</label><textarea class="form-control" id="instructions" rows="3" maxlength="32000"></textarea></div><div class="mb-3"><label class="form-label" for="expected">Erwartetes Aktenzeichen (optional)</label><input class="form-control" id="expected" maxlength="40" aria-describedby="expected-results"><div id="expected-results" class="list-group mt-1" role="listbox" aria-label="Aktenplansuche"></div></div><div class="row g-3"><div class="col-12 col-md-4"><label class="form-label" for="expected-date">Erwartetes Dokumentdatum (optional)</label><input class="form-control" id="expected-date" type="date"></div><div class="col-12 col-md-4"><label class="form-label" for="expected-correspondent">Erwarteter Korrespondent (optional)</label><input class="form-control" id="expected-correspondent" maxlength="160"></div><div class="col-12 col-md-4"><label class="form-label" for="expected-title">Erwarteter Titel (optional)</label><input class="form-control" id="expected-title" maxlength="240"></div></div><div class="form-check mb-3"><input class="form-check-input" id="repeat" type="checkbox"><label class="form-check-label" for="repeat">Dreimal sequenziell ausführen</label></div><button class="btn btn-primary" type="submit">Klassifikation ausführen</button><button class="btn btn-outline-secondary ms-2 d-none" id="cancel" type="button">Läufe abbrechen</button><p class="mt-3" role="status" aria-live="polite" id="run-status"></p></form><section id="results" class="mt-4" aria-live="polite"></section>`,
   );
 }
 
@@ -147,6 +164,9 @@ export function registerPlaygroundRoutes(
           referenceDate,
           paperlessInstructions,
           expectedCode,
+          expectedDate,
+          expectedCorrespondent,
+          expectedTitle,
           repetitions,
         } = parsed.data;
         const input = { content, fileName, today: referenceDate, paperlessInstructions };
@@ -185,22 +205,21 @@ export function registerPlaygroundRoutes(
               message: trace.error?.message ?? 'Interner Verarbeitungsfehler.',
             };
           }
-          resultRuns.push({
-            trace,
-            result,
-            expectedMatch: expectedCode
-              ? jsonObject(result) && result['kind'] === 'classified'
-                ? result['code'] === expectedCode
-                : false
-              : null,
-          });
+          const codeMatches = matchesExpectation(result, 'code', expectedCode);
+          resultRuns.push({ trace, result, expectedMatch: codeMatches });
           trace.expected = {
             code: expectedCode,
-            matches: expectedCode
-              ? jsonObject(result) && result['kind'] === 'classified'
-                ? result['code'] === expectedCode
-                : false
-              : null,
+            matches: codeMatches,
+            documentDate: expectedDate,
+            documentDateMatches: matchesExpectation(result, 'documentDate', expectedDate),
+            correspondent: expectedCorrespondent,
+            correspondentMatches: matchesExpectation(
+              result,
+              'correspondent',
+              expectedCorrespondent,
+            ),
+            title: expectedTitle,
+            titleMatches: matchesExpectation(result, 'title', expectedTitle),
           };
         }
         return reply.header('Cache-Control', 'no-store').send({ runs: resultRuns });

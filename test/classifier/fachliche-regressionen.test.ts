@@ -147,12 +147,16 @@ async function run(
 }
 
 describe('Fachliche Überarbeitung der Klassifikationspipeline', () => {
-  it('erzeugt die kompakte Übersicht dynamisch ohne Unterpositionen und Stichwörter', () => {
+  it('erzeugt die vollständige Übersicht mit Untergruppen, ohne Einzelakten und Stichwortlisten', () => {
     const overview = buildCompactPlanOverview(plan.snapshot);
     expect(overview.text).toContain('P21 Medizinische Versorgung');
-    expect(overview.text).not.toContain('P21.1 Befundberichte');
+    expect(overview.text).toContain('P21.1 Befundberichte');
+    expect(overview.text).toContain('P64.4 Entgelt und Bezüge');
     expect(overview.text).not.toContain('P51.1-001');
-    expect(overview.text).not.toContain('Kraftfahrzeugversicherung');
+    expect(overview.text).not.toContain('Gehaltsabrechnung:');
+    expect(overview.entries).toBe(
+      plan.snapshot.nodes.filter((node) => node.kind !== 'file').length,
+    );
     expect(overview.truncated).toBe(false);
   });
 
@@ -421,7 +425,7 @@ describe('Fachliche Überarbeitung der Klassifikationspipeline', () => {
     ).toContain('einzelakte');
   });
 
-  it('lehnt eine Einzelakte ohne ausreichenden Objektbezug ab', async () => {
+  it('bietet eine Einzelakte ohne ausreichenden Objektbezug gar nicht erst an', async () => {
     const { result, trace } = await run(
       baseFacts({
         mainConcern: 'Fahrzeugbestellung',
@@ -432,7 +436,14 @@ describe('Fachliche Überarbeitung der Klassifikationspipeline', () => {
       selectCode('P51.1-001'),
     );
     expect(result.kind).toBe('review');
-    expect(trace.selection?.rejectionReasons).toContain('Einzelakte ohne Objektbezug');
+    expect(result.kind !== 'classified' || result.code !== 'P51.1-001').toBe(true);
+    expect(
+      trace.search.filtered.some(
+        (entry) =>
+          entry.code === 'P51.1-001' &&
+          entry.reason.includes('Einzelakte ohne konkreten Objektbezug'),
+      ),
+    ).toBe(true);
   });
 
   it('führt eine tatsächliche fachliche Mehrdeutigkeit zur manuellen Prüfung', async () => {
@@ -514,10 +525,10 @@ describe('Fachliche Überarbeitung der Klassifikationspipeline', () => {
       baseFacts({ mainConcern: 'Gehaltsabrechnung', suggestedGroups: ['P64'] }),
       selectCode('P64.4'),
     );
-    trace.expected = { code: 'P21.1', matches: false };
+    trace.expected = { code: 'P99.9', matches: false };
     const prompts = captured
       .flatMap((messages) => messages.map((message) => message.content))
       .join('\n');
-    expect(prompts).not.toContain('P21.1');
+    expect(prompts).not.toContain('P99.9');
   });
 });

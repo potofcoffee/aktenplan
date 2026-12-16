@@ -52,7 +52,10 @@ export function buildPromptExport(snapshot: PlanSnapshot, includeKeywords: boole
     .sort((left, right) => compareNatural(left.code, right.code))
     .map(({ code, title }) => {
       const keywords = includeKeywords ? keywordsForNode(snapshot, code, title) : [];
-      return `${code} ${title}${keywords.length > 0 ? ` | ${keywords.join('; ')}` : ''}`;
+      const hint = normalizedWhitespace(snapshot.byCode.get(code)?.classificationHint ?? '');
+      return `${code} ${title}${keywords.length > 0 ? ` | ${keywords.join('; ')}` : ''}${
+        hint ? ` | Hinweis: ${hint}` : ''
+      }`;
     });
   const body = `${lines.join('\n')}\n`;
   return Object.freeze({

@@ -17,11 +17,20 @@ prefix: P
 groups:
   P3:
     title: Finanzen und Vermögen
+    classification_hint: 'Vermögensangelegenheiten ohne laufende Bezüge.'
     subjects:
-      P31: [Bankwesen, Girokonten, Zahlungsdienste, Kredite]
+      P31:
+        - title: Bankwesen
+          classification_hint: 'Konten und Zahlungsdienste; keine Kredite.'
+        - Girokonten
+        - title: Zahlungsdienste
+          classification_hint: 'Zahlungsverkehr, nicht die Abrechnung.'
+        - Kredite
 ```
 
-Wurzel: Mapping mit version (String), prefix (String), groups (Mapping). Hauptgruppenschlüssel bestehen im aktuellen Format aus Präfix und einer Ziffer; Sachgruppenschlüssel aus Präfix und zwei Ziffern, wobei die erste Ziffer zur Hauptgruppe passt. Hauptgruppe: title (nichtleerer String), subjects (Mapping von Sachgruppen auf nichtleere String-Listen). Element 0 ist der Sachgruppentitel. Element n ab 1 erzeugt die Untergruppe mit Suffix .n. Eine Liste mit nur einem Element ist gültig. Beispiel: P31, P31.1, P31.2, P31.3. Listen niemals umsortieren; Positionen nicht wiederverwenden. Präfixe dynamisch laden; gegen das jeweilige Präfix validieren. Die Anzeige eines Präfixbereichs kann als virtueller Wurzelknoten erfolgen; dieser ist kein explizit vergebenes Aktenzeichen. Bereichstitel sind im aktuellen YAML nicht definiert.
+Wurzel: Mapping mit version (String), prefix (String), groups (Mapping). Optional ist `classification_hint` (nichtleerer String, höchstens 2000 Zeichen) direkt an der Hauptgruppe sowie an Sachgruppen und Untergruppen. Dort ersetzt ein Listenpunkt den bisherigen reinen Titelstring durch ein Mapping mit `title` und optional `classification_hint`; beide Formen dürfen in derselben Liste gemischt werden. Der Hinweis beschreibt Geltungsbereich und Abgrenzung der Position und wird als fachliches Datum verarbeitet, nicht als Systemanweisung. Details und Migration unter [Klassifikationspipeline V3](adr/0005-klassifikationspipeline-v3.md).
+
+Hauptgruppenschlüssel bestehen im aktuellen Format aus Präfix und einer Ziffer; Sachgruppenschlüssel aus Präfix und zwei Ziffern, wobei die erste Ziffer zur Hauptgruppe passt. Hauptgruppe: title (nichtleerer String), subjects (Mapping von Sachgruppen auf nichtleere String-Listen). Element 0 ist der Sachgruppentitel. Element n ab 1 erzeugt die Untergruppe mit Suffix .n. Eine Liste mit nur einem Element ist gültig. Beispiel: P31, P31.1, P31.2, P31.3. Listen niemals umsortieren; Positionen nicht wiederverwenden. Präfixe dynamisch laden; gegen das jeweilige Präfix validieren. Die Anzeige eines Präfixbereichs kann als virtueller Wurzelknoten erfolgen; dieser ist kein explizit vergebenes Aktenzeichen. Bereichstitel sind im aktuellen YAML nicht definiert.
 
 ## Einzelakten
 
@@ -29,7 +38,9 @@ Wurzel: Mapping mit version (String), prefix (String), groups (Mapping). Hauptgr
 status: entwurf
 akten:
   I51-001: Beispielprojekt
-  P31.1-001: Beispielkonto
+  P31.1-001:
+    title: Beispielkonto
+    classification_hint: 'Nur bei eindeutig benanntem Konto.'
 ```
 
 Wurzel: status (String; beobachteter Wert entwurf), akten (Mapping Aktenzeichen -> nichtleerer Titel). Einzelakten hängen unter Sach- oder Untergruppen und erhalten einen Bindestrich mit laufender dreistelliger Nummer (001 ff.). Nummern nicht wiederverwenden. Keine weiteren Statuswerte als verbindlich annehmen. Die Aktenordnung erwähnt optional @Kürzel für Personenbezug; im aktuellen Register nicht beobachtet. Syntax und Personenregister erst nach fachlicher Festlegung unterstützen.
@@ -47,7 +58,7 @@ Wurzel: version (String), stichwoerter (Mapping nichtleerer Begriff -> nichtleer
 
 ## Normalisiertes internes Modell (kein YAML-Format)
 
-Ein Knoten enthält code, title, kind (group/subject/subsubject/file), prefix, parentCode (null für Hauptgruppen) und keywords. Kinder und Vorfahren werden aus Elternbeziehungen abgeleitet. Der Arbeitsspeicher-Snapshot führt zusätzlich die normalisierten Stichwortziele und die originalgetreue Schreibweise jedes Stichworts. Index und API werden aus demselben unveränderlichen Snapshot erzeugt. Git-Commit als Snapshot-Metadatum führen.
+Ein Knoten enthält code, title, kind (group/subject/subsubject/file), prefix, parentCode (null für Hauptgruppen), keywords und classificationHint (String oder null). Der Hinweis wird im Suchindex mitgeführt, in der Positionsansicht, in JSON-/Markdown-Exporten, im KI-Kompaktexport und in den Kandidateninformationen der zweiten Modellstufe ausgegeben. Bestehende YAML-Dateien ohne Hinweis bleiben unverändert gültig; classificationHint ist dann null. Kinder und Vorfahren werden aus Elternbeziehungen abgeleitet. Der Arbeitsspeicher-Snapshot führt zusätzlich die normalisierten Stichwortziele und die originalgetreue Schreibweise jedes Stichworts. Index und API werden aus demselben unveränderlichen Snapshot erzeugt. Git-Commit als Snapshot-Metadatum führen.
 
 ## Validierung und Fehlerverhalten
 

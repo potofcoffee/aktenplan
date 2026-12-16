@@ -63,6 +63,80 @@ describe('Datenvertrag', () => {
     await expect(loadSnapshot(root)).rejects.toThrow('Stichwortziel nicht vorhanden');
   });
 
+  it('lädt optionale fachliche Hinweise an Gruppe, Sachgruppe, Untergruppe und Einzelakte', async () => {
+    const root = await copyFixture();
+    await writeFile(
+      path.join(root, 'aktenplaene/alpha.yaml'),
+      [
+        'version: "0.1"',
+        'prefix: A',
+        'groups:',
+        '  A1:',
+        '    title: Beispielhauptgruppe',
+        '    classification_hint: "Geltungsbereich der Hauptgruppe"',
+        '    subjects:',
+        '      A11:',
+        '        - title: Erste Sachgruppe',
+        '          classification_hint: "Abgrenzung zur zweiten Sachgruppe"',
+        '        - Erste Untergruppe',
+        '        - title: Zweite Untergruppe',
+        '          classification_hint: "Nur bei konkretem Objekt"',
+      ].join('\n'),
+    );
+    await writeFile(
+      path.join(root, 'register/einzelakten.yaml'),
+      [
+        'status: entwurf',
+        'akten:',
+        '  A11.2-001:',
+        '    title: Synthetische Einzelakte',
+        '    classification_hint: "Konkreter Objektbezug erforderlich"',
+        '  B21-001: Synthetischer Vorgang zwei',
+      ].join('\n'),
+    );
+    const snapshot = await loadSnapshot(root);
+    expect(snapshot.byCode.get('A1')?.classificationHint).toBe('Geltungsbereich der Hauptgruppe');
+    expect(snapshot.byCode.get('A11')?.classificationHint).toBe(
+      'Abgrenzung zur zweiten Sachgruppe',
+    );
+    expect(snapshot.byCode.get('A11.1')?.classificationHint).toBeNull();
+    expect(snapshot.byCode.get('A11.2')?.classificationHint).toBe('Nur bei konkretem Objekt');
+    expect(snapshot.byCode.get('A11.2-001')?.classificationHint).toBe(
+      'Konkreter Objektbezug erforderlich',
+    );
+  });
+
+  it('lehnt ungültige fachliche Hinweise ab und akzeptiert alte reine Titelstrings', async () => {
+    const root = await copyFixture();
+    await writeFile(
+      path.join(root, 'aktenplaene/alpha.yaml'),
+      [
+        'version: "0.1"',
+        'prefix: A',
+        'groups:',
+        '  A1:',
+        '    title: Beispielhauptgruppe',
+        '    subjects:',
+        '      A11: [Erste Sachgruppe, Erste Untergruppe]',
+      ].join('\n'),
+    );
+    expect((await loadSnapshot(root)).byCode.get('A11.1')?.classificationHint).toBeNull();
+    await writeFile(
+      path.join(root, 'aktenplaene/alpha.yaml'),
+      [
+        'version: "0.1"',
+        'prefix: A',
+        'groups:',
+        '  A1:',
+        '    title: Beispielhauptgruppe',
+        '    classification_hint: ""',
+        '    subjects:',
+        '      A11: [Erste Sachgruppe]',
+      ].join('\n'),
+    );
+    await expect(loadSnapshot(root)).rejects.toThrow();
+  });
+
   it('priorisiert ein vollständiges Aktenzeichen vor Texttreffern', async () => {
     const snapshot = await loadSnapshot(fixture);
     const [first] = new PlanSearch(snapshot).search('A11');

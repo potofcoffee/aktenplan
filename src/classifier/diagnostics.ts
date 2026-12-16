@@ -1,4 +1,5 @@
 import type { ClassificationTrace, DiagnosticCandidate, ValidationDetail } from './types.js';
+import { maskIdentifiers } from './redaction.js';
 
 export interface DiagnosticExportOptions {
   readonly includeFacts: boolean;
@@ -6,20 +7,34 @@ export interface DiagnosticExportOptions {
 
 const REDACTED = '[redigiert]';
 
+/** Sensitive Identifikatoren werden auch im erweiterten Export maskiert. */
+function masked(value: string): string {
+  return maskIdentifiers(value).text;
+}
+
+function safeText(value: string, includeFacts: boolean): string {
+  return includeFacts ? masked(value) : REDACTED;
+}
+
 function sanitizeValidation(
   detail: ValidationDetail | null,
   includeFacts: boolean,
 ): ValidationDetail | null {
   if (!detail) return null;
-  if (includeFacts) return detail;
   const placeholders = (values: readonly string[] | undefined): string[] =>
     Array.isArray(values) ? values.map(() => REDACTED) : [];
+  const maskList = (values: readonly string[] | undefined): string[] =>
+    Array.isArray(values) ? values.map(masked) : [];
   return {
     valid: detail.valid,
-    violations: detail.violations,
-    schemaDeviations: placeholders(detail.schemaDeviations),
-    normalizations: placeholders(detail.normalizations),
-    discarded: placeholders(detail.discarded),
+    violations: maskList(detail.violations),
+    schemaDeviations: includeFacts
+      ? maskList(detail.schemaDeviations)
+      : placeholders(detail.schemaDeviations),
+    normalizations: includeFacts
+      ? maskList(detail.normalizations)
+      : placeholders(detail.normalizations),
+    discarded: includeFacts ? maskList(detail.discarded) : placeholders(detail.discarded),
   };
 }
 
@@ -31,31 +46,53 @@ function codePath(
   if (!Array.isArray(value)) return [];
   const path = value as readonly unknown[];
   return path.map((part) =>
-    typeof part === 'string' ? (includeFacts ? part : (part.trim().split(/\s+/u)[0] ?? '')) : '',
+    typeof part === 'string'
+      ? includeFacts
+        ? masked(part)
+        : (part.trim().split(/\s+/u)[0] ?? '')
+      : '',
   );
 }
 
 function sanitizeCandidate(candidate: unknown, includeFacts: boolean): unknown {
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return null;
   const item = candidate as DiagnosticCandidate;
-  if (includeFacts) return item;
+  if (includeFacts)
+    return {
+      ...item,
+      label: masked(item.label),
+      classificationHint: item.classificationHint ? masked(item.classificationHint) : null,
+      matchedKeywords: item.matchedKeywords.map(masked),
+      matchedAncestorTerms: item.matchedAncestorTerms.map(masked),
+      matchedTerms: (item.matchedTerms ?? []).map(masked),
+      evidenceSources: (item.evidenceSources ?? []).map((source) => ({
+        ...source,
+        term: masked(source.term),
+      })),
+      triggeredBy: item.triggeredBy.map(masked),
+    };
   return {
     id: item.id,
     code: item.code,
     label: REDACTED,
+    classificationHint: null,
     path: codePath(item, false),
     evidence: item.evidence,
     evidenceParts: item.evidenceParts,
+    evidenceSources: (item.evidenceSources ?? []).map((source, index) => ({
+      ...source,
+      term: `Begriff ${index + 1}`,
+    })),
     origins: item.origins,
     searchScore: item.searchScore,
     specificityBonus: item.specificityBonus,
     rank: item.rank,
+    ownEvidence: item.ownEvidence,
     kind: item.kind,
     matchedKeywords: [],
     matchedAncestorTerms: [],
-    triggeredBy: Array.isArray(item.triggeredBy)
-      ? item.triggeredBy.map((_, index) => `Suchanfrage ${index + 1}`)
-      : [],
+    matchedTerms: [],
+    triggeredBy: item.triggeredBy.map((_, index) => `Suchanfrage ${index + 1}`),
     offered: item.offered,
     excludedReason: item.excludedReason,
   };
@@ -69,7 +106,7 @@ export function sanitizeDiagnosticTrace(
   const includeFacts = options.includeFacts;
   const outcome = trace.outcome;
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     status: trace.status,
     snapshotCommit: trace.snapshotCommit,
     model: trace.model,
@@ -113,26 +150,83 @@ export function sanitizeDiagnosticTrace(
     facts: includeFacts ? trace.facts : undefined,
     factsValidation: sanitizeValidation(trace.factsValidation, includeFacts),
     normalizationWarnings: includeFacts
-      ? trace.normalizationWarnings
+      ? trace.normalizationWarnings.map(masked)
       : trace.normalizationWarnings.map(() => REDACTED),
     suggestedGroups: trace.suggestedGroups
       ? {
-          proposed: trace.suggestedGroups.proposed,
+          proposed: includeFacts
+            ? trace.suggestedGroups.proposed.map(masked)
+            : trace.suggestedGroups.proposed.map(() => REDACTED),
           valid: trace.suggestedGroups.valid,
-          invalid: trace.suggestedGroups.invalid,
-          rationale: includeFacts ? trace.suggestedGroups.rationale : REDACTED,
+          invalid: includeFacts
+            ? trace.suggestedGroups.invalid.map(masked)
+            : trace.suggestedGroups.invalid.map(() => REDACTED),
+          rationale: safeText(trace.suggestedGroups.rationale, includeFacts),
+        }
+      : null,
+    suggestedPositions: trace.suggestedPositions
+      ? {
+          proposed: trace.suggestedPositions.proposed.map(masked),
+          valid: trace.suggestedPositions.valid,
+          invalid: trace.suggestedPositions.invalid.map(masked),
+        }
+      : null,
+    classificationHints: trace.classificationHints.map((entry) => ({
+      code: entry.code,
+      hint: safeText(entry.hint, includeFacts),
+      usedInSelection: entry.usedInSelection,
+    })),
+    dates: trace.dates
+      ? {
+          ...trace.dates,
+          billingPeriod: trace.dates.billingPeriod ? masked(trace.dates.billingPeriod) : null,
+          otherDates: trace.dates.otherDates.map(masked),
+          conflicts: trace.dates.conflicts.map(masked),
+        }
+      : null,
+    persons: trace.persons
+      ? includeFacts
+        ? {
+            ...trace.persons,
+            issuer: trace.persons.issuer ? masked(trace.persons.issuer) : null,
+            recipient: trace.persons.recipient ? masked(trace.persons.recipient) : null,
+            affectedPersons: trace.persons.affectedPersons.map(masked),
+            excludedArchivePersons: trace.persons.excludedArchivePersons.map(masked),
+            correspondent: trace.persons.correspondent ? masked(trace.persons.correspondent) : null,
+          }
+        : {
+            issuer: trace.persons.issuer ? REDACTED : null,
+            recipient: trace.persons.recipient ? REDACTED : null,
+            affectedPersons: trace.persons.affectedPersons.map(() => REDACTED),
+            excludedArchivePersons: trace.persons.excludedArchivePersons.map(() => REDACTED),
+            direction: trace.persons.direction,
+            correspondent: trace.persons.correspondent ? REDACTED : null,
+            correspondentRole: trace.persons.correspondentRole,
+          }
+      : null,
+    titleWork: trace.titleWork
+      ? {
+          originalSubject: safeText(trace.titleWork.originalSubject, includeFacts),
+          cleanedSubject: safeText(trace.titleWork.cleanedSubject, includeFacts),
+          fallbackUsed: trace.titleWork.fallbackUsed,
+          rule: trace.titleWork.rule,
+          removedPersonNames: trace.titleWork.removedPersonNames.map((name) =>
+            safeText(name, includeFacts),
+          ),
         }
       : null,
     search: {
       queries: includeFacts
-        ? trace.search.queries
+        ? trace.search.queries.map(masked)
         : trace.search.queries.map((_, index) => `Suchanfrage ${index + 1}`),
+      queryCount: trace.search.queryCount,
+      sensitiveTermsRemoved: trace.search.sensitiveTermsRemoved,
       originCounts: trace.search.originCounts,
       candidates: trace.search.candidates.map((candidate) =>
         sanitizeCandidate(candidate, includeFacts),
       ),
       filtered: includeFacts
-        ? trace.search.filtered
+        ? trace.search.filtered.map((item) => ({ ...item, query: masked(item.query) }))
         : trace.search.filtered.map((item) => ({
             code: item.code,
             query: '[redigiert]',
@@ -146,12 +240,16 @@ export function sanitizeDiagnosticTrace(
           ),
           candidateId: trace.selection.candidateId,
           code: trace.selection.code,
-          reason: includeFacts ? trace.selection.reason : REDACTED,
+          reason: trace.selection.reason ? safeText(trace.selection.reason, includeFacts) : '',
           alternativeId: trace.selection.alternativeId,
           ambiguous: trace.selection.ambiguous,
           accepted: trace.selection.accepted,
           acceptedCode: trace.selection.acceptedCode,
-          rejectionReasons: trace.selection.rejectionReasons,
+          rejectionReasons: trace.selection.rejectionReasons.map(masked),
+          conflict: trace.selection.conflict ? masked(trace.selection.conflict) : null,
+          deviationJustification: trace.selection.deviationJustification
+            ? safeText(trace.selection.deviationJustification, includeFacts)
+            : null,
           validation: sanitizeValidation(trace.selection.validation, includeFacts),
         }
       : null,
@@ -159,11 +257,32 @@ export function sanitizeDiagnosticTrace(
       id: rule.id,
       label: rule.label,
       passed: rule.passed,
-      detail: includeFacts ? rule.detail : REDACTED,
+      detail: safeText(rule.detail, includeFacts),
     })),
-    skippedRules: trace.skippedRules,
-    expected: trace.expected,
-    error: trace.error,
+    skippedRules: trace.skippedRules.map(masked),
+    expected: {
+      code: masked(trace.expected.code ?? ''),
+      matches: trace.expected.matches,
+      ...(trace.expected.documentDate !== undefined
+        ? {
+            documentDate: trace.expected.documentDate,
+            documentDateMatches: trace.expected.documentDateMatches,
+          }
+        : {}),
+      ...(trace.expected.correspondent !== undefined
+        ? {
+            correspondent: masked(trace.expected.correspondent ?? ''),
+            correspondentMatches: trace.expected.correspondentMatches,
+          }
+        : {}),
+      ...(trace.expected.title !== undefined
+        ? {
+            title: trace.expected.title ? safeText(trace.expected.title, includeFacts) : '',
+            titleMatches: trace.expected.titleMatches,
+          }
+        : {}),
+    },
+    error: trace.error ? { ...trace.error, message: masked(trace.error.message) } : null,
     outcome: outcome
       ? {
           kind: outcome.kind,
@@ -176,15 +295,16 @@ export function sanitizeDiagnosticTrace(
                   },
                   includeFacts,
                 ),
-                title: includeFacts ? outcome.title : REDACTED,
+                title: safeText(outcome.title, includeFacts),
                 documentDate: includeFacts ? outcome.documentDate : undefined,
-                correspondent: includeFacts ? outcome.correspondent : undefined,
+                correspondent:
+                  includeFacts && outcome.correspondent ? masked(outcome.correspondent) : undefined,
                 documentType: includeFacts ? outcome.documentType : undefined,
                 tags: outcome.tags,
                 customFields: outcome.customFields,
                 snapshotCommit: outcome.snapshotCommit,
               }
-            : { message: outcome.message, code: outcome.code }),
+            : { message: masked(outcome.message), code: outcome.code }),
         }
       : null,
   };

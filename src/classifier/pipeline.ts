@@ -8,17 +8,12 @@ import {
   SELECTION_JSON_SCHEMA,
   SELECTION_SYSTEM_PROMPT,
   validateExtractedFactsDetailed,
-  validDate,
   type PaperlessDocumentInput,
 } from './prompt.js';
 import { buildCandidates } from './candidates.js';
-import {
-  actionableEvents,
-  cleanCounterparty,
-  cleanSubject,
-  resolvePersons,
-  titleFor,
-} from './persons.js';
+import { actionableEvents, resolveCorrespondence, resolvePersons, titleFor } from './persons.js';
+import { resolveDocumentDate } from './dates.js';
+import { buildSubject } from './title.js';
 import type {
   ClassificationResult,
   ClassificationTrace,
@@ -86,6 +81,7 @@ async function classifyDocumentPipeline(
     trace.extraction.overviewTruncated = overview.truncated;
     trace.extraction.instructionsTruncated = prepared.instructionsTruncated;
     trace.extraction.membersProvided = prepared.membersProvided;
+    trace.extraction.overviewEntries = overview.entries;
     if (overview.truncated) trace.input.truncations.push('Aktenplanübersicht gekürzt.');
     if (prepared.instructionsTruncated)
       trace.input.truncations.push('Paperless-Metadatenhinweise gekürzt.');
@@ -144,7 +140,7 @@ async function classifyDocumentPipeline(
     aliases: options.aliases,
     archiveFamily: options.archiveFamily ?? '',
   });
-  const facts = rawFacts === null ? null : factValidation.facts;
+  let facts = rawFacts === null ? null : factValidation.facts;
   const violations =
     rawFacts === null ? ['Die Modellantwort ist kein gültiges JSON.'] : factValidation.violations;
   const validationDetail = {
@@ -181,6 +177,58 @@ async function classifyDocumentPipeline(
     trace.facts = facts;
     trace.factsValidation = validationDetail;
     trace.suggestedGroups = factValidation.suggestedGroups;
+    trace.suggestedPositions = factValidation.suggestedPositions;
+    trace.search.sensitiveTermsRemoved = factValidation.sensitiveTermsRemoved;
+  }
+  const dateResolution = resolveDocumentDate(facts, input.today);
+  if (trace) {
+    trace.dates = dateResolution.diagnostics;
+    if (dateResolution.source === 'abgeleitet:abrechnungsmonat')
+      trace.normalizationWarnings = [
+        ...trace.normalizationWarnings,
+        'Dokumentdatum aus dem ersten Tag des Abrechnungsmonats abgeleitet (kein explizites Ausstellungsdatum).',
+      ];
+  }
+  if (dateResolution.conflicts.length) {
+    markRule(
+      trace,
+      'date-plausibility',
+      'Zeitliche Plausibilität',
+      false,
+      dateResolution.conflicts.join(' '),
+    );
+  } else {
+    markRule(
+      trace,
+      'date-plausibility',
+      'Zeitliche Plausibilität',
+      true,
+      `Dokumentdatum ${dateResolution.date ?? 'fehlt'} (${dateResolution.source}).`,
+    );
+  }
+  if (
+    factValidation.discarded.some((entry) => entry.includes('Ausstellungsdatum ungültig')) &&
+    !dateResolution.diagnostics.explicitIssueDate
+  ) {
+    markRule(
+      trace,
+      'date-valid',
+      'Dokumentdatum gültig',
+      false,
+      'Übermitteltes Ausstellungsdatum ist ungültig.',
+    );
+    return finishReview(
+      trace,
+      review('Das übermittelte Ausstellungsdatum ist ungültig.'),
+      totalStarted,
+    );
+  }
+  if (dateResolution.severe) {
+    return finishReview(
+      trace,
+      review('Die Datumsangaben widersprechen sich erheblich und sind nicht geklärt.'),
+      totalStarted,
+    );
   }
   if (facts.ambiguous) {
     markRule(
@@ -203,17 +251,24 @@ async function classifyDocumentPipeline(
     true,
     'Extraktion markiert den Inhalt als eindeutig.',
   );
-  if (!facts.issueDate || !validDate(facts.issueDate)) {
+  if (!dateResolution.date) {
     markRule(
       trace,
       'date-valid',
-      'Ausstellungsdatum gültig',
+      'Dokumentdatum gültig',
       false,
-      'Ausstellungsdatum fehlt oder ist ungültig.',
+      'Weder ein explizites Ausstellungsdatum noch ein ableitbarer Abrechnungsmonat vorhanden.',
     );
-    return finishReview(trace, review('Ein eindeutiges Ausstellungsdatum fehlt.'), totalStarted);
+    return finishReview(trace, review('Ein eindeutiges Dokumentdatum fehlt.'), totalStarted);
   }
-  markRule(trace, 'date-valid', 'Ausstellungsdatum gültig', true, facts.issueDate);
+  facts = { ...facts, issueDate: dateResolution.date, issueDateSource: dateResolution.source };
+  markRule(
+    trace,
+    'date-valid',
+    'Dokumentdatum gültig',
+    true,
+    `${dateResolution.date} (${dateResolution.source})`,
+  );
   if (!facts.subjects.every((subject) => subject.length > 0)) {
     markRule(
       trace,
@@ -268,6 +323,21 @@ async function classifyDocumentPipeline(
     true,
     `${candidates.length} Kandidaten aus Commit ${plan.snapshot.commit}.`,
   );
+  if (trace) {
+    trace.search.queryCount = trace.search.queries.length;
+    const hinted = new Map<string, string>();
+    for (const candidate of candidates)
+      if (candidate.classificationHint) hinted.set(candidate.code, candidate.classificationHint);
+    for (const code of facts.suggestedPositions ?? []) {
+      const hint = plan.snapshot.byCode.get(code)?.classificationHint;
+      if (hint) hinted.set(code, hint);
+    }
+    trace.classificationHints = [...hinted].map(([code, hint]) => ({
+      code,
+      hint,
+      usedInSelection: false,
+    }));
+  }
   if (trace)
     trace.selection = {
       offered: candidates,
@@ -280,6 +350,8 @@ async function classifyDocumentPipeline(
       acceptedCode: null,
       rejectionReasons: [],
       validation: null,
+      conflict: null,
+      deviationJustification: null,
     };
 
   const selectionStarted = Date.now();
@@ -372,6 +444,7 @@ async function classifyDocumentPipeline(
     trace.selection!.reason = parsed.reason;
     trace.selection!.alternativeId = parsed.alternativeId;
     trace.selection!.ambiguous = parsed.ambiguous;
+    trace.selection!.deviationJustification = parsed.reason;
     trace.selection!.validation = { valid: true, violations: [] };
     trace.modelCalls.at(-1)!.validation = { valid: true, violations: [] };
   }
@@ -408,6 +481,44 @@ async function classifyDocumentPipeline(
   }
   markRule(trace, 'offered-candidate', 'Auswahl gehört zum Kandidatenangebot', true, offered.id);
   if (trace) trace.selection!.code = offered.code;
+  const selectedSupport = diagnostics.find((candidate) => candidate.code === offered.code);
+  const stronger = diagnostics
+    .filter(
+      (candidate) => candidate.code !== offered.code && candidate.evidenceParts.exactKeyword > 0,
+    )
+    .sort((a, b) => b.evidenceParts.exactKeyword - a.evidenceParts.exactKeyword)[0];
+  if (stronger && (selectedSupport?.ownEvidence ?? 0) === 0) {
+    const conflict = `${stronger.code} hat einen exakten Stichworttreffer für den erkannten Dokumenttyp; ${offered.code} hat keine eigene fachliche Evidenz.`;
+    if (trace) trace.selection!.conflict = conflict;
+    const justificationTerms = [
+      ...(selectedSupport?.label ?? '').split(/\s+/u),
+      ...(selectedSupport?.matchedTerms ?? []),
+      ...facts.mainConcern.split(/\s+/u),
+      ...facts.documentType.split(/\s+/u),
+    ].map((term) => term.toLocaleLowerCase('de').replace(/[^\p{L}\p{N}]/gu, ''));
+    const reasonKey = parsed.reason.toLocaleLowerCase('de').replace(/[^\p{L}\p{N}]/gu, '');
+    const justified = justificationTerms.some(
+      (term) => term.length >= 4 && reasonKey.includes(term),
+    );
+    if (!justified) {
+      markRule(trace, 'selection-justification', 'Abweichende Auswahl begründet', false, conflict);
+      return finishReview(
+        trace,
+        review(
+          'Die abweichende Auswahl gegen einen exakten Stichworttreffer ist fachlich nicht begründet.',
+        ),
+        totalStarted,
+        'Unbegründete Abweichung von starkem Stichworttreffer',
+      );
+    }
+    markRule(
+      trace,
+      'selection-justification',
+      'Abweichende Auswahl begründet',
+      true,
+      parsed.reason,
+    );
+  }
   const node = plan.snapshot.byCode.get(offered.code);
   if (!node || node.code !== offered.code) {
     markRule(
@@ -480,7 +591,23 @@ async function classifyDocumentPipeline(
     `Suchwege: ${origins.join(', ')}; gewichtete Übereinstimmung ${support?.evidenceParts.total ?? 0}. Lexikalischer Gleichstand allein ist kein Ablehnungsgrund.`,
   );
 
-  const resolution = resolvePersons(facts.subjects, options);
+  const correspondence = resolveCorrespondence(facts, options);
+  if (trace)
+    trace.persons = {
+      issuer: correspondence.issuer,
+      recipient: correspondence.recipient,
+      affectedPersons: correspondence.affectedPersons,
+      excludedArchivePersons: correspondence.excludedArchivePersons,
+      direction: facts.direction,
+      correspondent: correspondence.correspondent,
+      correspondentRole: correspondence.role,
+    };
+  if (trace)
+    trace.classificationHints = trace.classificationHints.map((entry) => ({
+      ...entry,
+      usedInSelection: entry.code === node.code,
+    }));
+  const resolution = resolvePersons(correspondence.affectedPersons, options);
   markRule(
     trace,
     'person-resolution',
@@ -490,12 +617,18 @@ async function classifyDocumentPipeline(
       ? resolution.family
         ? 'Gemeinsamer Familienbezug aus geschützter Konfiguration.'
         : 'Person über geschützte Mitglieder-/Aliasliste aufgelöst.'
-      : facts.subjects.length === 0
+      : correspondence.affectedPersons.length === 0
         ? 'Dokument enthält keinen erkannten Personenbezug.'
         : 'Keine erkannte Person passt zur geschützten Mitglieder-/Aliasliste; kein Name im Titel.',
   );
-  const subject = cleanSubject(facts.subject, resolution);
-  const title = titleFor(node.code, facts.issueDate, resolution.label, subject);
+  const cleanup = buildSubject(
+    facts.subject,
+    facts.documentType,
+    facts.referencePeriod,
+    resolution,
+  );
+  if (trace) trace.titleWork = cleanup.diagnostics;
+  const title = titleFor(node.code, dateResolution.date ?? '', resolution.label, cleanup.subject);
   if (!title) {
     markRule(
       trace,
@@ -516,15 +649,16 @@ async function classifyDocumentPipeline(
     kind: 'classified',
     code: node.code,
     title,
-    documentDate: facts.issueDate,
-    correspondent:
-      facts.direction === 'unknown' ? null : cleanCounterparty(facts.counterparty, options.aliases),
+    documentDate: dateResolution.date ?? '',
+    correspondent: correspondence.correspondent,
     documentType: facts.documentType || null,
     language: facts.language,
     tags: [],
     customFields: [{ field_name: 'Aktenzeichen', value: node.code }],
     events: actionableEvents(facts, input.today),
     facts,
+    issueDateSource: dateResolution.source,
+    correspondentRole: correspondence.role,
     snapshotCommit: plan.snapshot.commit,
     candidates,
   };
@@ -633,7 +767,8 @@ function recordSkippedRules(trace: ClassificationTrace): void {
 
 const RULES = [
   ['facts-unambiguous', 'Hauptanliegen eindeutig'],
-  ['date-valid', 'Datumsvalidierung'],
+  ['date-valid', 'Dokumentdatum gültig'],
+  ['date-plausibility', 'Zeitliche Plausibilität'],
   ['person-facts-present', 'Personenangaben nicht leer'],
   ['suggested-groups', 'Sachgruppenvorauswahl'],
   ['candidates-available', 'Kandidaten vorhanden'],
@@ -641,6 +776,7 @@ const RULES = [
   ['snapshot-existence', 'Existenz im Snapshot'],
   ['offered-candidate', 'Kandidat wurde angeboten'],
   ['plausibility', 'Fachliche Plausibilität'],
+  ['selection-justification', 'Abweichende Auswahl begründet'],
   ['title-generation', 'Titelbildung'],
   ['title-code-consistency', 'Titel/Aktenzeichen-Konsistenz'],
 ] as const;

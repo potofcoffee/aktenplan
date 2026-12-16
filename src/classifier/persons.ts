@@ -1,4 +1,4 @@
-import type { ClassifierOptions, DocumentFacts } from './types.js';
+import type { ClassifierOptions, CorrespondenceRole, DocumentFacts } from './types.js';
 
 const salutations = new Set([
   'frau',
@@ -150,6 +150,90 @@ export function cleanSubject(subject: string, resolution: PersonResolution): str
     .replace(/\s+/gu, ' ')
     .replace(/^[,\s-]+/u, '')
     .trim();
+}
+
+/** Archivpersonen werden niemals als Korrespondent übernommen. */
+export interface CorrespondenceResolution {
+  readonly correspondent: string | null;
+  readonly role: CorrespondenceRole;
+  readonly excludedArchivePersons: readonly string[];
+  readonly issuer: string | null;
+  readonly recipient: string | null;
+  readonly affectedPersons: readonly string[];
+}
+
+function isArchivePerson(value: string, options: ClassifierOptions): boolean {
+  const key = nameKey(normalizePersonName(value));
+  if (!key) return false;
+  const known = [
+    ...options.archiveMembers,
+    ...Object.keys(options.aliases),
+    ...Object.values(options.aliases),
+    familyName(options),
+  ];
+  return known.some((entry) => {
+    const entryKey = nameKey(normalizePersonName(entry));
+    return entryKey === key || (entryKey.length >= 4 && key.includes(entryKey));
+  });
+}
+
+/**
+ * Bestimmt den Korrespondenten aus Aussteller, Empfänger und Richtung.
+ * Bei ausgehenden eigenen Schreiben ist die Gegenpartei maßgeblich; bei Dokumenten
+ * zwischen externen Stellen ist es der Aussteller.
+ */
+export function resolveCorrespondence(
+  facts: DocumentFacts,
+  options: ClassifierOptions,
+): CorrespondenceResolution {
+  const excluded: string[] = [];
+  const clean = (value: string | null | undefined): string | null => {
+    const candidate = cleanCounterparty(value ?? null, options.aliases);
+    if (!candidate) return null;
+    if (isArchivePerson(candidate, options)) {
+      excluded.push(candidate.slice(0, 160));
+      return null;
+    }
+    return candidate;
+  };
+  const issuer = clean(facts.issuer);
+  const recipient = clean(facts.recipient);
+  const legacy = clean(facts.counterparty);
+  const affected = [
+    ...new Set(facts.affectedPersons?.length ? facts.affectedPersons : facts.subjects),
+  ];
+
+  let correspondent: string | null = null;
+  let role: CorrespondenceRole = 'none';
+  if (facts.direction === 'outgoing') {
+    correspondent = recipient;
+    role = recipient ? 'recipient' : 'none';
+  } else if (facts.direction === 'incoming') {
+    correspondent =
+      issuer ?? (recipient && !isArchivePerson(recipient, options) ? recipient : null) ?? legacy;
+    role = correspondent
+      ? correspondent === issuer || correspondent === legacy
+        ? 'issuer'
+        : 'recipient'
+      : 'none';
+  } else if (facts.correspondenceRole === 'issuer') {
+    correspondent = issuer ?? legacy;
+    role = correspondent ? 'issuer' : 'none';
+  } else if (facts.correspondenceRole === 'recipient') {
+    correspondent = recipient ?? legacy;
+    role = correspondent ? 'recipient' : 'none';
+  } else {
+    correspondent = legacy;
+    role = correspondent === recipient ? 'recipient' : correspondent ? 'issuer' : 'none';
+  }
+  return {
+    correspondent,
+    role,
+    excludedArchivePersons: [...new Set(excluded)],
+    issuer,
+    recipient,
+    affectedPersons: affected,
+  };
 }
 
 /** Korrespondent ohne vollständige Postanschrift. */

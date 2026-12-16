@@ -324,7 +324,10 @@ export function registerRoutes(
     const keywords = node.keywords.length
       ? `<section class="mt-4"><h2 class="h3">Stichwörter</h2><ul>${node.keywords.map((keyword) => `<li>${escapeHtml(keyword)}</li>`).join('')}</ul></section>`
       : '';
-    const content = `<nav aria-label="Hierarchischer Pfad"><a href="/">Startseite</a> / ${breadcrumb}</nav><h1 class="mt-3">${escapeHtml(node.code)} ${escapeHtml(node.title)}</h1><p><button class="btn btn-outline-secondary" type="button" data-copy-code="${escapeHtml(node.code)}">Aktenzeichen kopieren</button> <a class="btn btn-outline-secondary" href="/az/${encodeURIComponent(node.code)}.json">JSON</a> <a class="btn btn-outline-secondary" href="/az/${encodeURIComponent(node.code)}.md">Markdown</a> <a class="btn btn-outline-secondary" href="/druck/${encodeURIComponent(node.code)}">Drucken</a></p>${parent ? `<section><h2 class="h3">Übergeordnet</h2>${nodeLink(parent)}</section>` : ''}${keywords}<section class="mt-4"><h2 class="h3">Untergeordnet</h2>${nodeList(children)}</section><p class="mt-4"><a href="/az/${encodeURIComponent(node.code)}/teilbaum.md">Teilbaum als Markdown</a></p>`;
+    const hint = node.classificationHint
+      ? `<section class="mt-3"><h2 class="h3">Fachlicher Zuordnungshinweis</h2><p>${escapeHtml(node.classificationHint)}</p></section>`
+      : '';
+    const content = `<nav aria-label="Hierarchischer Pfad"><a href="/">Startseite</a> / ${breadcrumb}</nav><h1 class="mt-3">${escapeHtml(node.code)} ${escapeHtml(node.title)}</h1>${hint}<p><button class="btn btn-outline-secondary" type="button" data-copy-code="${escapeHtml(node.code)}">Aktenzeichen kopieren</button> <a class="btn btn-outline-secondary" href="/az/${encodeURIComponent(node.code)}.json">JSON</a> <a class="btn btn-outline-secondary" href="/az/${encodeURIComponent(node.code)}.md">Markdown</a> <a class="btn btn-outline-secondary" href="/druck/${encodeURIComponent(node.code)}">Drucken</a></p>${parent ? `<section><h2 class="h3">Übergeordnet</h2>${nodeLink(parent)}</section>` : ''}${keywords}<section class="mt-4"><h2 class="h3">Untergeordnet</h2>${nodeList(children)}</section><p class="mt-4"><a href="/az/${encodeURIComponent(node.code)}/teilbaum.md">Teilbaum als Markdown</a></p>`;
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/html; charset=utf-8')
@@ -359,7 +362,7 @@ export function registerRoutes(
         .send('Aktenzeichen nicht gefunden');
     const parent = node.parentCode ? plan.snapshot.byCode.get(node.parentCode) : undefined;
     const children = plan.snapshot.children.get(node.code) ?? [];
-    const markdown = `# ${markdownText(node.code)} ${markdownText(node.title)}\n\n- Art: ${node.kind}\n- Übergeordnet: ${parent ? `[${markdownText(parent.code)} ${markdownText(parent.title)}](${linkFor(parent.code)})` : 'Keines'}\n- Stichwörter: ${node.keywords.map(markdownText).join(', ') || 'Keine'}\n\n## Untergeordnet\n\n${children.map((child) => `- [${markdownText(child.code)} ${markdownText(child.title)}](${linkFor(child.code)})`).join('\n') || 'Keine'}\n`;
+    const markdown = `# ${markdownText(node.code)} ${markdownText(node.title)}\n\n- Art: ${node.kind}\n- Übergeordnet: ${parent ? `[${markdownText(parent.code)} ${markdownText(parent.title)}](${linkFor(parent.code)})` : 'Keines'}\n- Zuordnungshinweis: ${node.classificationHint ? markdownText(node.classificationHint) : 'Keiner'}\n- Stichwörter: ${node.keywords.map(markdownText).join(', ') || 'Keine'}\n\n## Untergeordnet\n\n${children.map((child) => `- [${markdownText(child.code)} ${markdownText(child.title)}](${linkFor(child.code)})`).join('\n') || 'Keine'}\n`;
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/markdown; charset=utf-8')
@@ -380,6 +383,8 @@ export function registerRoutes(
       lines.push(
         `${'#'.repeat(Math.min(depth + 1, 6))} ${markdownText(node.code)} ${markdownText(node.title)}`,
       );
+      if (node.classificationHint)
+        lines.push(`Zuordnungshinweis: ${markdownText(node.classificationHint)}`);
       for (const child of plan.snapshot.children.get(node.code) ?? []) walk(child, depth + 1);
     };
     walk(root, 0);
@@ -418,7 +423,7 @@ export function registerRoutes(
         .code(503)
         .header('Cache-Control', 'no-store')
         .send('Datenbestand nicht verfügbar');
-    const markdown = `# Aktenplan\n\nDatenstand: ${plan.snapshot.commit}\n\n${plan.snapshot.nodes.map((node) => `- ${markdownText(node.code)} ${markdownText(node.title)}`).join('\n')}\n`;
+    const markdown = `# Aktenplan\n\nDatenstand: ${plan.snapshot.commit}\n\n${plan.snapshot.nodes.map((node) => `- ${markdownText(node.code)} ${markdownText(node.title)}${node.classificationHint ? ` — Hinweis: ${markdownText(node.classificationHint)}` : ''}`).join('\n')}\n`;
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/markdown; charset=utf-8')

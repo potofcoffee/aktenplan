@@ -5,14 +5,42 @@ import { z } from 'zod';
 import type { NodeKind, PlanNode, PlanSnapshot } from './types.js';
 
 const text = z.string().trim().min(1);
+const hintText = z.string().trim().min(1).max(2000);
+/** Rückwärtskompatibel: bisher ein reiner Titelstring, jetzt optional ein Objekt mit Hinweis. */
+const positionSchema = z.union([
+  text,
+  z.object({ title: text, classification_hint: hintText.optional() }).strict(),
+]);
+const groupSchema = z
+  .object({
+    title: text,
+    classification_hint: hintText.optional(),
+    subjects: z.record(z.string(), z.array(positionSchema).min(1)),
+  })
+  .strict();
 const planFileSchema = z
   .object({
     version: text,
     prefix: z.string().regex(/^[A-Z][A-Z0-9]*$/),
-    groups: z.record(z.string(), z.unknown()),
+    groups: z.record(z.string(), groupSchema),
   })
   .strict();
-const registerSchema = z.object({ status: text, akten: z.record(z.string(), text) }).strict();
+const registerSchema = z
+  .object({ status: text, akten: z.record(z.string(), positionSchema) })
+  .strict();
+
+interface Position {
+  readonly title: string;
+  readonly hint: string | null;
+}
+
+function position(
+  value: string | { title: string; classification_hint?: string | undefined },
+): Position {
+  return typeof value === 'string'
+    ? { title: value, hint: null }
+    : { title: value.title, hint: value.classification_hint ?? null };
+}
 const keywordsSchema = z
   .object({ version: text, stichwoerter: z.record(text, z.array(text).min(1)) })
   .strict();
@@ -65,10 +93,11 @@ function addNode(
   kind: NodeKind,
   prefix: string,
   parentCode: string | null,
+  hint: string | null = null,
 ): void {
   if (seen.has(code)) throw new Error(`Doppeltes Aktenzeichen: ${code}`);
   seen.add(code);
-  nodes.push({ code, title, kind, prefix, parentCode, keywords: [] });
+  nodes.push({ code, title, kind, prefix, parentCode, keywords: [], classificationHint: hint });
 }
 
 export async function loadSnapshot(
@@ -92,43 +121,45 @@ export async function loadSnapshot(
     const prefix = parsed.prefix;
     if (prefixes.has(prefix)) throw new Error(`Doppelter Präfix: ${prefix}`);
     prefixes.add(prefix);
-    for (const [groupCode, rawGroup] of Object.entries(parsed.groups)) {
-      if (
-        !new RegExp(`^${prefix}\\d$`).test(groupCode) ||
-        typeof rawGroup !== 'object' ||
-        rawGroup === null ||
-        Array.isArray(rawGroup)
-      )
+    for (const [groupCode, group] of Object.entries(parsed.groups)) {
+      if (!new RegExp(`^${prefix}\\d$`).test(groupCode))
         throw new Error(`Ungültige Hauptgruppe: ${groupCode}`);
-      const group = rawGroup as Record<string, unknown>;
-      if (
-        typeof group['title'] !== 'string' ||
-        group['title'].trim() === '' ||
-        !isStringRecord(group['subjects'])
-      )
-        throw new Error(`Ungültige Hauptgruppe: ${groupCode}`);
-      addNode(nodes, seen, groupCode, group['title'].trim(), 'group', prefix, null);
-      for (const [subjectCode, rawSubjects] of Object.entries(group['subjects'])) {
+      addNode(
+        nodes,
+        seen,
+        groupCode,
+        group.title,
+        'group',
+        prefix,
+        null,
+        group.classification_hint ?? null,
+      );
+      for (const [subjectCode, rawSubjects] of Object.entries(group.subjects)) {
         if (subjectCode !== `${groupCode}0` && !new RegExp(`^${groupCode}\\d$`).test(subjectCode))
           throw new Error(`Ungültige Sachgruppe: ${subjectCode}`);
-        if (
-          !Array.isArray(rawSubjects) ||
-          rawSubjects.length < 1 ||
-          rawSubjects.some((v) => typeof v !== 'string' || v.trim() === '')
-        )
-          throw new Error(`Ungültige Sachgruppe: ${subjectCode}`);
-        const [subjectTitle, ...subtitles] = rawSubjects as string[];
-        if (!subjectTitle) throw new Error(`Titel fehlt: ${subjectCode}`);
-        addNode(nodes, seen, subjectCode, subjectTitle.trim(), 'subject', prefix, groupCode);
-        subtitles.forEach((title, index) =>
+        const positions = rawSubjects.map(position);
+        const [subject, ...subsubjects] = positions;
+        if (!subject) throw new Error(`Titel fehlt: ${subjectCode}`);
+        addNode(
+          nodes,
+          seen,
+          subjectCode,
+          subject.title,
+          'subject',
+          prefix,
+          groupCode,
+          subject.hint,
+        );
+        subsubjects.forEach((entry, index) =>
           addNode(
             nodes,
             seen,
             `${subjectCode}.${index + 1}`,
-            title.trim(),
+            entry.title,
             'subsubject',
             prefix,
             subjectCode,
+            entry.hint,
           ),
         );
       }
@@ -139,14 +170,15 @@ export async function loadSnapshot(
   const registerDocument = await parseFile(path.join(root, registerFile));
   sourceFiles.push({ path: registerFile, document: registerDocument });
   const register = registerSchema.parse(registerDocument);
-  for (const [code, title] of Object.entries(register.akten)) {
+  for (const [code, rawEntry] of Object.entries(register.akten)) {
+    const entry = position(rawEntry);
     const parentCode = code.replace(/-\d{3}$/, '');
     const parent = nodes.find((node) => node.code === parentCode);
     if (!/^.+-\d{3}$/.test(code) || !parent)
       throw new Error(`Einzelakte ohne gültige übergeordnete Sach-/Untergruppe: ${code}`);
     if (!['subject', 'subsubject'].includes(parent.kind))
       throw new Error(`Einzelakte mit ungültiger Ebene: ${code}`);
-    addNode(nodes, seen, code, title, 'file', parent.prefix, parentCode);
+    addNode(nodes, seen, code, entry.title, 'file', parent.prefix, parentCode, entry.hint);
   }
 
   const keywordPath = 'register/stichwoerter.yaml';
@@ -185,8 +217,4 @@ export async function loadSnapshot(
       sourceFiles.map((file) => Object.freeze({ ...file, document: Object.freeze(file.document) })),
     ),
   });
-}
-
-function isStringRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

@@ -5,6 +5,7 @@ export interface AktenzeichenTreffer {
   readonly aktenzeichen: string;
   readonly titel: string;
   readonly art: PlanNode['kind'];
+  readonly hinweis?: string;
 }
 
 function normalized(value: string): string {
@@ -37,7 +38,12 @@ function distanceAtMostOne(left: string, right: string): boolean {
 }
 
 function nodeResult(node: PlanNode): AktenzeichenTreffer {
-  return { aktenzeichen: node.code, titel: node.title, art: node.kind };
+  return {
+    aktenzeichen: node.code,
+    titel: node.title,
+    art: node.kind,
+    ...(node.classificationHint ? { hinweis: node.classificationHint } : {}),
+  };
 }
 
 function ancestors(plan: PlanService, node: PlanNode): PlanNode[] {
