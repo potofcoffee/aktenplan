@@ -38,6 +38,8 @@ const envSchema = z
     CLASSIFIER_MAX_CANDIDATES: z.coerce.number().int().min(1).max(30).default(12),
     CLASSIFIER_ARCHIVE_MEMBERS: z.string().default('[]'),
     CLASSIFIER_ALIASES: z.string().default('{}'),
+    CLASSIFIER_ARCHIVE_FAMILY: z.string().max(80).default(''),
+    CLASSIFIER_TEMPERATURE: z.coerce.number().min(0).max(2).default(0),
   })
   .superRefine((value, context) => {
     if (!value.CLASSIFIER_ENABLED) return;

@@ -157,7 +157,11 @@ export function registerPlaygroundRoutes(
             config.CLASSIFIER_MODEL,
             plan.snapshot.commit,
           );
-          const client = new MistralClient(config.MISTRAL_API_KEY, config.CLASSIFIER_MODEL);
+          const client = new MistralClient(
+            config.MISTRAL_API_KEY,
+            config.CLASSIFIER_MODEL,
+            config.CLASSIFIER_TEMPERATURE ?? 0,
+          );
           let result: unknown;
           try {
             result = await classifyDocument(
@@ -169,6 +173,8 @@ export function registerPlaygroundRoutes(
                 archiveMembers: JSON.parse(config.CLASSIFIER_ARCHIVE_MEMBERS) as string[],
                 aliases: JSON.parse(config.CLASSIFIER_ALIASES) as Record<string, string>,
                 timeoutMs: 60_000,
+                temperature: config.CLASSIFIER_TEMPERATURE ?? 0,
+                archiveFamily: config.CLASSIFIER_ARCHIVE_FAMILY ?? '',
               },
               controller.signal,
               trace,

@@ -117,9 +117,8 @@ describe('Parser und Klassifikationskern', () => {
     expect(trace.facts?.mainConcern).toContain('Gehaltsmitteilung');
     expect(trace.search.queries).toContain('Gehaltsmitteilung und Entgeltabrechnung');
     expect(trace.selection?.candidateId).toBe('c1');
-    expect(trace.validation.some((rule) => rule.id === 'minimum-evidence' && rule.passed)).toBe(
-      true,
-    );
+    expect(trace.validation.some((rule) => rule.id === 'plausibility' && rule.passed)).toBe(true);
+    expect(trace.selection?.acceptedCode).toBe('P64.4');
     expect(trace.modelCalls).toHaveLength(2);
     expect(trace.input.ocrCharacters).toBe(input.content.length);
     expect(trace.status).toBe('classified');
@@ -226,15 +225,15 @@ describe('Parser und Klassifikationskern', () => {
     expect(result.kind).toBe('review');
   });
 
-  it('meldet einen gültigen, aber fachlich unpassenden IT-Treffer mit Evidenzprüfung', async () => {
+  it('verwirft eine fachliche Auswahl nicht allein wegen niedrigerer lexikalischer Evidenz', async () => {
     const outputs = [JSON.stringify(facts({ searchTerms: ['Gehaltsmitteilung', 'IT-Projekt'] }))];
     const model: ModelClient = {
       complete(messages): Promise<{ content: string }> {
         if (outputs.length) return Promise.resolve({ content: outputs.shift() ?? '{}' });
         const request = JSON.parse(messages[1]?.content ?? '{}') as {
-          candidates?: Array<{ id: string; path: string[] }>;
+          kandidaten?: Array<{ id: string; path: string[] }>;
         };
-        const candidate = request.candidates?.find((item) =>
+        const candidate = request.kandidaten?.find((item) =>
           item.path.some((part) => part.startsWith('P64.3 ')),
         );
         return Promise.resolve({
@@ -248,15 +247,22 @@ describe('Parser und Klassifikationskern', () => {
         return { promptTokens: 0, completionTokens: 0 };
       },
     };
+    const trace = createClassificationTrace(input, 'mistral-test', 'synthetic-commit');
     const result = await classifyDocument(
       input,
       plan,
       model,
       options,
       new AbortController().signal,
+      trace,
     );
-    expect(result.kind).toBe('review');
-    if (result.kind === 'review') expect(result.message).toMatch(/fachlich nicht ausreichend/u);
+    expect(result.kind).toBe('classified');
+    if (result.kind === 'classified') expect(result.code).toBe('P64.3');
+    expect(
+      trace.validation.some((rule) =>
+        ['minimum-evidence', 'strongest-evidence', 'evidence-tie'].includes(rule.id),
+      ),
+    ).toBe(false);
   });
 
   it('behält eine legitime führende Null unverändert', async () => {

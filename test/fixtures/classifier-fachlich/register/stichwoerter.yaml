@@ -1,0 +1,18 @@
+version: '0.1'
+stichwoerter:
+  Gehaltsabrechnung: [P64.4]
+  Entgeltabrechnung: [P64.4]
+  Besoldung: [P64.4]
+  Krankenversicherung: [P64.4]
+  Lohnsteuer: [P64.4]
+  Mietvertrag: [P55.2]
+  Mietfahrzeug: [P55.2]
+  Transporter: [P55.2]
+  Befundbericht: [P21.1]
+  Arztbericht: [P21.1]
+  Medizinischer Bericht: [P21.1]
+  Kindergeld: [P13.1]
+  Fahrzeugbestellung: [P51.1]
+  Fahrzeugleasing: [P51.1]
+  Kraftfahrzeugversicherung: [P51.2]
+  Kostenerstattung: [P64.4]

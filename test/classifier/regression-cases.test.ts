@@ -75,6 +75,7 @@ const cases: readonly Scenario[] = [
     expected: 'P51.1-001',
     mainConcern: 'Fahrzeugbestellung',
     searchTerms: ['Fahrzeugbestellung'],
+    objects: ['Synthetische Fahrzeugbestellung'],
     plan: 'individual',
   },
   {
@@ -117,9 +118,9 @@ function modelFor(scenario: Scenario): ModelClient {
           completionTokens: 5,
         });
       const request = JSON.parse(messages[1]?.content ?? '{}') as {
-        candidates?: Array<{ id: string; path: string[] }>;
+        kandidaten?: Array<{ id: string; path: string[] }>;
       };
-      const candidate = request.candidates?.find((item) =>
+      const candidate = request.kandidaten?.find((item) =>
         item.path.some((part) => part.startsWith(`${scenario.expected} `)),
       );
       return Promise.resolve({

@@ -1,6 +1,8 @@
 import type { PlanService } from '../data/index.js';
 import type { PaperlessDocumentInput } from './prompt.js';
 
+export type SearchOrigin = 'hierarchie' | 'lexikalisch' | 'einzelakte';
+
 export interface DocumentFacts {
   readonly mainConcern: string;
   readonly searchTerms: readonly string[];
@@ -17,11 +19,24 @@ export interface DocumentFacts {
   readonly privateContext: boolean;
   readonly ambiguous: boolean;
   readonly events: readonly DocumentEvent[];
+  /** Abstrakte fachliche Suchbegriffe (vor konkreten Details priorisiert). */
+  readonly abstractTerms?: readonly string[];
+  /** Konkrete dokumentbezogene Suchbegriffe. */
+  readonly concreteTerms?: readonly string[];
+  /** Synonyme der Dokumentart. */
+  readonly documentTypeSynonyms?: readonly string[];
+  /** Bis zu drei aus der kompakten Aktenplanübersicht vorgeschlagene Sachgruppen. */
+  readonly suggestedGroups?: readonly string[];
+  /** Kurze Begründung der Sachgruppenauswahl. */
+  readonly groupRationale?: string;
+  /** Erwähnte Nebeninformationen, die nicht das Hauptanliegen darstellen. */
+  readonly secondaryInformation?: readonly string[];
 }
 
 export interface DocumentEvent {
   readonly title: string;
   readonly date: string;
+  /** Leer bei ganztägigen Terminen. */
   readonly time: string;
   readonly kind: string;
 }
@@ -33,6 +48,20 @@ export interface ClassificationCandidate {
   readonly path: readonly string[];
   readonly keywords: readonly string[];
   readonly evidence: number;
+  /** Suchwege, über die der Kandidat gefunden wurde. */
+  readonly origins?: readonly SearchOrigin[];
+}
+
+export interface EvidenceBreakdown {
+  readonly mainConcern: number;
+  readonly documentType: number;
+  readonly abstract: number;
+  readonly concrete: number;
+  readonly keyword: number;
+  readonly object: number;
+  readonly hierarchy: number;
+  readonly secondary: number;
+  readonly total: number;
 }
 
 export type DiagnosticStatus = 'running' | 'classified' | 'review' | 'technical_error' | 'aborted';
@@ -44,6 +73,7 @@ export interface DiagnosticModelCall {
   completionTokens: number;
   validation: { valid: boolean; violations: readonly string[] } | null;
   error: string | null;
+  temperature: number | null;
 }
 export interface DiagnosticCandidate extends ClassificationCandidate {
   readonly kind: 'group' | 'subject' | 'subsubject' | 'file';
@@ -53,8 +83,16 @@ export interface DiagnosticCandidate extends ClassificationCandidate {
   readonly matchedKeywords: readonly string[];
   readonly matchedAncestorTerms: readonly string[];
   readonly triggeredBy: readonly string[];
+  readonly origins: readonly SearchOrigin[];
+  readonly evidenceParts: EvidenceBreakdown;
   readonly offered: boolean;
   readonly excludedReason: string | null;
+}
+export interface SuggestedGroupDiagnostics {
+  readonly proposed: readonly string[];
+  readonly valid: readonly string[];
+  readonly invalid: readonly string[];
+  readonly rationale: string;
 }
 export interface ClassificationTrace {
   readonly version: 1;
@@ -68,19 +106,35 @@ export interface ClassificationTrace {
     truncations: string[];
     referenceDate: string;
   };
+  /** Aufbereitung der ersten KI-Stufe. */
+  readonly extraction: {
+    overviewCharacters: number;
+    overviewTruncated: boolean;
+    instructionsTruncated: boolean;
+    membersProvided: number;
+  };
   readonly modelCalls: DiagnosticModelCall[];
   facts: DocumentFacts | null;
   factsValidation: { valid: boolean; violations: readonly string[] } | null;
+  /** Datenschutzgerechte Hinweise auf deterministische Reparaturen. */
+  normalizationWarnings: readonly string[];
+  suggestedGroups: SuggestedGroupDiagnostics | null;
   readonly search: {
     queries: string[];
     candidates: DiagnosticCandidate[];
     filtered: { code: string; query: string; reason: string }[];
+    originCounts: Readonly<Record<SearchOrigin, number>>;
   };
   selection: {
     offered: readonly ClassificationCandidate[];
     candidateId: string | null;
     code: string | null;
     reason: string | null;
+    alternativeId: string | null;
+    ambiguous: boolean;
+    accepted: boolean;
+    acceptedCode: string | null;
+    rejectionReasons: readonly string[];
     validation: { valid: boolean; violations: readonly string[] } | null;
   } | null;
   readonly validation: { id: string; label: string; passed: boolean | null; detail: string }[];
@@ -111,10 +165,23 @@ export function createClassificationTrace(
       truncations: [],
       referenceDate: input.today,
     },
+    extraction: {
+      overviewCharacters: 0,
+      overviewTruncated: false,
+      instructionsTruncated: false,
+      membersProvided: 0,
+    },
     modelCalls: [],
     facts: null,
     factsValidation: null,
-    search: { queries: [], candidates: [], filtered: [] },
+    normalizationWarnings: [],
+    suggestedGroups: null,
+    search: {
+      queries: [],
+      candidates: [],
+      filtered: [],
+      originCounts: { hierarchie: 0, lexikalisch: 0, einzelakte: 0 },
+    },
     selection: null,
     validation: [],
     skippedRules: [],
@@ -154,6 +221,10 @@ export interface ClassifierOptions {
   readonly archiveMembers: readonly string[];
   readonly aliases: Readonly<Record<string, string>>;
   readonly timeoutMs: number;
+  /** Explizite Temperatur für beide KI-Stufen; Standard 0. */
+  readonly temperature?: number;
+  /** Konfigurierte Archivfamilie für gemeinsame Familienbezüge. */
+  readonly archiveFamily?: string;
 }
 
 export interface ModelClient {
@@ -162,6 +233,7 @@ export interface ModelClient {
     schema: Record<string, unknown>,
     signal: AbortSignal,
     maxTokens: number,
+    temperature?: number,
   ): Promise<{
     readonly content: string;
     readonly promptTokens?: number;

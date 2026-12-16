@@ -24,6 +24,7 @@ export class MistralClient implements ModelClient {
   constructor(
     private readonly apiKey: string,
     private readonly model: string,
+    private readonly temperature = 0,
   ) {}
 
   usage(): { promptTokens: number; completionTokens: number } {
@@ -75,6 +76,7 @@ export class MistralClient implements ModelClient {
     schema: Record<string, unknown>,
     signal: AbortSignal,
     maxTokens: number,
+    temperature = this.temperature,
   ): Promise<{ content: string; promptTokens?: number; completionTokens?: number }> {
     let response: Response;
     try {
@@ -85,6 +87,7 @@ export class MistralClient implements ModelClient {
           model: this.model,
           messages,
           stream: false,
+          temperature,
           max_tokens: maxTokens,
           response_format: {
             type: 'json_schema',

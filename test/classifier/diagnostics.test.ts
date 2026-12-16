@@ -36,6 +36,11 @@ describe('redigierte Diagnoseexporte', () => {
       candidateId: null,
       code: null,
       reason: 'Geheime Person',
+      alternativeId: null,
+      ambiguous: false,
+      accepted: false,
+      acceptedCode: null,
+      rejectionReasons: [],
       validation: null,
     };
     trace.search.queries.push('Geheimer Suchbegriff');
@@ -63,6 +68,48 @@ describe('redigierte Diagnoseexporte', () => {
     expect(json).not.toContain('Geheimer Suchbegriff');
     expect(json).not.toContain('Geheime Person');
     expect(json).toContain('P1.1-001');
+  });
+
+  it('redigiert Freitexte, Suchbegriffe, Begründungen und Prüfdetails im Standardexport', () => {
+    const trace = createClassificationTrace(
+      { today: '2026-12-16', fileName: null, content: 'OCR', paperlessInstructions: '' },
+      'synthetic-model',
+      'synthetic-commit',
+    );
+    trace.suggestedGroups = {
+      proposed: ['P1.1'],
+      valid: ['P1.1'],
+      invalid: [],
+      rationale: 'Vertrauliche Begründung',
+    };
+    trace.selection = {
+      offered: [],
+      candidateId: 'c1',
+      code: 'P1.1',
+      reason: 'Vertrauliche KI-Begründung',
+      alternativeId: null,
+      ambiguous: false,
+      accepted: true,
+      acceptedCode: 'P1.1',
+      rejectionReasons: [],
+      validation: null,
+    };
+    trace.validation.push({
+      id: 'plausibility',
+      label: 'Fachliche Plausibilität',
+      passed: true,
+      detail: 'Vertrauliches Detail',
+    });
+    trace.search.queries.push('Vertraulicher Suchbegriff');
+    const standard = JSON.stringify(sanitizeDiagnosticTrace(trace));
+    expect(standard).not.toContain('Vertrauliche Begründung');
+    expect(standard).not.toContain('Vertrauliche KI-Begründung');
+    expect(standard).not.toContain('Vertrauliches Detail');
+    expect(standard).not.toContain('Vertraulicher Suchbegriff');
+    expect(standard).toContain('P1.1');
+    const extended = JSON.stringify(sanitizeDiagnosticTrace(trace, { includeFacts: true }));
+    expect(extended).toContain('Vertrauliche KI-Begründung');
+    expect(extended).toContain('Vertrauliches Detail');
   });
 
   it('nimmt Fakten nur im ausdrücklich erweiterten Export auf und rendert Markdown', () => {

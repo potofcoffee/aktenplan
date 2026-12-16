@@ -11,6 +11,8 @@ interface Candidate {
   matchedKeywords: string[];
   matchedAncestorTerms: string[];
   triggeredBy: string[];
+  origins: string[];
+  evidenceParts: Record<string, number>;
   offered: boolean;
   excludedReason: string | null;
 }
@@ -20,10 +22,23 @@ interface Trace {
   model: string;
   durationMs: number;
   input: Record<string, unknown>;
+  extraction: Record<string, unknown>;
   modelCalls: Array<Record<string, unknown>>;
   facts: Record<string, unknown> | null;
   factsValidation: unknown;
-  search: { queries: string[]; candidates: Candidate[]; filtered: unknown[] };
+  normalizationWarnings: string[];
+  suggestedGroups: {
+    proposed: string[];
+    valid: string[];
+    invalid: string[];
+    rationale: string;
+  } | null;
+  search: {
+    queries: string[];
+    candidates: Candidate[];
+    filtered: unknown[];
+    originCounts: Record<string, number>;
+  };
   selection: Record<string, unknown> | null;
   validation: Array<{ id: string; label: string; passed: boolean | null; detail: string }>;
   skippedRules: string[];
@@ -220,11 +235,17 @@ function renderRuns(): void {
   });
 }
 
+function acceptedCode(run: Run): string {
+  return run.result['kind'] === 'classified' && typeof run.result['code'] === 'string'
+    ? run.result['code']
+    : '';
+}
+
 function comparisonHtml(): string {
   if (runs.length < 2) return '';
-  const codes = runs.map((run) => run.trace.selection?.['code'] ?? '');
+  const codes = runs.map(acceptedCode);
   const first = codes[0] ?? '';
-  return `<section class="card mb-4" aria-labelledby="comparison-heading"><div class="card-body"><h2 id="comparison-heading" class="h3">Vergleich der Wiederholungen</h2><div class="table-responsive"><table class="table table-sm"><caption>Abweichungen zwischen den sequenziellen Läufen</caption><thead><tr><th scope="col">Lauf</th><th scope="col">Gewähltes Aktenzeichen</th><th scope="col">Abweichung</th><th scope="col">Erwartung</th><th scope="col">Ablehnungsgrund</th><th scope="col">Tokens</th><th scope="col">Laufzeit</th></tr></thead><tbody>${runs.map((run, index) => `<tr><th scope="row">${index + 1}</th><td>${escapeHtml(codes[index] || '–')}</td><td>${index === 0 ? 'Referenzlauf' : codes[index] === first ? 'Keine' : 'Aktenzeichen weicht ab'}</td><td>${run.expectedMatch === null ? 'Nicht angegeben' : run.expectedMatch ? 'Übereinstimmung' : 'Abweichung'}</td><td>${escapeHtml(run.result['kind'] === 'review' || run.result['kind'] === 'technical_error' ? run.result['message'] : '–')}</td><td>${run.trace.modelCalls.reduce((sum, call) => sum + Number(call['promptTokens'] ?? 0) + Number(call['completionTokens'] ?? 0), 0)}</td><td>${run.trace.durationMs} ms</td></tr>`).join('')}</tbody></table></div></div></section>`;
+  return `<section class="card mb-4" aria-labelledby="comparison-heading"><div class="card-body"><h2 id="comparison-heading" class="h3">Vergleich der Wiederholungen</h2><div class="table-responsive"><table class="table table-sm"><caption>Nur tatsächlich akzeptierte Aktenzeichen zählen als erfolgreiche Klassifikation</caption><thead><tr><th scope="col">Lauf</th><th scope="col">KI-Auswahl</th><th scope="col">Akzeptiertes Aktenzeichen</th><th scope="col">Abweichung</th><th scope="col">Erwartung</th><th scope="col">Ablehnungsgrund</th><th scope="col">Tokens</th><th scope="col">Laufzeit</th></tr></thead><tbody>${runs.map((run, index) => `<tr><th scope="row">${index + 1}</th><td>${escapeHtml(run.trace.selection?.['code'] ?? '–')}</td><td>${escapeHtml(codes[index] || '–')}</td><td>${index === 0 ? 'Referenzlauf' : codes[index] === first ? 'Keine' : 'Aktenzeichen weicht ab'}</td><td>${run.expectedMatch === null ? 'Nicht angegeben' : run.expectedMatch ? 'Übereinstimmung' : 'Abweichung'}</td><td>${escapeHtml(Array.isArray(run.trace.selection?.['rejectionReasons']) && run.trace.selection['rejectionReasons'].length ? (run.trace.selection['rejectionReasons'] as string[]).join('; ') : run.result['kind'] === 'review' || run.result['kind'] === 'technical_error' ? run.result['message'] : '–')}</td><td>${run.trace.modelCalls.reduce((sum, call) => sum + Number(call['promptTokens'] ?? 0) + Number(call['completionTokens'] ?? 0), 0)}</td><td>${run.trace.durationMs} ms</td></tr>`).join('')}</tbody></table></div></div></section>`;
 }
 
 function runHtml(run: Run, index: number): string {
@@ -232,6 +253,11 @@ function runHtml(run: Run, index: number): string {
   const kind = typeof result['kind'] === 'string' ? result['kind'] : run.trace.status;
   const classified = kind === 'classified';
   const resultCode = classified && typeof result['code'] === 'string' ? result['code'] : '';
+  const aiCode =
+    typeof run.trace.selection?.['code'] === 'string' ? run.trace.selection['code'] : '';
+  const rejectionReasons = Array.isArray(run.trace.selection?.['rejectionReasons'])
+    ? (run.trace.selection['rejectionReasons'] as string[])
+    : [];
   const selected = run.trace.search.candidates.find((candidate) => candidate.code === resultCode);
   const path = selected?.path.join(' › ') ?? resultCode;
   const usage = run.trace.modelCalls.reduce(
@@ -252,11 +278,11 @@ function runHtml(run: Run, index: number): string {
   const comparison = expectedInput?.value.trim()
     ? `<p>Erwartetes Aktenzeichen <strong>${escapeHtml(expectedInput.value)}</strong>: ${run.expectedMatch ? 'Übereinstimmung' : 'Abweichung'}</p>`
     : '';
-  return `<article class="card mb-4" aria-labelledby="run-${index}-heading"><div class="card-body"><h2 class="h3" id="run-${index}-heading">Lauf ${index + 1}: ${statusLabel}</h2><dl class="row"><dt class="col-sm-3">Aktenzeichen</dt><dd class="col-sm-9">${escapeHtml(resultCode || '–')}</dd><dt class="col-sm-3">Vollständiger Pfad</dt><dd class="col-sm-9">${escapeHtml(path || '–')}</dd>${title}${metadata}<dt class="col-sm-3">Laufzeit</dt><dd class="col-sm-9">${run.trace.durationMs} ms</dd><dt class="col-sm-3">Tokenverbrauch</dt><dd class="col-sm-9">${usage}</dd><dt class="col-sm-3">Modell</dt><dd class="col-sm-9">${escapeHtml(run.trace.model)}</dd><dt class="col-sm-3">Aktenplan-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(run.trace.snapshotCommit)}</code></dd></dl>${comparison}<p>${escapeHtml(result['message'] ?? '')}</p><div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="json">JSON exportieren</button><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="markdown">Markdown exportieren</button></div>${diagnosticHtml(run.trace, index)}</div></article>`;
+  return `<article class="card mb-4" aria-labelledby="run-${index}-heading"><div class="card-body"><h2 class="h3" id="run-${index}-heading">Lauf ${index + 1}: ${statusLabel}</h2><dl class="row"><dt class="col-sm-3">KI-Auswahl</dt><dd class="col-sm-9">${escapeHtml(aiCode || '–')}</dd><dt class="col-sm-3">Akzeptiertes Aktenzeichen</dt><dd class="col-sm-9">${escapeHtml(resultCode || '–')}</dd><dt class="col-sm-3">Vollständiger Pfad</dt><dd class="col-sm-9">${escapeHtml(path || '–')}</dd>${title}${metadata}<dt class="col-sm-3">Laufzeit</dt><dd class="col-sm-9">${run.trace.durationMs} ms</dd><dt class="col-sm-3">Tokenverbrauch</dt><dd class="col-sm-9">${usage}</dd><dt class="col-sm-3">Modell</dt><dd class="col-sm-9">${escapeHtml(run.trace.model)}</dd><dt class="col-sm-3">Aktenplan-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(run.trace.snapshotCommit)}</code></dd></dl>${comparison}<p>${escapeHtml(result['message'] ?? '')}</p>${rejectionReasons.length ? `<p class="text-danger"><strong>Ablehnungsgründe:</strong> ${escapeHtml(rejectionReasons.join('; '))}</p>` : ''}<div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="json">JSON exportieren</button><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="markdown">Markdown exportieren</button></div>${diagnosticHtml(run.trace, index)}</div></article>`;
 }
 
 function diagnosticHtml(trace: Trace, index: number): string {
-  return `<section class="mt-3" aria-label="Detaillierte Diagnose Lauf ${index + 1}">${detail('Eingabe und Vorverarbeitung', `<dl class="row"><dt class="col-sm-4">OCR-Zeichen</dt><dd class="col-sm-8">${Number(trace.input['ocrCharacters'] ?? 0)}</dd><dt class="col-sm-4">Hinweiszeichen</dt><dd class="col-sm-8">${Number(trace.input['instructionCharacters'] ?? 0)}</dd><dt class="col-sm-4">Geschätzte Eingabetokens</dt><dd class="col-sm-8">${Number(trace.input['estimatedInputTokens'] ?? 0)}</dd><dt class="col-sm-4">Referenzdatum</dt><dd class="col-sm-8">${escapeHtml(trace.input['referenceDate'])}</dd></dl>`)}${detail('Faktenextraktion', `<pre class="text-break"><code>${escapeHtml(JSON.stringify({ facts: trace.facts, validation: trace.factsValidation }, null, 2))}</code></pre>${calls(trace, 'facts')}`)}${detail('Kandidatensuche', `<p>Suchanfragen: ${escapeHtml(trace.search.queries.join(' · '))}</p>${candidateTable(trace)}<h4 class="h6 mt-3">Ausgeschlossene Treffer</h4><pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.search.filtered, null, 2))}</code></pre>`)}${detail('Fachliche Auswahl', `<pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.selection, null, 2))}</code></pre>${calls(trace, 'selection')}`)}${detail('Deterministische Validierung', `<ul>${trace.validation.map((rule) => `<li><strong>${escapeHtml(rule.label)}:</strong> ${rule.passed === null ? 'nicht bestanden' : rule.passed ? 'bestanden' : 'abgelehnt'} – ${escapeHtml(rule.detail)}</li>`).join('')}</ul><h4 class="h6">Wegen vorherigem Abbruch übersprungen</h4><ul>${trace.skippedRules.map((rule) => `<li>${escapeHtml(rule)}</li>`).join('')}</ul>`)}${detail('Technische Fehler', `<pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.error, null, 2))}</code></pre>`)}</section>`;
+  return `<section class="mt-3" aria-label="Detaillierte Diagnose Lauf ${index + 1}">${detail('Eingabe und Vorverarbeitung', `<dl class="row"><dt class="col-sm-4">OCR-Zeichen</dt><dd class="col-sm-8">${Number(trace.input['ocrCharacters'] ?? 0)}</dd><dt class="col-sm-4">Hinweiszeichen</dt><dd class="col-sm-8">${Number(trace.input['instructionCharacters'] ?? 0)}</dd><dt class="col-sm-4">Geschätzte Eingabetokens</dt><dd class="col-sm-8">${Number(trace.input['estimatedInputTokens'] ?? 0)}</dd><dt class="col-sm-4">Referenzdatum</dt><dd class="col-sm-8">${escapeHtml(trace.input['referenceDate'])}</dd><dt class="col-sm-4">Übersichtszeichen</dt><dd class="col-sm-8">${Number(trace.extraction['overviewCharacters'] ?? 0)}</dd><dt class="col-sm-4">Personen in Extraktion</dt><dd class="col-sm-8">${Number(trace.extraction['membersProvided'] ?? 0)}</dd></dl>`)}${detail('Sachgruppenvorauswahl und Normalisierung', `<dl class="row"><dt class="col-sm-4">Vorgeschlagen</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.proposed.join(', ') || '–')}</dd><dt class="col-sm-4">Gültig</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.valid.join(', ') || '–')}</dd><dt class="col-sm-4">Verworfen</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.invalid.join(', ') || '–')}</dd><dt class="col-sm-4">Begründung</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.rationale || '–')}</dd></dl><h4 class="h6 mt-3">Normalisierungswarnungen</h4><ul>${trace.normalizationWarnings.map((warning) => `<li>${escapeHtml(warning)}</li>`).join('') || '<li>Keine</li>'}</ul>`)}${detail('Faktenextraktion', `<pre class="text-break"><code>${escapeHtml(JSON.stringify({ facts: trace.facts, validation: trace.factsValidation }, null, 2))}</code></pre>${calls(trace, 'facts')}`)}${detail('Kandidatensuche', `<p>Suchanfragen: ${escapeHtml(trace.search.queries.join(' · '))}</p><p>Treffer je Suchweg: ${escapeHtml(trace.search.originCounts)}</p>${candidateTable(trace)}<h4 class="h6 mt-3">Ausgeschlossene Treffer</h4><pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.search.filtered, null, 2))}</code></pre>`)}${detail('Fachliche Auswahl', `<pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.selection, null, 2))}</code></pre>${calls(trace, 'selection')}`)}${detail('Deterministische Validierung', `<ul>${trace.validation.map((rule) => `<li><strong>${escapeHtml(rule.label)}:</strong> ${rule.passed === null ? 'nicht bestanden' : rule.passed ? 'bestanden' : 'abgelehnt'} – ${escapeHtml(rule.detail)}</li>`).join('')}</ul><h4 class="h6">Wegen vorherigem Abbruch übersprungen</h4><ul>${trace.skippedRules.map((rule) => `<li>${escapeHtml(rule)}</li>`).join('')}</ul>`)}${detail('Technische Fehler', `<pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.error, null, 2))}</code></pre>`)}</section>`;
 }
 function detail(title: string, content: string): string {
   return `<details class="mb-2"><summary class="py-2 fw-semibold">${escapeHtml(title)}</summary><div class="pt-2">${content}</div></details>`;
@@ -272,12 +298,16 @@ function calls(trace: Trace, step: string): string {
 }
 function candidateTable(trace: Trace): string {
   const candidates = [...trace.search.candidates].sort((a, b) => {
-    const left = a[sortBy as keyof Candidate];
-    const right = b[sortBy as keyof Candidate];
+    const left: unknown = a[sortBy as keyof Candidate];
+    const right: unknown = b[sortBy as keyof Candidate];
+    const text = (value: unknown): string =>
+      typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+        ? String(value)
+        : '';
     return (
       (typeof left === 'number' && typeof right === 'number'
         ? left - right
-        : String(left).localeCompare(String(right), 'de')) * sortDirection
+        : text(left).localeCompare(text(right), 'de')) * sortDirection
     );
   });
   return `<div class="table-responsive"><table class="table table-sm table-striped"><caption>Kandidaten und tatsächlich angebotene Positionen</caption><thead><tr>${[
@@ -293,7 +323,7 @@ function candidateTable(trace: Trace): string {
     )
     .join(
       '',
-    )}<th scope="col">Hierarchischer Pfad</th><th scope="col">Art</th><th scope="col">Spezifität</th><th scope="col">Stichwörter</th><th scope="col">Übergeordnete Begriffe</th><th scope="col">Suchanfrage</th><th scope="col">Angeboten</th></tr></thead><tbody>${candidates.map((candidate) => `<tr><th scope="row">${escapeHtml(candidate.code)}</th><td>${escapeHtml(candidate.label)}</td><td>${candidate.rank}</td><td>${candidate.evidence}</td><td>${candidate.searchScore}</td><td>${escapeHtml(candidate.path.join(' › '))}</td><td>${escapeHtml(candidate.kind ?? '')}</td><td>${candidate.specificityBonus}</td><td>${escapeHtml(candidate.matchedKeywords.join(', '))}</td><td>${escapeHtml(candidate.matchedAncestorTerms.join(', '))}</td><td>${escapeHtml(candidate.triggeredBy.join(', '))}</td><td>${candidate.offered ? 'Ja' : 'Nein'}</td></tr>`).join('')}</tbody></table></div>`;
+    )}<th scope="col">Hierarchischer Pfad</th><th scope="col">Art</th><th scope="col">Spezifität</th><th scope="col">Stichwörter</th><th scope="col">Übergeordnete Begriffe</th><th scope="col">Suchanfrage</th><th scope="col">Herkunft</th><th scope="col">Gewichtung</th><th scope="col">Angeboten</th></tr></thead><tbody>${candidates.map((candidate) => `<tr><th scope="row">${escapeHtml(candidate.code)}</th><td>${escapeHtml(candidate.label)}</td><td>${candidate.rank}</td><td>${candidate.evidence}</td><td>${candidate.searchScore}</td><td>${escapeHtml(candidate.path.join(' › '))}</td><td>${escapeHtml(candidate.kind ?? '')}</td><td>${candidate.specificityBonus}</td><td>${escapeHtml(candidate.matchedKeywords.join(', '))}</td><td>${escapeHtml(candidate.matchedAncestorTerms.join(', '))}</td><td>${escapeHtml(candidate.triggeredBy.join(', '))}</td><td>${escapeHtml(candidate.origins.join(', '))}</td><td>${escapeHtml(candidate.evidenceParts)}</td><td>${candidate.offered ? 'Ja' : 'Nein'}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 async function exportRun(index: number, markdown: boolean): Promise<void> {

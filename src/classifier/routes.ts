@@ -240,7 +240,11 @@ export function registerClassifierRoutes(
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(new Error('timeout')), 60_000);
       request.raw.once('aborted', () => controller.abort(new Error('client disconnected')));
-      const client = new MistralClient(config.MISTRAL_API_KEY, config.CLASSIFIER_MODEL);
+      const client = new MistralClient(
+        config.MISTRAL_API_KEY,
+        config.CLASSIFIER_MODEL,
+        config.CLASSIFIER_TEMPERATURE ?? 0,
+      );
       try {
         if (validated.test) {
           await client.probe(controller.signal);
@@ -282,6 +286,8 @@ export function registerClassifierRoutes(
             archiveMembers: parseMembers(config.CLASSIFIER_ARCHIVE_MEMBERS),
             aliases: parseAliases(config.CLASSIFIER_ALIASES),
             timeoutMs: 60_000,
+            temperature: config.CLASSIFIER_TEMPERATURE ?? 0,
+            archiveFamily: config.CLASSIFIER_ARCHIVE_FAMILY ?? '',
           },
           controller.signal,
         );

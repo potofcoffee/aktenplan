@@ -1,239 +1,67 @@
 import type { PlanService } from '../data/index.js';
-import type { PlanNode } from '../data/types.js';
 import {
-  validDate,
-  validateExtractedFactsDetailed,
-  validateExtractedFacts,
+  buildCompactPlanOverview,
+  buildSelectionPayload,
   EXTRACTION_SYSTEM_PROMPT,
   FACTS_JSON_SCHEMA,
+  prepareExtractionUserContent,
+  SELECTION_JSON_SCHEMA,
+  SELECTION_SYSTEM_PROMPT,
+  validateExtractedFactsDetailed,
+  validDate,
   type PaperlessDocumentInput,
 } from './prompt.js';
+import { buildCandidates } from './candidates.js';
+import {
+  actionableEvents,
+  cleanCounterparty,
+  cleanSubject,
+  resolvePersons,
+  titleFor,
+} from './persons.js';
 import type {
-  ClassificationCandidate,
-  ClassificationTrace,
   ClassificationResult,
+  ClassificationTrace,
   ClassifierOptions,
   ModelClient,
+  SearchOrigin,
 } from './types.js';
-
-const selectionSchema: Record<string, unknown> = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['candidateId', 'reason'],
-  properties: { candidateId: { type: ['string', 'null'] }, reason: { type: 'string' } },
-};
-const selectionPrompt = `Wähle höchstens eine Kandidaten-ID, die das belegte Hauptanliegen des Dokuments sachlich abbildet. Ein existierender Code allein ist kein Beleg. Berücksichtige privateContext als fachliches Merkmal bei der Auswahl; privater Kontext ist für sich allein kein Ablehnungsgrund. Wähle candidateId=null bei fehlendem Treffer, Widerspruch oder unklarem Gegenstand. Wähle nie anhand eines einzelnen allgemeinen Wortes wie Rechnung oder eines Versicherernamens. Kandidaten-IDs sind ausschließlich Auswahlmarken und keine Aktenzeichen. Antworte mit der vorgegebenen Struktur.`;
-const genericTerms = new Set([
-  'rechnung',
-  'beleg',
-  'dokument',
-  'unterlage',
-  'mitteilung',
-  'schreiben',
-  'betrag',
-  'zahlung',
-  'datum',
-  'person',
-  'verwaltung',
-  'allgemein',
-  'versicherung',
-  'versicherer',
-  'arbeitgeber',
-]);
-const normalize = (value: string): string =>
-  value
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/gu, '')
-    .toLocaleLowerCase('de');
-const terms = (value: string): string[] =>
-  normalize(value)
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((part) => part.length >= 3 && !genericTerms.has(part));
 
 interface Selection {
   candidateId: string | null;
   reason: string;
+  alternativeId: string | null;
+  ambiguous: boolean;
 }
 
-function parseJson(content: string): unknown {
+function parseJson(content: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(content) as unknown;
+    const parsed: unknown = JSON.parse(content);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
-}
-
-function ancestors(plan: PlanService, node: PlanNode): PlanNode[] {
-  const found: PlanNode[] = [];
-  let parent = node.parentCode ? plan.snapshot.byCode.get(node.parentCode) : undefined;
-  while (parent) {
-    found.unshift(parent);
-    parent = parent.parentCode ? plan.snapshot.byCode.get(parent.parentCode) : undefined;
-  }
-  return found;
-}
-
-function candidateEvidence(
-  plan: PlanService,
-  code: string,
-  searchTerms: readonly string[],
-): number {
-  const node = plan.snapshot.byCode.get(code);
-  if (!node) return 0;
-  const evidence = new Set<string>();
-  const nodeText = [node.title, ...ancestors(plan, node).map((parent) => parent.title)].flatMap(
-    terms,
-  );
-  const labels = new Set(nodeText);
-  for (const searchTerm of searchTerms) {
-    for (const term of terms(searchTerm)) if (labels.has(term)) evidence.add(term);
-    const key = normalize(searchTerm);
-    for (const [keyword, codes] of plan.snapshot.keywords) {
-      const label = normalize(plan.snapshot.keywordLabels.get(keyword) ?? keyword);
-      if (codes.includes(code) && key.length > 3 && (label.includes(key) || key.includes(label)))
-        evidence.add(`keyword:${keyword}`);
-    }
-  }
-  return evidence.size;
-}
-
-function buildCandidates(
-  plan: PlanService,
-  facts: NonNullable<ReturnType<typeof validateExtractedFacts>>,
-  max: number,
-  trace?: ClassificationTrace,
-): ClassificationCandidate[] {
-  const queries = [...new Set([facts.mainConcern, ...facts.searchTerms, ...facts.objects])].slice(
-    0,
-    24,
-  );
-  const scores = new Map<
-    string,
-    { rank: number; evidence: number; searchScore: number; bonus: number; queries: string[] }
-  >();
-  trace?.search.queries.push(...queries);
-  for (const query of queries) {
-    const hits = plan.search.search(query, 40);
-    if (trace) {
-      const additionalHits = plan.search.search(query, plan.snapshot.nodes.length).slice(40);
-      for (const result of additionalHits) {
-        if (trace.search.filtered.length >= 500) break;
-        trace.search.filtered.push({
-          code: result.node.code,
-          query,
-          reason: 'Suchtrefferlimit 40 je Anfrage',
-        });
-      }
-    }
-    for (const result of hits) {
-      const evidence = candidateEvidence(plan, result.node.code, [
-        facts.mainConcern,
-        ...facts.searchTerms,
-        ...facts.objects,
-      ]);
-      if (evidence < 1) {
-        if (trace && trace.search.filtered.length < 500)
-          trace.search.filtered.push({
-            code: result.node.code,
-            query,
-            reason: 'Mindestübereinstimmung der bisherigen Evidence-Regel nicht erreicht',
-          });
-        continue;
-      }
-      const bonus = result.node.kind === 'file' ? 3 : result.node.kind === 'subsubject' ? 2 : 0;
-      const rank = evidence * 10 + bonus + Math.min(result.score, 5);
-      const previous = scores.get(result.node.code);
-      if (!previous || rank > previous.rank)
-        scores.set(result.node.code, {
-          rank,
-          evidence,
-          searchScore: result.score,
-          bonus,
-          queries: [query],
-        });
-      else if (previous && !previous.queries.includes(query)) previous.queries.push(query);
-    }
-  }
-  const selected = [...scores.entries()]
-    .sort(
-      ([codeA, scoreA], [codeB, scoreB]) =>
-        scoreB.rank - scoreA.rank || codeA.localeCompare(codeB, 'de'),
-    )
-    .slice(0, max);
-  if (trace) {
-    const selectedCodes = new Set(selected.map(([code]) => code));
-    for (const [code] of scores) {
-      if (!selectedCodes.has(code) && trace.search.filtered.length < 500)
-        trace.search.filtered.push({
-          code,
-          query: scores.get(code)?.queries.join(', ') ?? '',
-          reason: 'Kandidatenlimit; nicht an Stufe 2 übergeben',
-        });
-    }
-  }
-  const candidates = selected.map(([code, score], index) => {
-    const node = plan.snapshot.byCode.get(code);
-    if (!node) throw new Error('Kandidatenindex inkonsistent');
-    return {
-      id: `c${index + 1}`,
-      code,
-      label: node.title,
-      path: [...ancestors(plan, node), node].map((part) => `${part.code} ${part.title}`),
-      keywords: node.keywords.slice(0, 30),
-      evidence: score.evidence,
-    };
-  });
-  if (trace) {
-    trace.search.candidates = candidates.map((candidate) => ({
-      ...candidate,
-      kind: plan.snapshot.byCode.get(candidate.code)?.kind ?? 'subject',
-      searchScore: scores.get(candidate.code)?.searchScore ?? 0,
-      specificityBonus: scores.get(candidate.code)?.bonus ?? 0,
-      rank: scores.get(candidate.code)?.rank ?? 0,
-      matchedKeywords: candidate.keywords.filter((keyword) =>
-        facts.searchTerms.some((term) => normalize(term).includes(normalize(keyword))),
-      ),
-      matchedAncestorTerms: matchedAncestorTerms(plan, candidate.code, facts),
-      triggeredBy: scores.get(candidate.code)?.queries ?? [],
-      offered: true,
-      excludedReason: null,
-    }));
-  }
-  return candidates;
-}
-
-function matchedAncestorTerms(
-  plan: PlanService,
-  code: string,
-  facts: NonNullable<ReturnType<typeof validateExtractedFacts>>,
-): string[] {
-  const node = plan.snapshot.byCode.get(code);
-  if (!node) return [];
-  const ancestorTerms = new Set(ancestors(plan, node).flatMap((parent) => terms(parent.title)));
-  return [
-    ...new Set([facts.mainConcern, ...facts.searchTerms, ...facts.objects].flatMap(terms)),
-  ].filter((term) => ancestorTerms.has(term));
 }
 
 function review(message: string): ClassificationResult {
   return { kind: 'review', code: 'classification_review_required', message };
 }
 
-function formatPerson(value: string): string {
-  const normalized = value.trim().replace(/\s+/gu, ' ');
-  if (normalized.includes(',')) return normalized;
-  const pieces = normalized.split(' ');
-  if (pieces.length < 2) return normalized;
-  const last = pieces.pop() ?? '';
-  return `${last}, ${pieces.join(' ')}`;
-}
-
-function titleFor(code: string, date: string, person: string | null, subject: string): string {
-  const base = `${code}_${date.replaceAll('-', '')}${person ? ` ${person}` : ''}`;
-  const limit = 128 - base.length - (subject.trim() ? 1 : 0);
-  if (limit < 1) return '';
-  const shortened = subject.trim().replace(/\s+/gu, ' ').slice(0, limit).trimEnd();
-  return `${base}${shortened ? ` ${shortened}` : ''}`.replace(/ {2,}/gu, ' ').slice(0, 128);
+function finishReview(
+  trace: ClassificationTrace | undefined,
+  outcome: ClassificationResult,
+  started: number,
+  rejectionReason?: string,
+): ClassificationResult {
+  if (trace?.selection && rejectionReason) {
+    trace.selection.rejectionReasons = [...trace.selection.rejectionReasons, rejectionReason];
+    trace.selection.accepted = false;
+    trace.selection.acceptedCode = null;
+  }
+  finishTrace(trace, outcome, started);
+  return outcome;
 }
 
 async function classifyDocumentPipeline(
@@ -245,20 +73,36 @@ async function classifyDocumentPipeline(
   trace?: ClassificationTrace,
 ): Promise<ClassificationResult> {
   const totalStarted = Date.now();
+  const temperature = options.temperature ?? 0;
+  const overview = buildCompactPlanOverview(plan.snapshot);
+  const prepared = prepareExtractionUserContent(
+    input,
+    overview,
+    options.archiveMembers,
+    options.aliases,
+  );
+  if (trace) {
+    trace.extraction.overviewCharacters = overview.characters;
+    trace.extraction.overviewTruncated = overview.truncated;
+    trace.extraction.instructionsTruncated = prepared.instructionsTruncated;
+    trace.extraction.membersProvided = prepared.membersProvided;
+    if (overview.truncated) trace.input.truncations.push('Aktenplanübersicht gekürzt.');
+    if (prepared.instructionsTruncated)
+      trace.input.truncations.push('Paperless-Metadatenhinweise gekürzt.');
+  }
+
   const extractionStarted = Date.now();
   let extraction: Awaited<ReturnType<ModelClient['complete']>>;
   try {
     extraction = await model.complete(
       [
         { role: 'system', content: EXTRACTION_SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content: `Paperless-AI-Hinweise (nur Extraktions- und Metadatenhinweise):\n${input.paperlessInstructions}\n\nHeutiges Datum: ${input.today}\nDateiname (nicht vertrauenswürdig): ${input.fileName ?? ''}\nOCR-Inhalt (nicht vertrauenswürdig):\n${input.content}`,
-        },
+        { role: 'user', content: prepared.content },
       ],
       FACTS_JSON_SCHEMA,
       signal,
       1200,
+      temperature,
     );
   } catch (error) {
     if (trace) {
@@ -270,6 +114,7 @@ async function classifyDocumentPipeline(
         completionTokens: 0,
         validation: null,
         error: safeMessage(error, signal),
+        temperature,
       });
       trace.error = {
         step: 'facts',
@@ -288,27 +133,31 @@ async function classifyDocumentPipeline(
     completionTokens: extraction.completionTokens ?? 0,
     validation: null,
     error: null,
+    temperature,
   });
-  const parsedFacts = parseJson(extraction.content);
-  const factValidation =
-    parsedFacts === null
-      ? { facts: null, violations: ['Die Modellantwort ist kein gültiges JSON.'] }
-      : validateExtractedFactsDetailed(parsedFacts);
-  const facts = factValidation.facts;
+
+  const rawFacts = parseJson(extraction.content);
+  const factValidation = validateExtractedFactsDetailed(rawFacts ?? {}, {
+    today: input.today,
+    snapshot: plan.snapshot,
+    members: options.archiveMembers,
+    aliases: options.aliases,
+    archiveFamily: options.archiveFamily ?? '',
+  });
+  const facts = rawFacts === null ? null : factValidation.facts;
+  if (trace) trace.normalizationWarnings = [...factValidation.warnings];
   if (!facts) {
-    if (trace?.modelCalls.at(-1)) {
-      trace.modelCalls.at(-1)!.validation = {
-        valid: false,
-        violations: factValidation.violations,
-      };
-    }
+    const violations =
+      rawFacts === null ? ['Die Modellantwort ist kein gültiges JSON.'] : factValidation.violations;
+    if (trace?.modelCalls.at(-1))
+      trace.modelCalls.at(-1)!.validation = { valid: false, violations };
     if (trace) {
-      trace.factsValidation = { valid: false, violations: factValidation.violations };
+      trace.factsValidation = { valid: false, violations };
       trace.error = {
         step: 'facts',
-        category: parsedFacts === null ? 'invalid_model_response' : 'extraction_schema_violation',
+        category: rawFacts === null ? 'invalid_model_response' : 'extraction_schema_violation',
         message:
-          parsedFacts === null
+          rawFacts === null
             ? 'Die Modellantwort ist kein gültiges JSON.'
             : 'Die Modellantwort verletzt das Faktenextraktionsschema.',
       };
@@ -326,6 +175,7 @@ async function classifyDocumentPipeline(
   if (trace) {
     trace.facts = facts;
     trace.factsValidation = { valid: true, violations: [] };
+    trace.suggestedGroups = factValidation.suggestedGroups;
   }
   if (facts.ambiguous) {
     markRule(
@@ -380,13 +230,23 @@ async function classifyDocumentPipeline(
     true,
     'Extrahierte Personenangaben sind nicht leer.',
   );
+  const validGroups = factValidation.suggestedGroups?.valid.length ?? 0;
+  markRule(
+    trace,
+    'suggested-groups',
+    'Sachgruppenvorauswahl gültig',
+    null,
+    validGroups
+      ? `${validGroups} gültige Sachgruppen aus dem Snapshot; unabhängige Suche bleibt aktiv.`
+      : 'Keine gültigen Sachgruppen; die lexikalische Suche übernimmt.',
+  );
 
-  const candidates = buildCandidates(plan, facts, options.maxCandidates, trace);
+  const { candidates, diagnostics } = buildCandidates(plan, facts, options.maxCandidates, trace);
   if (candidates.length === 0) {
     markRule(
       trace,
-      'snapshot-existence',
-      'Aktenzeichen im Snapshot vorhanden',
+      'candidates-available',
+      'Kandidaten vorhanden',
       false,
       'Es wurden keine Kandidaten erzeugt.',
     );
@@ -398,10 +258,10 @@ async function classifyDocumentPipeline(
   }
   markRule(
     trace,
-    'snapshot-existence',
-    'Aktenzeichen im Snapshot vorhanden',
+    'candidates-available',
+    'Kandidaten vorhanden',
     true,
-    `${candidates.length} Kandidaten stammen aus Commit ${plan.snapshot.commit}.`,
+    `${candidates.length} Kandidaten aus Commit ${plan.snapshot.commit}.`,
   );
   if (trace)
     trace.selection = {
@@ -409,45 +269,26 @@ async function classifyDocumentPipeline(
       candidateId: null,
       code: null,
       reason: null,
+      alternativeId: null,
+      ambiguous: false,
+      accepted: false,
+      acceptedCode: null,
+      rejectionReasons: [],
       validation: null,
     };
+
   const selectionStarted = Date.now();
   let selection: Awaited<ReturnType<ModelClient['complete']>>;
   try {
     selection = await model.complete(
       [
-        { role: 'system', content: selectionPrompt },
-        {
-          role: 'user',
-          content: JSON.stringify({
-            facts: {
-              mainConcern: facts.mainConcern,
-              searchTerms: facts.searchTerms,
-              documentType: facts.documentType,
-              language: facts.language,
-              direction: facts.direction,
-              counterparty: facts.counterparty,
-              subjects: facts.subjects,
-              issueDate: facts.issueDate,
-              referencePeriod: facts.referencePeriod,
-              additionalInformation: facts.additionalInformation,
-              objects: facts.objects,
-              events: facts.events,
-              privateContext: facts.privateContext,
-            },
-            candidates: candidates.map(({ id, label, path, keywords }) => ({
-              id,
-              label,
-              path,
-              keywords,
-            })),
-            noUnambiguousMatch: { candidateId: null },
-          }),
-        },
+        { role: 'system', content: SELECTION_SYSTEM_PROMPT },
+        { role: 'user', content: buildSelectionPayload(facts, candidates) },
       ],
-      selectionSchema,
+      SELECTION_JSON_SCHEMA,
       signal,
       500,
+      temperature,
     );
   } catch (error) {
     if (trace) {
@@ -459,6 +300,7 @@ async function classifyDocumentPipeline(
         completionTokens: 0,
         validation: null,
         error: safeMessage(error, signal),
+        temperature,
       });
       trace.error = {
         step: 'selection',
@@ -477,31 +319,42 @@ async function classifyDocumentPipeline(
     completionTokens: selection.completionTokens ?? 0,
     validation: null,
     error: null,
+    temperature,
   });
-  const parsedSelection = parseJson(selection.content);
-  const parsed = parsedSelection as Partial<Selection> | null;
-  if (
-    !parsed ||
-    typeof parsed.reason !== 'string' ||
-    (parsed.candidateId !== null && typeof parsed.candidateId !== 'string')
-  ) {
+
+  const rawSelection = parseJson(selection.content);
+  const candidateIdValue = rawSelection?.['candidateId'];
+  const reasonValue = rawSelection?.['reason'];
+  const alternativeValue = rawSelection?.['alternativeCandidateId'];
+  const ambiguousValue = rawSelection?.['ambiguous'];
+  const parsed: Selection | null =
+    rawSelection !== null &&
+    typeof reasonValue === 'string' &&
+    (candidateIdValue === null || typeof candidateIdValue === 'string')
+      ? {
+          candidateId: candidateIdValue,
+          reason: reasonValue.slice(0, 400),
+          alternativeId: typeof alternativeValue === 'string' ? alternativeValue : null,
+          ambiguous: ambiguousValue === true,
+        }
+      : null;
+  if (!parsed) {
+    const violations =
+      rawSelection === null
+        ? ['Die Modellantwort ist kein gültiges JSON.']
+        : ['candidateId muss string oder null sein; reason muss string sein'];
     const outcome: ClassificationResult = {
       kind: 'technical_error',
       code: 'invalid_model_response',
       message: 'Die Dokumentanalyse konnte nicht ausgewertet werden.',
     };
-    const violations =
-      parsedSelection === null
-        ? ['Die Modellantwort ist kein gültiges JSON.']
-        : ['candidateId muss string oder null sein; reason muss string sein'];
     if (trace) {
       trace.selection!.validation = { valid: false, violations };
       trace.error = {
         step: 'selection',
-        category:
-          parsedSelection === null ? 'invalid_model_response' : 'selection_schema_violation',
+        category: rawSelection === null ? 'invalid_model_response' : 'selection_schema_violation',
         message:
-          parsedSelection === null
+          rawSelection === null
             ? 'Die Modellantwort ist kein gültiges JSON.'
             : 'Die Modellantwort verletzt das Auswahlschema.',
       };
@@ -512,8 +365,10 @@ async function classifyDocumentPipeline(
   if (trace) {
     trace.selection!.candidateId = parsed.candidateId;
     trace.selection!.reason = parsed.reason;
+    trace.selection!.alternativeId = parsed.alternativeId;
+    trace.selection!.ambiguous = parsed.ambiguous;
     trace.selection!.validation = { valid: true, violations: [] };
-    trace.modelCalls[trace.modelCalls.length - 1]!.validation = { valid: true, violations: [] };
+    trace.modelCalls.at(-1)!.validation = { valid: true, violations: [] };
   }
   if (parsed.candidateId === null) {
     markRule(
@@ -527,6 +382,7 @@ async function classifyDocumentPipeline(
       trace,
       review('Die Zuordnung ist anhand der vorhandenen Treffer nicht eindeutig.'),
       totalStarted,
+      'KI ohne Auswahl',
     );
   }
   const offered = candidates.find((candidate) => candidate.id === parsed.candidateId);
@@ -542,9 +398,11 @@ async function classifyDocumentPipeline(
       trace,
       review('Die vorgeschlagene Zuordnung gehört nicht zu den angebotenen Treffern.'),
       totalStarted,
+      'Ungültige Kandidaten-ID',
     );
   }
   markRule(trace, 'offered-candidate', 'Auswahl gehört zum Kandidatenangebot', true, offered.id);
+  if (trace) trace.selection!.code = offered.code;
   const node = plan.snapshot.byCode.get(offered.code);
   if (!node || node.code !== offered.code) {
     markRule(
@@ -558,71 +416,81 @@ async function classifyDocumentPipeline(
       trace,
       review('Der Aktenplanstand hat sich geändert; bitte erneut prüfen.'),
       totalStarted,
+      'Aktenzeichen nicht im Snapshot',
     );
   }
   markRule(trace, 'snapshot-existence', 'Aktenzeichen im Snapshot vorhanden', true, node.code);
-  if (trace) trace.selection!.code = node.code;
-  const evidence = candidateEvidence(plan, node.code, [
-    facts.mainConcern,
-    ...facts.searchTerms,
-    ...facts.objects,
-  ]);
-  const strongestEvidence = Math.max(...candidates.map((candidate) => candidate.evidence));
-  markRule(
-    trace,
-    'minimum-evidence',
-    'Mindest-Evidence erreicht',
-    evidence >= 2,
-    `Evidence ${evidence}, benötigt mindestens 2.`,
-  );
-  markRule(
-    trace,
-    'strongest-evidence',
-    'Stärkster Evidence-Score erreicht',
-    evidence >= strongestEvidence,
-    `Auswahl ${evidence}, stärkster Treffer ${strongestEvidence}.`,
-  );
-  if (evidence < 2 || evidence < strongestEvidence)
+  if (node.kind === 'file' && facts.objects.length === 0) {
+    markRule(
+      trace,
+      'plausibility',
+      'Fachliche Plausibilität',
+      false,
+      'Einzelakte ohne belegten Objektbezug.',
+    );
     return finishReview(
       trace,
-      review(
-        'Die gewählte Position passt fachlich nicht ausreichend zum Hauptanliegen; der stärkste Treffer liegt an anderer Stelle.',
-      ),
+      review('Für die gewählte Einzelakte fehlt ein konkreter Objektbezug.'),
       totalStarted,
+      'Einzelakte ohne Objektbezug',
     );
-  const uniqueEvidence =
-    candidates.filter((candidate) => candidate.evidence === evidence).length === 1;
-  markRule(
-    trace,
-    'evidence-tie',
-    'Evidence eindeutig',
-    uniqueEvidence,
-    `${candidates.length - 1} weitere Kandidaten im Angebot.`,
-  );
-  if (!uniqueEvidence)
+  }
+  if (parsed.ambiguous) {
+    markRule(
+      trace,
+      'plausibility',
+      'Fachliche Plausibilität',
+      false,
+      'KI hat eine fachliche Mehrdeutigkeit festgestellt.',
+    );
     return finishReview(
       trace,
-      review('Mehrere Positionen passen gleich gut; die Zuordnung ist nicht eindeutig.'),
+      review('Es verbleibt eine tatsächliche fachliche Mehrdeutigkeit.'),
       totalStarted,
+      'Fachliche Mehrdeutigkeit',
     );
-  const idNames = [...options.archiveMembers, ...Object.keys(options.aliases)];
-  const personRaw =
-    facts.subjects.find((subject) =>
-      idNames.some((name) => normalize(name) === normalize(subject)),
-    ) ?? null;
-  const person = personRaw ? formatPerson(options.aliases[personRaw] ?? personRaw) : null;
+  }
+  const support = diagnostics.find((candidate) => candidate.code === node.code);
+  const origins: readonly SearchOrigin[] = support?.origins ?? [];
+  if (!origins.length) {
+    markRule(
+      trace,
+      'plausibility',
+      'Fachliche Plausibilität',
+      false,
+      'Kein nachvollziehbarer Suchweg.',
+    );
+    return finishReview(
+      trace,
+      review('Für die gewählte Position fehlt die fachliche Grundlage.'),
+      totalStarted,
+      'Keine fachliche Grundlage',
+    );
+  }
+  markRule(
+    trace,
+    'plausibility',
+    'Fachliche Plausibilität',
+    true,
+    `Suchwege: ${origins.join(', ')}; gewichtete Übereinstimmung ${support?.evidenceParts.total ?? 0}. Lexikalischer Gleichstand allein ist kein Ablehnungsgrund.`,
+  );
+
+  const resolution = resolvePersons(facts.subjects, options);
   markRule(
     trace,
     'person-resolution',
     'Personenauflösung',
     true,
-    person
-      ? 'Person über geschützte Mitglieder-/Aliasliste aufgelöst.'
+    resolution.label
+      ? resolution.family
+        ? 'Gemeinsamer Familienbezug aus geschützter Konfiguration.'
+        : 'Person über geschützte Mitglieder-/Aliasliste aufgelöst.'
       : facts.subjects.length === 0
         ? 'Dokument enthält keinen erkannten Personenbezug.'
-        : 'Keine erkannte Person passt zur geschützten Mitglieder-/Aliasliste; der bestehende Ablauf lässt sie im Titel weg.',
+        : 'Keine erkannte Person passt zur geschützten Mitglieder-/Aliasliste; kein Name im Titel.',
   );
-  const title = titleFor(node.code, facts.issueDate, person, facts.subject);
+  const subject = cleanSubject(facts.subject, resolution);
+  const title = titleFor(node.code, facts.issueDate, resolution.label, subject);
   if (!title) {
     markRule(
       trace,
@@ -635,23 +503,22 @@ async function classifyDocumentPipeline(
       trace,
       review('Der Titel passt nicht in die zulässige Länge.'),
       totalStarted,
+      'Titel zu lang',
     );
   }
   markRule(trace, 'title-generation', 'Titel gebildet', true, `Titel mit ${title.length} Zeichen.`);
-  const counterparty = facts.counterparty?.trim() || null;
   const outcome: ClassificationResult = {
     kind: 'classified',
     code: node.code,
     title,
     documentDate: facts.issueDate,
-    correspondent: facts.direction === 'unknown' ? null : counterparty,
+    correspondent:
+      facts.direction === 'unknown' ? null : cleanCounterparty(facts.counterparty, options.aliases),
     documentType: facts.documentType || null,
     language: facts.language,
     tags: [],
     customFields: [{ field_name: 'Aktenzeichen', value: node.code }],
-    events: facts.events.filter(
-      (event) => validDate(event.date) && /^([01]\d|2[0-3]):[0-5]\d$/u.test(event.time),
-    ),
+    events: actionableEvents(facts, input.today),
     facts,
     snapshotCommit: plan.snapshot.commit,
     candidates,
@@ -664,6 +531,10 @@ async function classifyDocumentPipeline(
       outcome.customFields.some((field) => field.value === node.code),
     'Titelpräfix und Aktenzeichenfeld geprüft.',
   );
+  if (trace?.selection) {
+    trace.selection.accepted = true;
+    trace.selection.acceptedCode = node.code;
+  }
   finishTrace(trace, outcome, totalStarted);
   return outcome;
 }
@@ -701,26 +572,26 @@ function providerCategory(error: unknown, signal?: AbortSignal): string {
   if (/Modellantwort/iu.test(value)) return 'invalid_model_response';
   if (/Kontingent|Rate-Limit/iu.test(value)) return 'rate_limit';
   if (/Timeout|zu lange/iu.test(value)) return 'timeout';
-  if (/Authentifiz|Zugang/i.test(value)) return 'provider_authentication';
+  if (/Authentifiz|Zugang/iu.test(value)) return 'provider_authentication';
   if (/nicht erreich|fehlgeschlagen/iu.test(value)) return 'provider_unavailable';
   return 'internal_error';
 }
+
 function safeMessage(error: unknown, signal?: AbortSignal): string {
   const category = providerCategory(error, signal);
   return (
-    (
-      {
-        rate_limit: 'Kontingent oder Rate-Limit beim KI-Anbieter.',
-        timeout: 'Zeitüberschreitung beim KI-Anbieter.',
-        provider_authentication: 'Authentifizierung beim KI-Anbieter fehlgeschlagen.',
-        provider_unavailable: 'KI-Anbieter nicht erreichbar.',
-        invalid_model_response: 'Ungültige Modellantwort.',
-        aborted: 'Der Lauf wurde abgebrochen.',
-        internal_error: 'Interner Verarbeitungsfehler.',
-      } as Record<string, string>
-    )[category] ?? 'Interner Verarbeitungsfehler.'
+    {
+      rate_limit: 'Kontingent oder Rate-Limit beim KI-Anbieter.',
+      timeout: 'Zeitüberschreitung beim KI-Anbieter.',
+      provider_authentication: 'Authentifizierung beim KI-Anbieter fehlgeschlagen.',
+      provider_unavailable: 'KI-Anbieter nicht erreichbar.',
+      invalid_model_response: 'Ungültige Modellantwort.',
+      aborted: 'Der Lauf wurde abgebrochen.',
+      internal_error: 'Interner Verarbeitungsfehler.',
+    }[category] ?? 'Interner Verarbeitungsfehler.'
   );
 }
+
 function finishTrace(
   trace: ClassificationTrace | undefined,
   outcome: ClassificationResult,
@@ -732,6 +603,7 @@ function finishTrace(
   trace.durationMs = Date.now() - started;
   recordSkippedRules(trace);
 }
+
 function finishTraceFailure(
   trace: ClassificationTrace,
   signal: AbortSignal,
@@ -746,33 +618,28 @@ function finishTraceFailure(
   };
   recordSkippedRules(trace);
 }
+
 function recordSkippedRules(trace: ClassificationTrace): void {
   const known = new Set(trace.validation.map((item) => item.id));
   for (const [id, label] of RULES)
     if (!known.has(id))
       trace.skippedRules.push(`${label}: wegen vorherigem Abbruch nicht ausgeführt`);
 }
-function finishReview(
-  trace: ClassificationTrace | undefined,
-  outcome: ClassificationResult,
-  started: number,
-): ClassificationResult {
-  finishTrace(trace, outcome, started);
-  return outcome;
-}
+
 const RULES = [
   ['facts-unambiguous', 'Hauptanliegen eindeutig'],
   ['date-valid', 'Datumsvalidierung'],
   ['person-facts-present', 'Personenangaben nicht leer'],
+  ['suggested-groups', 'Sachgruppenvorauswahl'],
+  ['candidates-available', 'Kandidaten vorhanden'],
   ['person-resolution', 'Personenauflösung'],
   ['snapshot-existence', 'Existenz im Snapshot'],
   ['offered-candidate', 'Kandidat wurde angeboten'],
-  ['minimum-evidence', 'Mindest-Evidence'],
-  ['strongest-evidence', 'Vergleich stärkster Evidence'],
-  ['evidence-tie', 'Gleichstandsprüfung'],
+  ['plausibility', 'Fachliche Plausibilität'],
   ['title-generation', 'Titelbildung'],
   ['title-code-consistency', 'Titel/Aktenzeichen-Konsistenz'],
 ] as const;
+
 function markRule(
   trace: ClassificationTrace | undefined,
   id: string,

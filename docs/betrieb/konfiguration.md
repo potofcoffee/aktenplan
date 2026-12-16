@@ -30,6 +30,8 @@ Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Sto
 | `CLASSIFIER_MAX_CANDIDATES`      | Höchstzahl fachlicher Suchtreffer                      | `12`                           |
 | `CLASSIFIER_ARCHIVE_MEMBERS`     | geschützte JSON-Liste zulässiger Namensbezüge          | `[]`                           |
 | `CLASSIFIER_ALIASES`             | geschütztes JSON-Objekt für Titelnamen                 | `{}`                           |
+| `CLASSIFIER_ARCHIVE_FAMILY`      | Name der Archivfamilie für Familienbezüge              | leer                           |
+| `CLASSIFIER_TEMPERATURE`         | explizite Temperatur beider KI-Stufen                  | `0`                            |
 
 Der private Deploy Key muss für die Anwendungs-UID `999` lesbar sein. Bei lokalen Bind-Mounts stellt Compose dies über die ergänzende Gruppe `AKTENPLAN_SECRET_GID` her; setze sie auf die Hostgruppe, der die Secret-Datei gehört, und verwende für den privaten Schlüssel Gruppen-Leserecht (`0640`). Der öffentliche `known_hosts`-Inhalt darf `0644` haben.
 
