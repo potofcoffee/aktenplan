@@ -95,7 +95,10 @@ export function buildPaperlessValue(
           required.has(field),
         ) ?? emptyValue(raw);
     else if (field === 'tags') {
-      const tags = tagsFor(raw, result);
+      const tags = tagsFor(
+        raw,
+        result.tags.filter((tag) => tag !== 'ACL-Freigabe'),
+      );
       if (tags === null) return null;
       output[field] = tags;
     } else if (field === 'custom_fields') {
@@ -222,10 +225,7 @@ function emptyValue(rule: unknown): unknown {
   return undefined;
 }
 
-function tagsFor(
-  rule: unknown,
-  result: Extract<ClassificationResult, { kind: 'classified' }>,
-): string[] | null {
+function tagsFor(rule: unknown, proposed: readonly string[]): string[] | null {
   if (!isRecord(rule) || rule['type'] !== 'array') return null;
   const minimum = typeof rule['minItems'] === 'number' ? rule['minItems'] : 0;
   if (minimum === 0) return [];
@@ -233,17 +233,7 @@ function tagsFor(
   const allowed = rule['items']['enum'].filter(
     (value): value is string => typeof value === 'string',
   );
-  const supported = new Set(
-    [
-      result.facts.documentType,
-      result.facts.language,
-      ...result.facts.searchTerms,
-      ...result.facts.additionalInformation,
-      ...result.facts.objects,
-      ...(result.facts.direction === 'incoming' ? ['Eingang', 'Eingehend'] : []),
-      ...(result.facts.direction === 'outgoing' ? ['Ausgang', 'Ausgehend'] : []),
-    ].map((value) => value.toLocaleLowerCase('de')),
-  );
+  const supported = new Set(proposed.map((tag) => tag.toLocaleLowerCase('de')));
   const selected = allowed.filter((tag) => supported.has(tag.toLocaleLowerCase('de')));
   const maximum = typeof rule['maxItems'] === 'number' ? rule['maxItems'] : allowed.length;
   return selected.length >= minimum ? selected.slice(0, maximum) : null;

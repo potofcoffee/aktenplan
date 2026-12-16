@@ -1,4 +1,10 @@
-import type { ClassifierOptions, CorrespondenceRole, DocumentFacts } from './types.js';
+import type { PlanSnapshot } from '../data/types.js';
+import type {
+  ClassifierOptions,
+  CorrespondenceRole,
+  DocumentFacts,
+  PersonIdentity,
+} from './types.js';
 
 const salutations = new Set([
   'frau',
@@ -275,6 +281,167 @@ export function titleFor(
   if (limit < 1) return '';
   const shortened = subject.trim().replace(/\s+/gu, ' ').slice(0, limit).trimEnd();
   return `${base}${shortened ? ` ${shortened}` : ''}`.replace(/ {2,}/gu, ' ').slice(0, 128);
+}
+
+/** Liest die geschützte Personenkonfiguration aus dem JSON-Environment-Wert. */
+export function parsePersonIdentities(raw: string | undefined): readonly PersonIdentity[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const result: PersonIdentity[] = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const value = entry as Record<string, unknown>;
+      if (
+        typeof value['id'] !== 'string' ||
+        !value['id'] ||
+        typeof value['tag'] !== 'string' ||
+        !value['tag'] ||
+        typeof value['display'] !== 'string' ||
+        !value['display'] ||
+        !Array.isArray(value['names']) ||
+        value['names'].some((name: unknown) => typeof name !== 'string' || !name)
+      )
+        continue;
+      result.push({
+        id: value['id'],
+        tag: value['tag'],
+        display: value['display'],
+        names: value['names'] as string[],
+        ...(typeof value['aclTag'] === 'string' ? { aclTag: value['aclTag'] } : {}),
+      });
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+export interface IdentityResolution {
+  readonly tags: readonly string[];
+  readonly identities: readonly PersonIdentity[];
+  readonly family: boolean;
+  readonly ambiguous: boolean;
+  readonly unresolved: readonly string[];
+}
+
+function identityTokens(value: string): string[] {
+  return normalizePersonName(value)
+    .split(' ')
+    .map((part) => part.toLocaleLowerCase('de').replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter(Boolean);
+}
+
+function editDistanceAtMostOne(left: string, right: string): boolean {
+  if (Math.abs(left.length - right.length) > 1 || left.length < 4) return false;
+  let differences = 0;
+  let i = 0;
+  let j = 0;
+  while (i < left.length && j < right.length) {
+    if (left[i] === right[j]) {
+      i += 1;
+      j += 1;
+      continue;
+    }
+    differences += 1;
+    if (differences > 1) return false;
+    if (left.length > right.length) i += 1;
+    else if (right.length > left.length) j += 1;
+    else {
+      i += 1;
+      j += 1;
+    }
+  }
+  return differences + (left.length - i) + (right.length - j) <= 1;
+}
+
+function matchesIdentity(value: string, identity: PersonIdentity): boolean {
+  const tokens = identityTokens(value);
+  // Ein bloßer Nachname (etwa "Fischer") genügt nicht.
+  if (tokens.length < 2 && identity.names.every((name) => identityTokens(name).length >= 2))
+    return false;
+  return identity.names.some((name) => {
+    const alias = identityTokens(name);
+    return (
+      alias.length === tokens.length &&
+      tokens.every(
+        (token, index) =>
+          token === alias[index] || editDistanceAtMostOne(token, alias[index] ?? ''),
+      )
+    );
+  });
+}
+
+/**
+ * Leitet Personen-Tags ausschließlich aus betroffenen Personen und der geschützten
+ * Identitätenkonfiguration ab. Aussteller, Empfänger und bloß erwähnte Personen zählen nicht.
+ */
+export function resolveIdentityTags(
+  facts: DocumentFacts,
+  options: ClassifierOptions,
+  snapshot: PlanSnapshot,
+): IdentityResolution {
+  const identities = options.personIdentities ?? [];
+  if (!identities.length)
+    return { tags: [], identities: [], family: false, ambiguous: false, unresolved: [] };
+  const affected = [
+    ...new Set(facts.affectedPersons?.length ? facts.affectedPersons : facts.subjects),
+  ];
+  const joint = facts.jointContext ?? 'none';
+  if (joint === 'family') {
+    const familyTag = options.familyPersonTag ?? snapshot.metadata.familyPersonTag;
+    return { tags: [familyTag], identities: [], family: true, ambiguous: false, unresolved: [] };
+  }
+  const matched = new Map<string, PersonIdentity>();
+  const unresolved: string[] = [];
+  const ambiguousNames: string[] = [];
+  for (const person of affected) {
+    const found = identities.filter((identity) => matchesIdentity(person, identity));
+    if (found.length > 1) ambiguousNames.push(person);
+    else if (found.length === 1) matched.set(found[0]!.id, found[0]!);
+    else unresolved.push(person);
+  }
+  const resolvedIdentities = [...matched.values()];
+  if (joint === 'couple') {
+    const couple = resolvedIdentities.filter((identity) =>
+      options.personIdentities?.some(
+        (entry) => entry.id === identity.id && /rebecca|christoph/iu.test(entry.id),
+      ),
+    );
+    if (couple.length !== 2 || unresolved.length || ambiguousNames.length)
+      return {
+        tags: [],
+        identities: [],
+        family: false,
+        ambiguous: true,
+        unresolved,
+      };
+    return {
+      tags: couple.map((identity) => identity.tag),
+      identities: couple,
+      family: false,
+      ambiguous: false,
+      unresolved: [],
+    };
+  }
+  if (ambiguousNames.length || resolvedIdentities.length > 1)
+    return { tags: [], identities: [], family: false, ambiguous: true, unresolved };
+  if (resolvedIdentities.length === 1 && unresolved.length === 0)
+    return {
+      tags: [resolvedIdentities[0]!.tag],
+      identities: resolvedIdentities,
+      family: false,
+      ambiguous: false,
+      unresolved: [],
+    };
+  return {
+    tags: [],
+    identities: [],
+    family: false,
+    ambiguous: affected.length > 0,
+    unresolved,
+  };
 }
 
 /** Filtert nur zukünftige, handlungsrelevante Termine aus bereits normalisierten Fakten. */

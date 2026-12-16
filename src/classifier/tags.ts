@@ -1,0 +1,121 @@
+import type { PlanSnapshot } from '../data/types.js';
+import { allowedOutputTags, aclTagFor, type DocumentTypeResolution } from './metadata.js';
+import type { IdentityResolution } from './persons.js';
+import type { DocumentFacts } from './types.js';
+
+export interface TagProposal {
+  readonly tags: readonly string[];
+  readonly personTags: readonly string[];
+  readonly aclTag: string;
+  readonly aclRule: string;
+  readonly warnings: readonly string[];
+  readonly reviewRequired: boolean;
+}
+
+const dienstlich = 'dienstlich';
+const dienstlichPruefen = 'Dienstlich – prüfen';
+const steuerrelevant = 'steuerrelevant';
+const handlungsbedarf = 'Handlungsbedarf';
+const frist = 'Frist';
+const zuordnungPruefen = 'Zuordnung prüfen';
+
+/**
+ * Leitet ausschließlich erlaubte Tags deterministisch aus validierten Fakten ab.
+ * ACL-Freigabe, System- und manuelle Tags werden niemals vergeben.
+ */
+export function deriveTags(
+  facts: DocumentFacts,
+  typeResolution: DocumentTypeResolution,
+  identities: IdentityResolution,
+  today: string,
+  snapshot: PlanSnapshot,
+  additionalAllowedTags: readonly string[] = [],
+): TagProposal {
+  const warnings: string[] = [];
+  const proposed = new Set<string>();
+  let reviewRequired = false;
+  if (
+    typeResolution.unknown ||
+    typeResolution.ambiguous ||
+    (typeResolution.canonical === snapshot.metadata.fallbackType && !typeResolution.matchedSynonym)
+  ) {
+    reviewRequired = true;
+    warnings.push('Dokumenttyp unsicher; kanonischer Auffangtyp und fachliche Prüfung.');
+  }
+  if (identities.ambiguous) {
+    reviewRequired = true;
+    warnings.push('Personenzuordnung widersprüchlich oder unbekannt.');
+  }
+
+  if (facts.privateContext === false) proposed.add(dienstlich);
+  else {
+    const business = /dienst|beruf|firma|arbeitgeber|dienstreise|business/iu.test(
+      [
+        facts.mainConcern,
+        facts.documentType,
+        ...(facts.secondaryInformation ?? []),
+        ...(facts.additionalInformation ?? []),
+      ].join(' '),
+    );
+    if (business) {
+      proposed.add(dienstlichPruefen);
+      warnings.push('Beruflicher Bezug bei privater Archivierung; Zuordnung prüfen.');
+    }
+  }
+  if (facts.taxRelevant === true) proposed.add(steuerrelevant);
+  const deadline = facts.dates?.deadline;
+  if (deadline && today && deadline >= today) proposed.add(frist);
+  const settled = /erledigt|abgeschlossen|bezahlt|erledigt am/iu.test(
+    [
+      facts.mainConcern,
+      ...(facts.additionalInformation ?? []),
+      ...(facts.secondaryInformation ?? []),
+    ].join(' '),
+  );
+  if (facts.actionRequired === true && !settled) proposed.add(handlungsbedarf);
+  if (facts.actionRequired === true && settled)
+    warnings.push('Erledigungsstatus unklar; kein Handlungsbedarf vergeben.');
+
+  for (const tag of identities.tags) proposed.add(tag);
+
+  let aclTag: string;
+  let aclRule: string;
+  if (facts.jointContext === 'family') {
+    aclTag = 'ACL-Familie';
+    aclRule = snapshot.metadata.aclRules['familie'] ?? 'Ausdrücklich gemeinsames Familiendokument.';
+  } else if (facts.jointContext === 'couple') {
+    aclTag = 'ACL-Ehepaar';
+    aclRule = snapshot.metadata.aclRules['ehepaar'] ?? 'Ausdrücklich gemeinsames Ehepaardokument.';
+  } else if (identities.identities.length === 1 && !identities.ambiguous) {
+    aclTag = aclTagFor(identities.identities[0]!, snapshot);
+    aclRule = snapshot.metadata.aclRules['einzelperson'] ?? 'Eindeutig betroffene Person.';
+  } else {
+    aclTag = 'ACL-Prüfen';
+    aclRule =
+      snapshot.metadata.aclRules[identities.ambiguous ? 'unsicherheit' : 'sonstige_kombination'] ??
+      'Zuordnung prüfen.';
+  }
+  if (!snapshot.metadata.aclAllowed.includes(aclTag)) {
+    aclTag = 'ACL-Prüfen';
+    aclRule = snapshot.metadata.aclRules['unsicherheit'] ?? 'Zuordnung prüfen.';
+  }
+  proposed.add(aclTag);
+
+  if (reviewRequired) proposed.add(zuordnungPruefen);
+
+  const allowed = new Set([...allowedOutputTags(snapshot), ...additionalAllowedTags]);
+  const forbidden = new Set([
+    snapshot.metadata.aclFreigabeTag,
+    ...snapshot.metadata.manualOrSystemTags,
+  ]);
+  const tags = [...proposed].filter((tag) => allowed.has(tag) && !forbidden.has(tag));
+
+  return {
+    tags,
+    personTags: [...identities.tags],
+    aclTag,
+    aclRule,
+    warnings,
+    reviewRequired,
+  };
+}

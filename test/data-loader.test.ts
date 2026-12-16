@@ -137,6 +137,67 @@ describe('Datenvertrag', () => {
     await expect(loadSnapshot(root)).rejects.toThrow();
   });
 
+  it('lehnt unbekannte Metadaten-Schema-Versionen und doppelte kanonische Typen ab', async () => {
+    const root = await copyFixture();
+    await writeFile(
+      path.join(root, 'metadaten/dokumenttypen.yaml'),
+      [
+        'schema_version: 2',
+        'dokumenttypen:',
+        '  - name: Schreiben',
+        '    synonyme: []',
+        'regeln:',
+        '  neuanlage_durch_ki: false',
+        '  unbekannt: Sonstiges',
+        '  pruefung_bei_unsicherheit: true',
+        '  hinweis: test',
+      ].join('\n'),
+    );
+    await expect(loadSnapshot(root)).rejects.toThrow();
+    await writeFile(
+      path.join(root, 'metadaten/dokumenttypen.yaml'),
+      [
+        'schema_version: 1',
+        'dokumenttypen:',
+        '  - name: Schreiben',
+        '    synonyme: []',
+        '  - name: schreiben',
+        '    synonyme: []',
+        'regeln:',
+        '  neuanlage_durch_ki: false',
+        '  unbekannt: Sonstiges',
+        '  pruefung_bei_unsicherheit: true',
+        '  hinweis: test',
+      ].join('\n'),
+    );
+    await expect(loadSnapshot(root)).rejects.toThrow('doppelter kanonischer Dokumenttyp');
+  });
+
+  it('kennzeichnet mehrdeutige Synonyme kontextabhängig statt sie zuzuordnen', async () => {
+    const root = await copyFixture();
+    await writeFile(
+      path.join(root, 'metadaten/dokumenttypen.yaml'),
+      [
+        'schema_version: 1',
+        'dokumenttypen:',
+        '  - name: Vertrag',
+        '    synonyme: [Mietvertrag]',
+        '  - name: Schreiben',
+        '    synonyme: [Mietvertrag]',
+        'regeln:',
+        '  neuanlage_durch_ki: false',
+        '  unbekannt: Sonstiges',
+        '  pruefung_bei_unsicherheit: true',
+        '  hinweis: test',
+      ].join('\n'),
+    );
+    const snapshot = await loadSnapshot(root);
+    expect(snapshot.metadata.ambiguousSynonyms.get('mietvertrag')).toEqual([
+      'Schreiben',
+      'Vertrag',
+    ]);
+  });
+
   it('priorisiert ein vollständiges Aktenzeichen vor Texttreffern', async () => {
     const snapshot = await loadSnapshot(fixture);
     const [first] = new PlanSearch(snapshot).search('A11');

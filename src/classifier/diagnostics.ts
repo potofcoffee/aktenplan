@@ -219,6 +219,19 @@ export function sanitizeDiagnosticTrace(
             correspondentRole: trace.persons.correspondentRole,
           }
       : null,
+    documentTypeResolution: trace.documentTypeResolution,
+    tagProposal: trace.tagProposal
+      ? {
+          tags: trace.tagProposal.tags,
+          personTags: includeFacts
+            ? trace.tagProposal.personTags.map(masked)
+            : trace.tagProposal.personTags.map(() => REDACTED),
+          aclTag: trace.tagProposal.aclTag,
+          aclRule: trace.tagProposal.aclRule ? masked(trace.tagProposal.aclRule) : null,
+          warnings: trace.tagProposal.warnings.map(masked),
+          reviewRequired: trace.tagProposal.reviewRequired,
+        }
+      : null,
     titleWork: trace.titleWork
       ? {
           originalSubject: safeText(trace.titleWork.originalSubject, includeFacts),

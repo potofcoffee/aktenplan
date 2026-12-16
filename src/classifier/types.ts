@@ -10,12 +10,29 @@ export interface DocumentDates {
   readonly contractStart: string | null;
   readonly contractEnd: string | null;
   readonly serviceDate: string | null;
+  readonly deadline?: string | null | undefined;
+  readonly printDate?: string | null | undefined;
+  readonly importDate?: string | null | undefined;
+  readonly masterDataDate?: string | null | undefined;
+  readonly birthDate?: string | null | undefined;
   readonly other: readonly string[];
 }
 
-export type DocumentDateSource = 'explizit' | 'abgeleitet:abrechnungsmonat' | 'fehlt';
+export type DocumentDateSource =
+  'explizit' | 'abgeleitet:abrechnungsmonat' | 'abgeleitet:abrechnungszeitraum' | 'fehlt';
 
 export type CorrespondenceRole = 'issuer' | 'recipient' | 'none';
+
+/** Geschützte Identität aus der Anwendungskonfiguration – niemals aus dem Datenrepo. */
+export interface PersonIdentity {
+  readonly id: string;
+  readonly tag: string;
+  readonly display: string;
+  readonly names: readonly string[];
+  readonly aclTag?: string | undefined;
+}
+
+export type JointContext = 'none' | 'couple' | 'family';
 
 export interface DocumentFacts {
   readonly mainConcern: string;
@@ -59,6 +76,14 @@ export interface DocumentFacts {
   readonly dates?: DocumentDates | null | undefined;
   /** Herkunft des verwendeten Dokumentdatums. */
   readonly issueDateSource?: DocumentDateSource | null | undefined;
+  /** Intern erkannter, differenzierter Typ (z. B. Mietvertrag statt Vertrag). */
+  readonly preciseDocumentType?: string | null | undefined;
+  /** Ausdrücklich gemeinsamer Familien- oder Ehepaarbezug. */
+  readonly jointContext?: JointContext | undefined;
+  /** Nur bei konkretem steuerlichem Nachweis belegt. */
+  readonly taxRelevant?: boolean | null | undefined;
+  /** Nur bei konkret belegter, noch offener Handlung. */
+  readonly actionRequired?: boolean | null | undefined;
 }
 
 export interface DocumentEvent {
@@ -180,6 +205,11 @@ export interface DateDiagnostics {
   readonly contractStart: string | null;
   readonly contractEnd: string | null;
   readonly serviceDate: string | null;
+  readonly deadline: string | null | undefined;
+  readonly printDate: string | null | undefined;
+  readonly importDate: string | null | undefined;
+  readonly masterDataDate: string | null | undefined;
+  readonly birthDate: string | null | undefined;
   readonly otherDates: readonly string[];
   readonly selectedDate: string | null;
   readonly source: DocumentDateSource;
@@ -237,6 +267,23 @@ export interface ClassificationTrace {
   dates: DateDiagnostics | null;
   persons: PersonDiagnostics | null;
   titleWork: TitleDiagnostics | null;
+  /** Erkannter und kanonischer Dokumenttyp aus dem Metadatenverzeichnis. */
+  documentTypeResolution: {
+    readonly recognized: string;
+    readonly canonical: string;
+    readonly ambiguous: boolean;
+    readonly unknown: boolean;
+    readonly matchedSynonym: string | null;
+  } | null;
+  /** Deterministisch abgeleitete Tags inklusive ACL und Regelbegründung. */
+  tagProposal: {
+    readonly tags: readonly string[];
+    readonly personTags: readonly string[];
+    readonly aclTag: string | null;
+    readonly aclRule: string | null;
+    readonly warnings: readonly string[];
+    readonly reviewRequired: boolean;
+  } | null;
   readonly search: {
     queries: string[];
     candidates: DiagnosticCandidate[];
@@ -317,6 +364,8 @@ export function createClassificationTrace(
     dates: null,
     persons: null,
     titleWork: null,
+    documentTypeResolution: null,
+    tagProposal: null,
     search: {
       queries: [],
       candidates: [],
@@ -351,6 +400,11 @@ export type ClassificationResult =
       readonly facts: DocumentFacts;
       readonly issueDateSource?: DocumentDateSource;
       readonly correspondentRole?: CorrespondenceRole;
+      readonly personTags?: readonly string[];
+      readonly aclTag?: string;
+      readonly aclRule?: string;
+      readonly canonicalDocumentType?: string;
+      readonly warnings?: readonly string[];
       readonly snapshotCommit: string;
       readonly candidates: readonly ClassificationCandidate[];
     }
@@ -370,6 +424,10 @@ export interface ClassifierOptions {
   readonly temperature?: number;
   /** Konfigurierte Archivfamilie für gemeinsame Familienbezüge. */
   readonly archiveFamily?: string;
+  /** Geschützte Personenidentitäten mit Tag-Namen und Namensvarianten. */
+  readonly personIdentities?: readonly PersonIdentity[] | undefined;
+  /** Ergebnis-Tag für tatsächlich gemeinsame Familienangelegenheiten. */
+  readonly familyPersonTag?: string | undefined;
 }
 
 export interface ModelClient {

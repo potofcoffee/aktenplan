@@ -61,6 +61,14 @@ Aussteller, Empfänger, betroffene Archivpersonen und Richtung werden getrennt e
 
 Sämtliche Suchbegriffe werden zentral um IBAN, BIC, Steuer-IDs, Steuernummern, Zahlungs-/Kartendaten, Anschriften und sachfremde Identifikationsdaten bereinigt; die tatsächliche Anzahl der Suchanfragen und die Anzahl entfernter Begriffe werden diagnostiziert. Die Standarddiagnose maskiert Identifikatoren auch im erweiterten Export.
 
+### Erweiterungen in V3.1 (Issue #6)
+
+Zusätzlich zum Aktenplan lädt der Snapshot `metadaten/dokumenttypen.yaml` und `metadaten/tags.yaml` (Schema 1, strikt validiert). Die 32 kanonischen Dokumenttypen und die sechs fachübergreifenden Tags stammen ausschließlich aus diesen Dateien. Synonyme wie `Arztbrief` → `Befundbericht`, `Besoldungsmitteilung` → `Gehaltsabrechnung`, `Leasing` → `Vertrag`, `Merkblatt` → `Informationsmaterial`, `Kassenbon` → `Quittung` und `Rentenbescheid` → `Bescheid` werden kontextabhängig auf kanonische Namen abgebildet; der intern differenzierte Typ bleibt für die Aktenplansuche erhalten. Unbekannte Typen erhalten `Sonstiges` und `Zuordnung prüfen`.
+
+Personen-Tags werden nur aus tatsächlich betroffenen Personen und den geschützten Identitäten in `CLASSIFIER_PERSONS` abgeleitet. Aussteller, Empfänger, Ansprechpartner und bloß erwähnte Personen zählen nicht; der bloße Nachname `Fischer` genügt nicht. Für ein ausdrücklich gemeinsames Ehepaardokument wird `ACL-Ehepaar`, für ein ausdrückliches Familiendokument `ACL-Familie` und für eine eindeutige Einzelperson deren ACL-Tag vorgeschlagen; alle anderen Fälle erhalten `ACL-Prüfen`. Es wird genau ein ACL-Tag ausgegeben. `ACL-Freigabe` wird technisch ausgeschlossen, auch wenn ein Paperless-Schema es als Tag anbietet. Die vom Klassifikator erzeugten Tags werden nur dann an Paperless übermittelt, wenn das angeforderte Schema sie zulässt.
+
+Bei nur bekanntem Monat und Jahr wird kein Dokumentdatum erfunden; der Lauf endet mit 422 und fachlicher Prüfung. Geburts-, Druck-, Import-, Stammdaten- und Fristdaten werden getrennt erfasst und nie als Ausstellungsdatum übernommen. Der Playground zeigt erkannten und kanonischen Typ, Personen-Tags, fachübergreifende Tags, ACL-Vorschlag samt Regelbegründung, alle Datumswerte und deren Herkunft, bereinigte Suchbegriffe sowie Warnungen. Diagnosefelder werden nicht in die Paperless-AI-Antwort aufgenommen.
+
 Profil 1 benötigt im übermittelten `response_format.json_schema` zwingend `title`, `document_date` und ein Textfeld `Aktenzeichen` in `custom_fields`. Diese Produktentscheidung hält die Fachzuordnung sichtbar und überprüfbar; wenn Paperless-AI das Feld nicht anfordert, antwortet der Dienst mit einem Profilfehler. Feldnamen und Werte werden aus dem Request-Schema gelesen. Numerische Paperless-Feld-IDs sind nicht fest verdrahtet. Erlaubte Enum-Werte werden beachtet, unbekannte optionale Werte nur als zulässiger Leerwert ausgegeben. `language` beschreibt die Dokumentsprache. Wenn `events` im Schema vorhanden ist, liefert der Dienst belegte Termine im geforderten Format oder bei fehlenden Terminen ein leeres Array.
 
 Der Dienst hält je Anfrage genau eine `PlanService`-Referenz. Ein gleichzeitig eintreffender Push-Webhook kann einen neuen Stand aktivieren: die laufende Analyse bleibt konsistent, die nächste Anfrage verwendet den neuen Snapshot. Ohne gültigen Snapshot findet keine Modellanfrage statt.
@@ -125,9 +133,11 @@ Die automatisierten Tests verwenden ausschließlich synthetische Dokumentformuli
 2. Die hierarchische Vorauswahl und die lexikalische Gewichtung sind heuristisch; die fachliche Entscheidung bleibt bei der zweiten KI-Stufe, kann aber bei Widersprüchen zur manuellen Prüfung führen.
 3. Kein automatischer Wiederholungsversuch bei nicht reparierbaren Extraktionsfehlern; der Playground erlaubt manuell bis zu drei Läufe.
 4. Die Paperless-AI-Temperatur wird bewusst ignoriert; `CLASSIFIER_TEMPERATURE` ist die einzige steuerbare Einstellung.
-5. Die kompakte Übersicht und die Kandidateninformationen sind begrenzt; bei sehr großen Aktenplänen können relevante Positionen außerhalb der Vorauswahl liegen. Die unabhängige lexikalische Suche bleibt als Rückfall erhalten.
-6. Der Playground zeigt Diagnosewerte, aber keine dauerhafte Prüfwarteschlange; `classification_review_required` muss im Paperless-AI-Workflow berücksichtigt werden.
-7. Der tatsächliche Auslöseweg für neu eingehende Dokumente, echte Kontingente und der produktive Reverse-Proxy bleiben Betriebsprüfungen.
+5. Paperless-AI kann bei einem Fehler beim Speichern der `custom_fields` Titel und Datum trotzdem speichern. Der Klassifikator kann das nicht atomar verhindern; der Integrationstest muss die gespeicherten Metadaten erneut auslesen.
+6. Die Anfrage enthält keine Dokument-ID, keinen Besitzer, keine vorhandenen Tags und kein Aktenzeichen. Der Klassifikator kann alte ACL-Tags daher nicht erkennen; eine spätere Freigabekomponente muss vorhandene ACL-Tags und Rechte prüfen und Konflikte bereinigen, bevor `ACL-Freigabe` gesetzt wird.
+7. Die kompakte Übersicht und die Kandidateninformationen sind begrenzt; bei sehr großen Aktenplänen können relevante Positionen außerhalb der Vorauswahl liegen. Die unabhängige lexikalische Suche bleibt als Rückfall erhalten.
+8. Der Playground zeigt Diagnosewerte, aber keine dauerhafte Prüfwarteschlange; `classification_review_required` muss im Paperless-AI-Workflow berücksichtigt werden.
+9. Der tatsächliche Auslöseweg für neu eingehende Dokumente, echte Kontingente und der produktive Reverse-Proxy bleiben Betriebsprüfungen.
 
 ## Kontrollierter Pilot und Rückweg
 

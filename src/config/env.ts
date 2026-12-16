@@ -39,6 +39,8 @@ const envSchema = z
     CLASSIFIER_ARCHIVE_MEMBERS: z.string().default('[]'),
     CLASSIFIER_ALIASES: z.string().default('{}'),
     CLASSIFIER_ARCHIVE_FAMILY: z.string().max(80).default(''),
+    CLASSIFIER_PERSONS: z.string().default('[]'),
+    CLASSIFIER_FAMILY_TAG: z.string().max(80).default('Person-Familie'),
     CLASSIFIER_TEMPERATURE: z.coerce.number().min(0).max(2).default(0),
   })
   .superRefine((value, context) => {
@@ -55,6 +57,33 @@ const envSchema = z
         path: ['MISTRAL_API_KEY'],
         message: 'MISTRAL_API_KEY muss gesetzt sein.',
       });
+    try {
+      const persons: unknown = JSON.parse(value.CLASSIFIER_PERSONS);
+      if (
+        !Array.isArray(persons) ||
+        persons.some((entry) => {
+          if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return true;
+          const person = entry as Record<string, unknown>;
+          return (
+            typeof person['id'] !== 'string' ||
+            !person['id'] ||
+            typeof person['tag'] !== 'string' ||
+            !person['tag'] ||
+            typeof person['display'] !== 'string' ||
+            !person['display'] ||
+            !Array.isArray(person['names']) ||
+            person['names'].some((name: unknown) => typeof name !== 'string' || !name)
+          );
+        })
+      )
+        throw new Error('Ungültiges Format');
+    } catch {
+      context.addIssue({
+        code: 'custom',
+        path: ['CLASSIFIER_PERSONS'],
+        message: 'CLASSIFIER_PERSONS muss gültiges JSON mit Identitäten enthalten.',
+      });
+    }
     for (const [key, expected] of [
       ['CLASSIFIER_ARCHIVE_MEMBERS', 'array'],
       ['CLASSIFIER_ALIASES', 'object'],

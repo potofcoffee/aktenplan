@@ -287,7 +287,9 @@ function scoreNode(
       (entry) => normalize(entry.text) === keywordKey || entry.tokens.includes(keywordKey),
     );
     if (exact) {
-      add('exactKeyword', exact.legacy, 4, keyword, 'lexikalisch');
+      // Spezifische Mehrwortbegriffe sind fachlich aussagekräftiger als Einworttreffer.
+      const specificity = tokenize(keyword).length > 1 ? 6 : 4;
+      add('exactKeyword', exact.legacy, specificity, keyword, 'lexikalisch');
       matchedKeywords.add(keyword);
       continue;
     }
@@ -302,7 +304,7 @@ function scoreNode(
           if (match?.strong) {
             if (match.genericKey && genericUsed.has(match.genericKey)) continue;
             if (match.genericKey) genericUsed.add(match.genericKey);
-            add('wholeWord', entry.legacy, 2, keyword, 'lexikalisch');
+            add('wholeWord', entry.legacy, match.genericKey ? 1 : 2, keyword, 'lexikalisch');
             matchedKeywords.add(keyword);
             strong = true;
           } else if (!strong && partialMatch(keywordToken, factToken)) {
@@ -344,8 +346,10 @@ function scoreNode(
   }
 
   // Konkrete Objektidentifikation (nur bei tatsächlich benannten Objekten).
+  const genericWords = new Set(genericGroups.flat());
   for (const object of facts.objects) {
     const objectTokens = tokenize(object);
+    if (objectTokens.length === 1 && genericWords.has(objectTokens[0] ?? '')) continue;
     const identified =
       objectTokens.some((token) =>
         labelTokens.some((labelToken) => Boolean(wordMatch(labelToken, token))),

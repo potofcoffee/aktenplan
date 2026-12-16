@@ -9,6 +9,7 @@ import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
 import { MistralClient } from './mistral.js';
 import { classifyDocument } from './pipeline.js';
+import { parsePersonIdentities } from './persons.js';
 import { createClassificationTrace, type ClassificationTrace } from './types.js';
 import { diagnosticMarkdown, sanitizeDiagnosticTrace } from './diagnostics.js';
 
@@ -195,6 +196,8 @@ export function registerPlaygroundRoutes(
                 timeoutMs: 60_000,
                 temperature: config.CLASSIFIER_TEMPERATURE ?? 0,
                 archiveFamily: config.CLASSIFIER_ARCHIVE_FAMILY ?? '',
+                personIdentities: parsePersonIdentities(config.CLASSIFIER_PERSONS),
+                familyPersonTag: config.CLASSIFIER_FAMILY_TAG || undefined,
               },
               controller.signal,
               trace,

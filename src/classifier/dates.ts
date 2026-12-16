@@ -22,6 +22,10 @@ const monthNames: Readonly<Record<string, number>> = {
   dezember: 12,
 };
 
+function iso(value: string | null | undefined): string | null {
+  return value && validDate(value.trim()) ? value.trim() : null;
+}
+
 function monthOf(value: string | null | undefined): Month | null {
   if (!value) return null;
   const text = value.toLocaleLowerCase('de');
@@ -35,14 +39,22 @@ function monthOf(value: string | null | undefined): Month | null {
       year: Number(match[2]),
       month: monthNames[match[1]?.toLocaleLowerCase('de') ?? ''] ?? 0,
     };
-  match = /\b(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\b/u.exec(text);
-  if (match) return { year: Number(match[3]), month: Number(match[2]) };
   return null;
 }
 
-function isoMonth(month: Month): string | null {
-  if (month.month < 1 || month.month > 12 || month.year < 1900 || month.year > 2200) return null;
-  return `${String(month.year).padStart(4, '0')}-${String(month.month).padStart(2, '0')}-01`;
+/** Nur ein tatsächlich belegter Kalendertag darf als Ersatzdatum dienen. */
+function fullDateOf(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const text = value.trim();
+  const direct = iso(text);
+  if (direct) return direct;
+  const german = /^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\b/u.exec(text);
+  if (!german) return null;
+  const day = Number(german[1]);
+  const month = Number(german[2]);
+  const year = Number(german[3]);
+  const candidate = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return validDate(candidate) ? candidate : null;
 }
 
 export interface DateResolution {
@@ -50,17 +62,18 @@ export interface DateResolution {
   readonly source: DocumentDateSource;
   readonly conflicts: readonly string[];
   readonly severe: boolean;
+  readonly incomplete: boolean;
   readonly diagnostics: DateDiagnostics;
 }
 
 /**
- * Bestimmt das Dokumentdatum ausschließlich aus belegten Angaben. Ein fehlendes
- * Ausstellungsdatum wird bei monatlichen Abrechnungen nachvollziehbar abgeleitet.
+ * Bestimmt das Dokumentdatum ausschließlich aus belegten Angaben. Bei nur bekanntem
+ * Monat/Jahr wird kein Tag erfunden; der Lauf wird zur fachlichen Prüfung zurückgegeben.
  */
 export function resolveDocumentDate(facts: DocumentFacts, today: string): DateResolution {
   const dates = facts.dates ?? null;
-  const explicit = validDate(facts.issueDate ?? '') ? facts.issueDate : null;
-  const structuredExplicit = dates?.explicitIssueDate ?? null;
+  const explicit = iso(facts.issueDate ?? '');
+  const structuredExplicit = iso(dates?.explicitIssueDate ?? null);
   const billing = facts.referencePeriod ?? dates?.billingPeriod ?? null;
   const billingType =
     /abrechnung|gehalt|entgelt|bezüge|lohn|vergütung|besoldung|rechnung|mitteilung/iu.test(
@@ -72,10 +85,18 @@ export function resolveDocumentDate(facts: DocumentFacts, today: string): DateRe
     conflicts.push('Explizites Ausstellungsdatum und strukturiertes Datum weichen ab.');
   if (explicit && today && explicit > today)
     conflicts.push('Ausstellungsdatum liegt in der Zukunft.');
-  const contractStart = dates?.contractStart ?? null;
-  const contractEnd = dates?.contractEnd ?? null;
+  const contractStart = iso(dates?.contractStart ?? null);
+  const contractEnd = iso(dates?.contractEnd ?? null);
   if (contractStart && contractEnd && contractStart > contractEnd)
     conflicts.push('Vertragsbeginn liegt nach Vertragsende.');
+  for (const [label, date] of [
+    ['Geburtsdatum', iso(dates?.birthDate ?? null)],
+    ['Druckdatum', iso(dates?.printDate ?? null)],
+    ['Importdatum', iso(dates?.importDate ?? null)],
+    ['Stammdatendatum', iso(dates?.masterDataDate ?? null)],
+  ] as const)
+    if (explicit && date && explicit === date)
+      conflicts.push(`Ausstellungsdatum entspricht dem ${label}.`);
 
   let date: string | null = null;
   let source: DocumentDateSource = 'fehlt';
@@ -83,20 +104,25 @@ export function resolveDocumentDate(facts: DocumentFacts, today: string): DateRe
     date = explicit;
     source = 'explizit';
   } else if (billingType) {
-    const month = monthOf(billing);
-    const derived = month ? isoMonth(month) : null;
-    if (derived) {
-      date = derived;
-      source = 'abgeleitet:abrechnungsmonat';
+    const billingDate = fullDateOf(billing);
+    if (billingDate) {
+      date = billingDate;
+      source = 'abgeleitet:abrechnungszeitraum';
     }
   }
+  const incomplete = !date && Boolean(monthOf(billing)) && billingType;
 
   const diagnostics: DateDiagnostics = {
     explicitIssueDate: explicit,
     billingPeriod: billing,
     contractStart,
     contractEnd,
-    serviceDate: dates?.serviceDate ?? null,
+    serviceDate: iso(dates?.serviceDate ?? null),
+    deadline: iso(dates?.deadline ?? null),
+    printDate: iso(dates?.printDate ?? null),
+    importDate: iso(dates?.importDate ?? null),
+    masterDataDate: iso(dates?.masterDataDate ?? null),
+    birthDate: iso(dates?.birthDate ?? null),
     otherDates: dates?.other ?? [],
     selectedDate: date,
     source,
@@ -106,12 +132,14 @@ export function resolveDocumentDate(facts: DocumentFacts, today: string): DateRe
     date,
     source,
     conflicts,
-    severe: conflicts.some(
-      (entry) =>
-        entry.includes('Zukunft') ||
-        entry.includes('weichen ab') ||
-        entry.includes('Vertragsbeginn'),
-    ),
+    incomplete,
+    severe:
+      conflicts.some(
+        (entry) =>
+          entry.includes('Zukunft') ||
+          entry.includes('weichen ab') ||
+          entry.includes('Vertragsbeginn'),
+      ) || incomplete,
     diagnostics,
   };
 }

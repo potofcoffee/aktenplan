@@ -147,7 +147,7 @@ const scenarios: readonly Scenario[] = [
       searchTerms: ['Gehaltsabrechnung', 'IBAN DE89 3704 0044 0532 0130 00'],
       abstractTerms: ['Entgeltabrechnung'],
       secondaryInformation: ['Bankverbindung', 'Steuerdaten'],
-      issueDate: null,
+      issueDate: '2026-07-15',
       referencePeriod: 'Juli 2026',
       direction: 'incoming',
       issuer: 'Beispielwerk',
@@ -184,7 +184,7 @@ const scenarios: readonly Scenario[] = [
       documentType: 'Gehaltsabrechnung',
       searchTerms: ['Gehaltsabrechnung'],
       issueDate: null,
-      referencePeriod: 'Juli 2026',
+      referencePeriod: '15.07.2026',
       subject: 'Gehaltsabrechnung Juli 2026',
     }),
   },
@@ -314,17 +314,36 @@ describe('Klassifikationspipeline V3 – fachliche Zuverlässigkeit', () => {
     expect(result.title).not.toContain('Praxis');
   });
 
-  it('verwendet bei monatlichen Abrechnungen den ersten Tag des Abrechnungsmonats', async () => {
+  it('leitet das Dokumentdatum aus einem belegten Abrechnungsdatum ab', async () => {
     const scenario = scenarios.find(
       (item) => item.name === 'Gehaltsabrechnung ohne Ausstellungsdatum',
     )!;
     const { result, trace } = await run(scenario);
     expect(result.kind).toBe('classified');
     if (result.kind !== 'classified') return;
-    expect(result.documentDate).toBe('2026-07-01');
-    expect(result.issueDateSource).toBe('abgeleitet:abrechnungsmonat');
-    expect(trace.dates?.source).toBe('abgeleitet:abrechnungsmonat');
+    expect(result.documentDate).toBe('2026-07-15');
+    expect(result.issueDateSource).toBe('abgeleitet:abrechnungszeitraum');
+    expect(trace.dates?.source).toBe('abgeleitet:abrechnungszeitraum');
     expect(trace.normalizationWarnings.some((entry) => entry.includes('abgeleitet'))).toBe(true);
+  });
+
+  it('gibt bei nur bekanntem Monat und Jahr kein erfundenes Datum zurück', async () => {
+    const scenario = scenarios.find(
+      (item) => item.name === 'Gehaltsabrechnung ohne Ausstellungsdatum',
+    )!;
+    const { result, trace } = await run({
+      ...scenario,
+      facts: base({
+        mainConcern: 'Gehaltsabrechnung Juli 2026',
+        documentType: 'Gehaltsabrechnung',
+        searchTerms: ['Gehaltsabrechnung'],
+        issueDate: null,
+        referencePeriod: 'Juli 2026',
+        subject: 'Gehaltsabrechnung Juli 2026',
+      }),
+    });
+    expect(result.kind).toBe('review');
+    expect(trace.dates?.selectedDate).toBeNull();
   });
 
   it('behält ein explizites Ausstellungsdatum neben vielen Nebeninformationen', async () => {

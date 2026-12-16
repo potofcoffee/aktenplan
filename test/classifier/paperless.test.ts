@@ -62,6 +62,27 @@ const result = {
 } satisfies ClassificationResult;
 
 describe('Vertrag für Paperless-AI', () => {
+  it('gibt nur erlaubte, aus dem Klassifikator stammende Tags an Paperless zurück', () => {
+    const tagSchema = {
+      ...schema,
+      properties: {
+        ...schema.properties,
+        tags: {
+          type: 'array',
+          minItems: 1,
+          items: { type: 'string', enum: ['Person-Emma', 'ACL-Emma', 'ACL-Freigabe'] },
+        },
+      },
+    };
+    const parsed = readDocumentSchema(tagSchema);
+    expect(parsed).not.toBeNull();
+    const value = buildPaperlessValue(
+      { ...result, tags: ['Person-Emma', 'ACL-Emma', 'ACL-Freigabe'] },
+      parsed!,
+    );
+    expect(value?.['tags']).toEqual(['Person-Emma', 'ACL-Emma']);
+  });
+
   it('akzeptiert und serialisiert das Profil aus Paperless-AI 4.11.0 mit optionalem custom_fields', () => {
     const parsed = readDocumentSchema(paperlessAi411Schema);
     expect(parsed).not.toBeNull();

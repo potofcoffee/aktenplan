@@ -56,6 +56,10 @@ stichwoerter:
 
 Wurzel: version (String), stichwoerter (Mapping nichtleerer Begriff -> nichtleere Liste von Aktenzeichen-Strings). Mehrere Ziele sind zulässig; alle Ziele müssen auf existierende Fachknoten oder Einzelakten zeigen. Synonyme, Schreibvarianten, Abkürzungen und Mehrdeutigkeit erhalten. Titel automatisch zusätzlich indexieren. Keine Klassifizierung ausschließlich anhand eines Stichworts.
 
+## Metadatenverzeichnisse (V3.1)
+
+Ergänzend zum Aktenplan werden `metadaten/dokumenttypen.yaml` und `metadaten/tags.yaml` aus demselben Git-Snapshot geladen. Beide nutzen `schema_version: 1` und JSON-kompatibles YAML. `dokumenttypen.yaml` enthält 32 kanonische `dokumenttypen` mit `name` und `synonyme` sowie `regeln` (keine Neuanlage durch die KI, Auffangtyp `Sonstiges`, Prüfung bei Unsicherheit). `tags.yaml` enthält die sechs fachübergreifenden `tags`, `personentags`, `acl` mit genau acht erlaubten ACL-Tags und `ACL-Freigabe` als manuellem Tag sowie `manuell_oder_system`. Führende Quelle ist das Datenrepository; die Anwendung hartcodiert keine Typ- oder Tag-Liste. Unbekannte Schema-Versionen und doppelte kanonische Namen werden abgelehnt; mehrdeutige Synonyme bleiben kontextabhängig und werden nicht automatisch zugeordnet. Bei Fehlern bleibt der letzte gültige Snapshot aktiv. Details in [ADR 0006](adr/0006-klassifikator-v31.md).
+
 ## Normalisiertes internes Modell (kein YAML-Format)
 
 Ein Knoten enthält code, title, kind (group/subject/subsubject/file), prefix, parentCode (null für Hauptgruppen), keywords und classificationHint (String oder null). Der Hinweis wird im Suchindex mitgeführt, in der Positionsansicht, in JSON-/Markdown-Exporten, im KI-Kompaktexport und in den Kandidateninformationen der zweiten Modellstufe ausgegeben. Bestehende YAML-Dateien ohne Hinweis bleiben unverändert gültig; classificationHint ist dann null. Kinder und Vorfahren werden aus Elternbeziehungen abgeleitet. Der Arbeitsspeicher-Snapshot führt zusätzlich die normalisierten Stichwortziele und die originalgetreue Schreibweise jedes Stichworts. Index und API werden aus demselben unveränderlichen Snapshot erzeugt. Git-Commit als Snapshot-Metadatum führen.

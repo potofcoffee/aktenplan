@@ -1,0 +1,52 @@
+schema_version: 1
+tags:
+  - name: dienstlich
+    regel: 'Eindeutiger beruflicher Bezug; private Erstattungsnachweise können zugleich privat sein.'
+  - name: Dienstlich – prüfen
+    regel: 'Beruflicher Bezug, dessen Archivzuordnung geprüft werden muss.'
+  - name: steuerrelevant
+    regel: 'Konkreter steuerlicher Nachweis; keine pauschale Vergabe.'
+  - name: Handlungsbedarf
+    regel: 'Konkrete noch erforderliche Handlung; bei unklarem Status prüfen.'
+  - name: Frist
+    regel: 'Konkrete relevante Frist.'
+  - name: Zuordnung prüfen
+    regel: 'Fachliche Unsicherheit.'
+personentags:
+  quelle: 'Geschützte Anwendungskonfiguration'
+  mehrfach: true
+  nur_betroffene: true
+  gemeinsam: Person-Familie
+acl:
+  erlaubt:
+    - ACL-Christoph
+    - ACL-Rebecca
+    - ACL-Ann-Celine
+    - ACL-Emma
+    - ACL-Pia
+    - ACL-Ehepaar
+    - ACL-Familie
+    - ACL-Prüfen
+  maximal: 1
+  freigabe_tag: ACL-Freigabe
+  freigabe_durch_ki: false
+  regeln:
+    einzelperson: 'Nur eindeutig betroffene Person.'
+    ehepaar: 'Nur ausdrücklich gemeinsames Dokument.'
+    familie: 'Nur ausdrücklich für die gesamte Familie.'
+    sonstige_kombination: 'ACL-Prüfen'
+    unsicherheit: 'ACL-Prüfen'
+    bestehende_rechte: 'Nicht automatisch überschreiben.'
+manuell_oder_system:
+  - Inbox
+  - AI-Test
+  - TODO
+  - Original vorhanden
+  - Erstattung offen
+  - Dauerhaft aufbewahren
+  - ACL-Freigabe
+regeln:
+  neuanlage_durch_ki: false
+  bestehende_tags_erhalten: true
+  sachklassifikation: 'Aktenzeichen statt neuer Sach-Tags'
+  historische_tags: 'Erst nach geprüfter Migration entfernen.'

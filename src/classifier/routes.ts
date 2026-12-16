@@ -10,6 +10,7 @@ import {
 } from './paperless.js';
 import { parsePaperlessInput } from './prompt.js';
 import { classifyDocument } from './pipeline.js';
+import { parsePersonIdentities } from './persons.js';
 import { MistralClient } from './mistral.js';
 
 const MODEL = 'aktenplan-classifier';
@@ -288,6 +289,8 @@ export function registerClassifierRoutes(
             timeoutMs: 60_000,
             temperature: config.CLASSIFIER_TEMPERATURE ?? 0,
             archiveFamily: config.CLASSIFIER_ARCHIVE_FAMILY ?? '',
+            personIdentities: parsePersonIdentities(config.CLASSIFIER_PERSONS),
+            familyPersonTag: config.CLASSIFIER_FAMILY_TAG || undefined,
           },
           controller.signal,
         );

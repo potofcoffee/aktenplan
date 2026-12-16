@@ -11,9 +11,19 @@ import {
   type PaperlessDocumentInput,
 } from './prompt.js';
 import { buildCandidates } from './candidates.js';
-import { actionableEvents, resolveCorrespondence, resolvePersons, titleFor } from './persons.js';
+import {
+  actionableEvents,
+  formatPerson,
+  normalizePersonName,
+  resolveCorrespondence,
+  resolveIdentityTags,
+  resolvePersons,
+  titleFor,
+} from './persons.js';
 import { resolveDocumentDate } from './dates.js';
 import { buildSubject } from './title.js';
+import { resolveDocumentType } from './metadata.js';
+import { deriveTags } from './tags.js';
 import type {
   ClassificationResult,
   ClassificationTrace,
@@ -183,10 +193,10 @@ async function classifyDocumentPipeline(
   const dateResolution = resolveDocumentDate(facts, input.today);
   if (trace) {
     trace.dates = dateResolution.diagnostics;
-    if (dateResolution.source === 'abgeleitet:abrechnungsmonat')
+    if (dateResolution.source === 'abgeleitet:abrechnungszeitraum')
       trace.normalizationWarnings = [
         ...trace.normalizationWarnings,
-        'Dokumentdatum aus dem ersten Tag des Abrechnungsmonats abgeleitet (kein explizites Ausstellungsdatum).',
+        'Dokumentdatum aus einem belegten Kalendertag des Abrechnungszeitraums abgeleitet (kein explizites Ausstellungsdatum).',
       ];
   }
   if (dateResolution.conflicts.length) {
@@ -226,10 +236,27 @@ async function classifyDocumentPipeline(
   if (dateResolution.severe) {
     return finishReview(
       trace,
-      review('Die Datumsangaben widersprechen sich erheblich und sind nicht geklärt.'),
+      review(
+        dateResolution.incomplete
+          ? 'Für den Abrechnungszeitraum ist nur Monat und Jahr bekannt; ein Dokumentdatum würde erfunden.'
+          : 'Die Datumsangaben widersprechen sich erheblich und sind nicht geklärt.',
+      ),
       totalStarted,
     );
   }
+  const typeResolution = resolveDocumentType(
+    facts.documentType,
+    facts.documentTypeSynonyms ?? [],
+    plan.snapshot,
+  );
+  if (trace)
+    trace.documentTypeResolution = {
+      recognized: typeResolution.precise,
+      canonical: typeResolution.canonical,
+      ambiguous: typeResolution.ambiguous,
+      unknown: typeResolution.unknown,
+      matchedSynonym: typeResolution.matchedSynonym,
+    };
   if (facts.ambiguous) {
     markRule(
       trace,
@@ -607,7 +634,36 @@ async function classifyDocumentPipeline(
       ...entry,
       usedInSelection: entry.code === node.code,
     }));
+  const identityResolution = resolveIdentityTags(facts, options, plan.snapshot);
+  const tagProposal = deriveTags(
+    facts,
+    typeResolution,
+    identityResolution,
+    input.today,
+    plan.snapshot,
+    (options.personIdentities ?? []).map((identity) => identity.tag),
+  );
+  if (trace)
+    trace.tagProposal = {
+      tags: tagProposal.tags,
+      personTags: tagProposal.personTags,
+      aclTag: tagProposal.aclTag,
+      aclRule: tagProposal.aclRule,
+      warnings: tagProposal.warnings,
+      reviewRequired: tagProposal.reviewRequired,
+    };
+  markRule(
+    trace,
+    'tag-proposal',
+    'Tag- und ACL-Vorschlag',
+    !tagProposal.reviewRequired,
+    tagProposal.reviewRequired
+      ? tagProposal.warnings.join(' ')
+      : `Tags: ${tagProposal.tags.join(', ') || 'keine'}; ACL: ${tagProposal.aclTag}.`,
+  );
   const resolution = resolvePersons(correspondence.affectedPersons, options);
+  const identityForTitle =
+    identityResolution.identities.length === 1 ? identityResolution.identities[0] : undefined;
   markRule(
     trace,
     'person-resolution',
@@ -628,7 +684,13 @@ async function classifyDocumentPipeline(
     resolution,
   );
   if (trace) trace.titleWork = cleanup.diagnostics;
-  const title = titleFor(node.code, dateResolution.date ?? '', resolution.label, cleanup.subject);
+  const titleLabel =
+    identityForTitle && !resolution.family
+      ? identityForTitle.display.includes(',')
+        ? identityForTitle.display.replace(/\s+/gu, ' ').trim()
+        : formatPerson(normalizePersonName(identityForTitle.display))
+      : resolution.label;
+  const title = titleFor(node.code, dateResolution.date ?? '', titleLabel, cleanup.subject);
   if (!title) {
     markRule(
       trace,
@@ -651,9 +713,14 @@ async function classifyDocumentPipeline(
     title,
     documentDate: dateResolution.date ?? '',
     correspondent: correspondence.correspondent,
-    documentType: facts.documentType || null,
+    documentType: typeResolution.canonical,
     language: facts.language,
-    tags: [],
+    tags: tagProposal.tags,
+    personTags: tagProposal.personTags,
+    aclTag: tagProposal.aclTag,
+    aclRule: tagProposal.aclRule,
+    canonicalDocumentType: typeResolution.canonical,
+    warnings: [...tagProposal.warnings, ...dateResolution.conflicts],
     customFields: [{ field_name: 'Aktenzeichen', value: node.code }],
     events: actionableEvents(facts, input.today),
     facts,
@@ -776,6 +843,7 @@ const RULES = [
   ['snapshot-existence', 'Existenz im Snapshot'],
   ['offered-candidate', 'Kandidat wurde angeboten'],
   ['plausibility', 'Fachliche Plausibilität'],
+  ['tag-proposal', 'Tag- und ACL-Vorschlag'],
   ['selection-justification', 'Abweichende Auswahl begründet'],
   ['title-generation', 'Titelbildung'],
   ['title-code-consistency', 'Titel/Aktenzeichen-Konsistenz'],

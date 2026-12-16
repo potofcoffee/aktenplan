@@ -182,12 +182,21 @@ function buildStrictFactsSchema(
       suggestedPositions: z.array(positionCode).max(5),
       groupRationale: z.string().max(200),
       secondaryInformation: z.array(z.string().min(1).max(100)).max(6),
+      preciseDocumentType: z.string().max(100).nullable().optional(),
+      jointContext: z.enum(['none', 'couple', 'family']).optional(),
+      taxRelevant: z.boolean().nullable().optional(),
+      actionRequired: z.boolean().nullable().optional(),
       issuer: z.string().max(160).nullable().optional(),
       recipient: z.string().max(160).nullable().optional(),
       affectedPersons: z.array(z.string().min(1).max(100)).max(8).optional(),
       correspondenceRole: z.enum(['issuer', 'recipient', 'none']).optional(),
       issueDateSource: z
-        .enum(['explizit', 'abgeleitet:abrechnungsmonat', 'fehlt'])
+        .enum([
+          'explizit',
+          'abgeleitet:abrechnungsmonat',
+          'abgeleitet:abrechnungszeitraum',
+          'fehlt',
+        ])
         .nullable()
         .optional(),
       dates: z
@@ -197,6 +206,11 @@ function buildStrictFactsSchema(
           contractStart: z.string().max(20).nullable(),
           contractEnd: z.string().max(20).nullable(),
           serviceDate: z.string().max(20).nullable(),
+          deadline: z.string().max(20).nullable().optional(),
+          printDate: z.string().max(20).nullable().optional(),
+          importDate: z.string().max(20).nullable().optional(),
+          masterDataDate: z.string().max(20).nullable().optional(),
+          birthDate: z.string().max(20).nullable().optional(),
           other: z.array(z.string().max(120)).max(10),
         })
         .strict()
@@ -223,6 +237,10 @@ const factsJsonSchemaBase: Record<string, unknown> = {
     'suggestedPositions',
     'groupRationale',
     'secondaryInformation',
+    'preciseDocumentType',
+    'jointContext',
+    'taxRelevant',
+    'actionRequired',
     'issuer',
     'recipient',
     'affectedPersons',
@@ -250,13 +268,23 @@ const factsJsonSchemaBase: Record<string, unknown> = {
     suggestedPositions: { type: 'array', items: { type: 'string' }, maxItems: 5 },
     groupRationale: { type: 'string', maxLength: 200 },
     secondaryInformation: { type: 'array', items: { type: 'string' }, maxItems: 6 },
+    preciseDocumentType: { type: ['string', 'null'], maxLength: 100 },
+    jointContext: { type: 'string', enum: ['none', 'couple', 'family'] },
+    taxRelevant: { type: ['boolean', 'null'] },
+    actionRequired: { type: ['boolean', 'null'] },
     issuer: { type: ['string', 'null'], maxLength: 160 },
     recipient: { type: ['string', 'null'], maxLength: 160 },
     affectedPersons: { type: 'array', items: { type: 'string' }, maxItems: 8 },
     correspondenceRole: { type: 'string', enum: ['issuer', 'recipient', 'none'] },
     issueDateSource: {
       type: ['string', 'null'],
-      enum: ['explizit', 'abgeleitet:abrechnungsmonat', 'fehlt', null],
+      enum: [
+        'explizit',
+        'abgeleitet:abrechnungsmonat',
+        'abgeleitet:abrechnungszeitraum',
+        'fehlt',
+        null,
+      ],
     },
     dates: {
       type: ['object', 'null'],
@@ -267,6 +295,11 @@ const factsJsonSchemaBase: Record<string, unknown> = {
         contractStart: { type: ['string', 'null'], maxLength: 20 },
         contractEnd: { type: ['string', 'null'], maxLength: 20 },
         serviceDate: { type: ['string', 'null'], maxLength: 20 },
+        deadline: { type: ['string', 'null'], maxLength: 20 },
+        printDate: { type: ['string', 'null'], maxLength: 20 },
+        importDate: { type: ['string', 'null'], maxLength: 20 },
+        masterDataDate: { type: ['string', 'null'], maxLength: 20 },
+        birthDate: { type: ['string', 'null'], maxLength: 20 },
         other: { type: 'array', items: { type: 'string' }, maxItems: 10 },
       },
     },
@@ -347,7 +380,9 @@ Personenrollen getrennt: issuer ist der Aussteller, recipient der Adressat, affe
 
 Fachliche Orientierung: Gib mit abstractTerms abstrakte fachliche Suchbegriffe und mit concreteTerms konkrete dokumentbezogene Suchbegriffe getrennt an. abstractTerms sind fachliche Kategorien und nicht bloß genannte Krankheiten, Medikamente, Vertragsdetails oder Unternehmensnamen. documentType ist die Dokumentart; documentTypeSynonyms enthält passende Synonyme. suggestedGroups enthält höchstens drei Sachgruppen aus der vorgegebenen Enumeration; suggestedPositions enthält höchstens fünf konkrete Haupt-, Sach- oder Untergruppen aus deren eigener Enumeration. Beide Listen sind Vorauswahlen, keine endgültige Klassifikation; groupRationale begründet kurz. secondaryInformation nennt nur Nebeninformationen, die nicht das Hauptanliegen darstellen. objects enthalten nur konkret identifizierte Objekte, keine allgemeinen Sachbegriffe.
 
-Datumsangaben semantisch trennen: dates.explicitIssueDate ist nur ein ausdrücklich als Ausstellungsdatum bezeichnetes Datum. dates.billingPeriod ist der Abrechnungs- oder Bezugszeitraum, dates.contractStart und dates.contractEnd sind Vertragsbeginn und -ende, dates.serviceDate ist ein Leistungsdatum, dates.other enthält weitere genannte Daten (etwa Formularstand, Geburtsdatum oder Scan-Datum). issueDate übernimmt ausschließlich ein belegtes explizites Ausstellungsdatum; ohne solches bleibt issueDate null, auch wenn andere Daten vorliegen. Übernimm niemals Formularstände, Geburtsdaten, Stammdatenänderungen oder Scan-Daten als Dokumentdatum. Bei monatlichen Abrechnungen ohne Ausstellungsdatum kann der erste Tag des Abrechnungsmonats später deterministisch abgeleitet werden; erfunde kein Datum. Ein Ausstellungsdatum außerhalb des Bezugszeitraums kann zulässig sein; bei erheblichen ungeklärten Widersprüchen setze ambiguous=true.
+Typ und Metadaten: documentType nennt den erkannten Dokumenttyp; preciseDocumentType bewahrt eine differenzierte interne Bezeichnung (etwa Mietvertrag oder Arbeitsvertrag statt des kanonischen Vertrag), die nur für die Aktenplansuche genutzt wird. Die kanonische Ausgabe wird später ausschließlich aus dem geladenen Metadatenverzeichnis gebildet; erfinde keinen Typ. jointContext ist nur bei einem ausdrücklich gemeinsamen Ehepaardokument (couple) oder einem ausdrücklich an die gesamte Familie gerichteten Dokument (family) gesetzt, sonst none. taxRelevant ist nur bei einem konkreten steuerlichen Nachweis true; actionRequired nur bei einer konkret belegten, noch offenen Handlung. Bei unklarem Erledigungsstatus bleibt actionRequired null. Erwähnte Beträge und Fristen allein begründen keinen Handlungsbedarf.
+
+Datumsangaben semantisch trennen: dates.explicitIssueDate ist nur ein ausdrücklich als Ausstellungsdatum bezeichnetes Datum. dates.deadline ist eine konkrete Frist, dates.printDate ein Druckdatum, dates.importDate ein Importdatum, dates.masterDataDate ein Stammdatendatum und dates.birthDate ein Geburtsdatum; keines davon ist das Ausstellungsdatum. dates.billingPeriod ist der Abrechnungs- oder Bezugszeitraum, dates.contractStart und dates.contractEnd sind Vertragsbeginn und -ende, dates.serviceDate ist ein Leistungsdatum, dates.other enthält weitere genannte Daten (etwa Formularstand, Geburtsdatum oder Scan-Datum). issueDate übernimmt ausschließlich ein belegtes explizites Ausstellungsdatum; ohne solches bleibt issueDate null, auch wenn andere Daten vorliegen. Übernimm niemals Formularstände, Geburtsdaten, Stammdatenänderungen oder Scan-Daten als Dokumentdatum. Bei monatlichen Abrechnungen ohne Ausstellungsdatum kann der erste Tag des Abrechnungsmonats später deterministisch abgeleitet werden; erfunde kein Datum. Ein Ausstellungsdatum außerhalb des Bezugszeitraums kann zulässig sein; bei erheblichen ungeklärten Widersprüchen setze ambiguous=true.
 
 Datenminimierung: extrahiere keine für die Zuordnung unnötigen Identifikationsnummern, insbesondere Steuer-IDs, Steuernummern, Sozialversicherungsnummern, IBAN, BIC, Bankverbindungen, Kartendaten oder Zugangsdaten. Gib keine vollständigen Anschriften, personenbezogenen Namen Dritter oder finanziellen Einzelbeträge in suchrelevanten Feldern an.
 
@@ -595,6 +630,7 @@ function normalizeEnum<T extends string>(
   label: string,
   discarded: string[],
 ): T {
+  if (value === undefined) return fallback;
   if (typeof value === 'string') {
     const key = value.trim().toLocaleLowerCase('de');
     const match = allowed.find((item) => item.toLocaleLowerCase('de') === key);
@@ -791,6 +827,11 @@ function normalizeDates(value: unknown, discarded: string[]): DocumentDates | nu
     contractStart: isoOrNull(raw['contractStart']),
     contractEnd: isoOrNull(raw['contractEnd']),
     serviceDate: isoOrNull(raw['serviceDate']),
+    deadline: isoOrNull(raw['deadline']),
+    printDate: isoOrNull(raw['printDate']),
+    importDate: isoOrNull(raw['importDate']),
+    masterDataDate: isoOrNull(raw['masterDataDate']),
+    birthDate: isoOrNull(raw['birthDate']),
     other: normalizeList(raw['other'], 10, 120).values,
   };
   return dates;
@@ -1001,6 +1042,17 @@ export function validateExtractedFactsDetailed(
     suggestedPositions,
     groupRationale: rationale.value ?? '',
     secondaryInformation: secondaryList.values,
+    preciseDocumentType: normalizeNullable(raw['preciseDocumentType'], 100).value,
+    jointContext: normalizeEnum(
+      raw['jointContext'],
+      ['none', 'couple', 'family'] as const,
+      'none',
+      'Gemeinsamer Bezug',
+      discarded,
+    ),
+    taxRelevant: raw['taxRelevant'] === true ? true : raw['taxRelevant'] === false ? false : null,
+    actionRequired:
+      raw['actionRequired'] === true ? true : raw['actionRequired'] === false ? false : null,
     issuer: issuer.value,
     recipient: recipient.value,
     affectedPersons: affectedList.values,
