@@ -11,6 +11,26 @@
 
 Ein erster lokaler Datenabgleich lässt sich mit `./aktenplan sync` auslösen. Der Befehl meldet den aktivierten Commit, ohne YAML-Inhalte auszugeben.
 
+## Git-basierter Produktionsbetrieb
+
+Das Anwendungsrepository ist öffentlich und wird auf dem Produktionshost per HTTPS geklont. `.env` und `secrets/` sind ausgeschlossen vom Git-Repository. Das SQLite-Datenbankvolume heißt durch die feste Compose-Projektkennung `private-aktenplan_aktenplan-data`; Quellbaumwechsel und Git-Updates verwenden dasselbe Volume.
+
+Für eine bestehende Installation ohne Git-Checkout einmalig vom lokalen Checkout auf `main` ausführen:
+
+```bash
+./aktenplan prod git-install benutzer@produktionshost
+```
+
+Der Befehl verlangt einen sauberen, zu `origin/main` passenden Checkout. Er erstellt zuerst ein verschlüsseltes Anwendungsbackup, klont den aktuellen `main`-Stand, übernimmt `.env` und `secrets/` bytegetreu und prüft das persistente Compose-Volume. Vor dem Start bleibt der alte Installationsbaum als Rollback-Kopie mit Modus 700 erhalten. Bei einem fehlgeschlagenen Build oder Healthcheck wird versucht, diese Version wiederherzustellen.
+
+Weitere Updates lassen sich vom lokalen Rechner aus starten:
+
+```bash
+./aktenplan prod update benutzer@produktionshost
+```
+
+Oder direkt auf dem Produktionshost im Git-Checkout `./aktenplan prod update` ausführen. Der Befehl aktualisiert `main` ausschließlich per Fast-Forward, bricht bei geänderten getrackten Dateien ab, baut das Image neu und startet Compose. `.env`, `secrets/` und das Datenvolume werden nicht durch Git aktualisiert.
+
 ## Beispiel für Caddy auf demselben Host
 
 Der DNS-A-Eintrag der Subdomain muss auf den Server zeigen und TCP 80/443 müssen für Caddy erreichbar sein. Bei `HOST_PORT=18120` genügt folgender zusätzliche Site-Block in der Host-Caddy-Konfiguration:

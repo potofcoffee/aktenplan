@@ -13,7 +13,7 @@ Aktenplan – Docker-basiertes Kontrollskript
 Entwicklung: bootstrap, up, down, restart, status, logs, sync, invite, users, signed-url
 Sicherung:   backup, backup-keygen, restore
 Qualität:    npm, test, e2e, lint, typecheck, check, verify-local
-Produktion:  prod install|update|build|status|logs|down
+Produktion:  prod inspect SSH-Ziel|git-install SSH-Ziel|install|update [SSH-Ziel]|build|backup [SSH-Ziel]|status|logs|down
 
 Details: README.md und docs/betrieb/ sowie docs/entwicklung-und-tests.md
 HELP
@@ -80,7 +80,11 @@ PYVERIFY
         AKTENPLAN_BACKUP_RECIPIENT="$recipient" python3 -c 'import os,pathlib,re; p=pathlib.Path(".env"); s=p.read_text(); line="AKTENPLAN_BACKUP_RECIPIENT="+os.environ["AKTENPLAN_BACKUP_RECIPIENT"]; s=re.sub(r"^AKTENPLAN_BACKUP_RECIPIENT=.*$", line, s, flags=re.M) if re.search(r"^AKTENPLAN_BACKUP_RECIPIENT=.*$", s, re.M) else s+"\n"+line+"\n"; p.write_text(s)'
         echo "Öffentlicher Empfänger wurde in .env gespeichert. Den privaten Schlüssel secrets/backup_identity zusätzlich offline sichern."
         ;;
-      test|lint|typecheck|check) "${compose[@]}" --profile development run --rm --build dev sh -lc "npm ci --dangerously-allow-all-scripts && npm run $command_name" ;;
+      check)
+        bash -n aktenplan scripts/prod-git-install.sh
+        "${compose[@]}" --profile development run --rm --build dev sh -lc 'npm ci --dangerously-allow-all-scripts && npm run check'
+        ;;
+      test|lint|typecheck) "${compose[@]}" --profile development run --rm --build dev sh -lc "npm ci --dangerously-allow-all-scripts && npm run $command_name" ;;
       e2e)
         e2e_compose=(docker compose --env-file .env -p aktenplan-e2e -f compose.yaml -f compose.e2e.yaml)
         cleanup_e2e() {
@@ -111,16 +115,88 @@ PYVERIFY
     ;;
   prod)
     subcommand="${1:-help}"; shift || true
+    if [[ "$subcommand" == "inspect" ]]; then
+      target="${1:-}"
+      [[ "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || { echo "Ungültiges SSH-Ziel." >&2; exit 2; }
+      ssh -- "$target" 'bash -s' <<'REMOTE_INSPECT'
+        set -eu
+        printf "Host: "; hostname
+        printf "Benutzer: "; id -un
+        workdir="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' private-aktenplan-web-1)"
+        printf "Installationspfad: %s\n" "$workdir"
+        awk -F= '$1 == "APP_URL" { print "APP_URL:", $2 }' "$workdir/.env"
+        if grep -Eq '^AKTENPLAN_BACKUP_RECIPIENT=age1[0-9a-z]{20,}$' "$workdir/.env"; then printf "Verschlüsseltes Anwendungsbackup: konfiguriert\n"; else printf "Verschlüsseltes Anwendungsbackup: nicht konfiguriert\n"; fi
+        if git -C "$workdir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+          printf "Git-Branch und Commit: "; git -C "$workdir" log -1 --format="%D %h"
+          git -C "$workdir" status --short --branch
+        else
+          printf "Git-Checkout: nein\n"
+        fi
+        for file in "$workdir/.env" "$workdir/secrets/git_deploy_key" "$workdir/secrets/known_hosts" "$workdir/secrets/backup_identity"; do
+          if [ -f "$file" ]; then stat -c "Datei vorhanden; Modus %a; Größe %s Byte: %n" "$file"; else printf "Datei fehlt: %s\n" "$file"; fi
+        done
+        printf "Container des Aktenplan-Compose-Projekts:\n"
+        docker ps -a --filter label=com.docker.compose.project=private-aktenplan --format "{{.Names}} {{.Status}} {{.Image}}"
+        printf "Compose-Arbeitsverzeichnis und Mounts:\n"
+        for id in $(docker ps -aq --filter label=com.docker.compose.project=private-aktenplan); do
+          docker inspect --format "{{.Name}} workdir={{index .Config.Labels \"com.docker.compose.project.working_dir\"}} config={{index .Config.Labels \"com.docker.compose.project.config_files\"}} mounts={{json .Mounts}}" "$id"
+        done
+        printf "Produktions-Compose-Dateien unter bekannten Installationspfaden:\n"
+        find "$workdir" -maxdepth 2 -name compose.production.yaml -print 2>/dev/null || true
+REMOTE_INSPECT
+      exit
+    fi
+    if [[ "$subcommand" == "git-install" ]]; then
+      target="${1:-}"
+      [[ "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || { echo "Ungültiges SSH-Ziel." >&2; exit 2; }
+      git diff --quiet && git diff --cached --quiet || { echo "Es gibt nicht committete Quelländerungen; Git-Deploy abgebrochen." >&2; exit 1; }
+      [[ "$(git branch --show-current)" == "main" ]] || { echo "Git-Deploy ist nur vom Branch main erlaubt." >&2; exit 1; }
+      git fetch origin main
+      [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || { echo "Lokaler Stand entspricht nicht origin/main. Erst committen und pushen." >&2; exit 1; }
+      ssh -- "$target" 'bash -s' < scripts/prod-git-install.sh
+      exit
+    fi
+    if [[ "$subcommand" == "update" && $# -gt 0 ]]; then
+      target="$1"
+      [[ $# -eq 1 && "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || { echo "Benutzung: ./aktenplan prod update [SSH-Ziel]" >&2; exit 2; }
+      ssh -- "$target" 'bash -s' <<'REMOTE_UPDATE'
+        set -eu
+        workdir="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' private-aktenplan-web-1)"
+        cd "$workdir"
+        ./aktenplan prod update
+REMOTE_UPDATE
+      exit
+    fi
+    if [[ "$subcommand" == "backup" && $# -gt 0 ]]; then
+      target="$1"
+      [[ $# -eq 1 && "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || { echo "Benutzung: ./aktenplan prod backup [SSH-Ziel]" >&2; exit 2; }
+      ssh -- "$target" 'bash -s' <<'REMOTE_BACKUP'
+        set -eu
+        workdir="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' private-aktenplan-web-1)"
+        cd "$workdir"
+        ./aktenplan prod backup
+REMOTE_BACKUP
+      exit
+    fi
     need_env
     prod_compose=(docker compose --env-file .env -f compose.production.yaml)
     case "$subcommand" in
-      install|update) "${prod_compose[@]}" up -d --build ;;
+      install) "${prod_compose[@]}" up -d --build ;;
+      update)
+        [[ -d .git ]] || { echo "Prod-Update benötigt einen Git-Checkout. Einmalig ./aktenplan prod git-install SSH-Ziel ausführen." >&2; exit 1; }
+        git remote get-url origin | rg -q '^(https://github\.com/potofcoffee/aktenplan(\.git)?|git@github\.com:potofcoffee/aktenplan(\.git)?)$' || { echo "Git-Remote origin zeigt nicht auf potofcoffee/aktenplan." >&2; exit 1; }
+        [[ "$(git branch --show-current)" == "main" ]] || { echo "Prod-Update ist nur auf main erlaubt." >&2; exit 1; }
+        git diff --quiet && git diff --cached --quiet || { echo "Es gibt nicht committete Quelländerungen; Prod-Update abgebrochen." >&2; exit 1; }
+        git pull --ff-only origin main
+        "${prod_compose[@]}" up -d --build --wait --wait-timeout 180
+        ;;
       build) "${prod_compose[@]}" build ;;
+      backup) "${prod_compose[@]}" exec web node dist/cli.js backup ;;
       status) "${prod_compose[@]}" ps ;;
       logs) "${prod_compose[@]}" logs -f --tail=100 "${1:-web}" ;;
       signed-url) "${prod_compose[@]}" exec web node dist/cli.js signed-url ;;
       down) "${prod_compose[@]}" down ;;
-      *) echo "Verwendung: ./aktenplan prod {install|update|build|status|logs|down}" >&2; exit 2 ;;
+      *) echo "Verwendung: ./aktenplan prod {inspect SSH-Ziel|git-install SSH-Ziel|install|update [SSH-Ziel]|build|backup [SSH-Ziel]|status|logs|down}" >&2; exit 2 ;;
     esac
     ;;
   *) echo "Verwendung: ./aktenplan {bootstrap|up|down|restart|status|logs|sync|invite|users|signed-url|backup|restore|npm|test|lint|check|prod ...}" >&2; exit 2 ;;
