@@ -184,7 +184,7 @@ REMOTE_BACKUP
       install) "${prod_compose[@]}" up -d --build ;;
       update)
         [[ -d .git ]] || { echo "Prod-Update benötigt einen Git-Checkout. Einmalig ./aktenplan prod git-install SSH-Ziel ausführen." >&2; exit 1; }
-        git remote get-url origin | rg -q '^(https://github\.com/potofcoffee/aktenplan(\.git)?|git@github\.com:potofcoffee/aktenplan(\.git)?)$' || { echo "Git-Remote origin zeigt nicht auf potofcoffee/aktenplan." >&2; exit 1; }
+        git remote get-url origin | grep -Eq '^(https://github\.com/potofcoffee/aktenplan(\.git)?|git@github\.com:potofcoffee/aktenplan(\.git)?)$' || { echo "Git-Remote origin zeigt nicht auf potofcoffee/aktenplan." >&2; exit 1; }
         [[ "$(git branch --show-current)" == "main" ]] || { echo "Prod-Update ist nur auf main erlaubt." >&2; exit 1; }
         git diff --quiet && git diff --cached --quiet || { echo "Es gibt nicht committete Quelländerungen; Prod-Update abgebrochen." >&2; exit 1; }
         git pull --ff-only origin main
