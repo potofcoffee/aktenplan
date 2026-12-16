@@ -57,8 +57,8 @@ volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/l
 archive_name="pre-git-deploy-$timestamp.tar.gz.age"
 compose=(docker compose --env-file "$app_dir/.env" -f "$app_dir/compose.production.yaml")
 printf 'Erstelle verschlüsseltes SQLite- und Anwendungsbackup im bestehenden Datenvolume.\n'
-"${compose[@]}" exec -T web node dist/cli.js backup --name "$archive_name"
-"${compose[@]}" exec -T web sh -lc "age -d -i /run/secrets/backup_identity /var/lib/aktenplan/backups/$archive_name >/dev/null"
+"${compose[@]}" exec -T web node dist/cli.js backup --name "$archive_name" </dev/null
+"${compose[@]}" exec -T web sh -lc "age -d -i /run/secrets/backup_identity /var/lib/aktenplan/backups/$archive_name >/dev/null" </dev/null
 
 mkdir -m 700 "$stage"
 stage_created=true
