@@ -34,6 +34,9 @@ test('anonyme Anfragen erreichen keine Fachinhalte oder Exporte', async ({ reque
     expect(response.status(), path).toBe(302);
     expect(response.headers()['location'], path).toBe('/login');
   }
+  const protectedLearningCenter = await request.get('/lernzentrum');
+  expect(protectedLearningCenter.status()).toBe(403);
+  expect(await protectedLearningCenter.text()).not.toContain('Beobachtungen');
 });
 
 test('Druckvorlage und Druckformat-CSS sind verfügbar, bleiben aber fachlich leer ohne Sitzung', async ({

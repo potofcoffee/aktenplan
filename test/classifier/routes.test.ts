@@ -170,6 +170,47 @@ describe('OpenAI-kompatible Klassifikationsrouten', () => {
     await app.close();
   });
 
+  it('trennt das Produktivtoken vom normalen Klassifikationsendpunkt', async () => {
+    const sourceToken = 'synthetic-learning-source-token-with-32-chars';
+    stubMistral();
+    const app = Fastify({ logger: false });
+    registerClassifierRoutes(
+      app,
+      appConfig(true, {
+        CLASSIFIER_LEARNING_SOURCE_TOKEN: sourceToken,
+      }),
+      () => plan,
+    );
+    const testTokenAtProductiveRoute = await app.inject({
+      method: 'POST',
+      url: '/v1/learning/chat/completions',
+      headers: authorization(),
+      payload: chatBody,
+    });
+    expect(testTokenAtProductiveRoute.statusCode).toBe(401);
+    const productTokenAtTestRoute = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      headers: authorization(sourceToken),
+      payload: chatBody,
+    });
+    expect(productTokenAtTestRoute.statusCode).toBe(401);
+    const modelList = await app.inject({ url: '/v1/models', headers: authorization(sourceToken) });
+    expect(modelList.statusCode).toBe(200);
+    const connectionTest = await app.inject({
+      method: 'POST',
+      url: '/v1/learning/chat/completions',
+      headers: authorization(sourceToken),
+      payload: {
+        model: 'aktenplan-classifier',
+        max_tokens: 16,
+        messages: [{ role: 'user', content: 'Reply with "OK".' }],
+      },
+    });
+    expect(connectionTest.statusCode).toBe(200);
+    await app.close();
+  });
+
   it('liefert Modellsuche und bestätigt den separaten Verbindungstest ohne Klassifikation', async () => {
     const fetchMock = vi.fn(() =>
       Promise.resolve(

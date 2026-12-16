@@ -29,6 +29,7 @@ HELP
     fi
     mkdir -p secrets
     [[ -f secrets/git_deploy_key ]] || install -m 600 /dev/null secrets/git_deploy_key
+    [[ -f secrets/learning_deploy_key ]] || install -m 600 /dev/null secrets/learning_deploy_key
     [[ -f secrets/known_hosts ]] || install -m 600 /dev/null secrets/known_hosts
     [[ -f secrets/backup_identity ]] || install -m 640 /dev/null secrets/backup_identity
     echo "Grundkonfiguration bereit. Deploy Key und Geheimnisse in .env konfigurieren, dann ./aktenplan up."
@@ -96,7 +97,7 @@ PYVERIFY
         }
         trap cleanup_e2e EXIT
         "${e2e_compose[@]}" --profile development up -d --build --wait --wait-timeout 90 web e2e-proxy dev
-        invite_url="$("${e2e_compose[@]}" exec -T web node dist/cli.js invite)"
+        invite_url="$("${e2e_compose[@]}" exec -T web node dist/cli.js invite --admin)"
         "${e2e_compose[@]}" --profile development exec -T dev sh -lc 'set -e; npm ci --dangerously-allow-all-scripts; npx playwright install-deps chromium; npx playwright install chromium; export AKTENPLAN_E2E_INVITATION="$1"; shift; NO_PROXY=aktenplan.test,localhost,127.0.0.1 no_proxy=aktenplan.test,localhost,127.0.0.1 APP_URL=https://aktenplan.test:8443 npm run test:e2e -- "$@"' aktenplan-e2e "$invite_url" "$@" ;;
 
       sync|invite|users|signed-url|backup) "${compose[@]}" exec web node dist/cli.js "$command_name" "$@" ;;
@@ -163,6 +164,7 @@ REMOTE_INSPECT
         set -eu
         workdir="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' private-aktenplan-web-1)"
         cd "$workdir"
+        [[ -f secrets/learning_deploy_key ]] || install -m 600 /dev/null secrets/learning_deploy_key
         ./aktenplan prod update
 REMOTE_UPDATE
       exit
@@ -179,6 +181,9 @@ REMOTE_BACKUP
       exit
     fi
     need_env
+    if [[ "$subcommand" == "install" || "$subcommand" == "update" ]]; then
+      [[ -f secrets/learning_deploy_key ]] || install -m 600 /dev/null secrets/learning_deploy_key
+    fi
     prod_compose=(docker compose --env-file .env -f compose.production.yaml)
     case "$subcommand" in
       install) "${prod_compose[@]}" up -d --build ;;

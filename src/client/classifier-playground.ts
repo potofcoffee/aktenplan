@@ -118,6 +118,13 @@ interface Run {
   trace: Trace;
   result: Record<string, unknown>;
   expectedMatch: boolean | null;
+  learningProposals?: Array<{
+    kind: string;
+    term: string;
+    targetCode: string;
+    rationale: string;
+    sources: readonly string[];
+  }>;
 }
 
 const form = document.querySelector<HTMLFormElement>('#classifier-form')!;
@@ -385,7 +392,10 @@ function runHtml(run: Run, index: number): string {
     ),
     expectation('Titel', expected?.title ?? null, expected?.titleMatches ?? null),
   ].join('');
-  return `<article class="card mb-4" aria-labelledby="run-${index}-heading"><div class="card-body"><h2 class="h3" id="run-${index}-heading">Lauf ${index + 1}: ${statusLabel}</h2><dl class="row"><dt class="col-sm-3">KI-Auswahl</dt><dd class="col-sm-9">${escapeHtml(aiCode || '–')}</dd><dt class="col-sm-3">Akzeptiertes Aktenzeichen</dt><dd class="col-sm-9">${escapeHtml(resultCode || '–')}</dd><dt class="col-sm-3">Vollständiger Pfad</dt><dd class="col-sm-9">${escapeHtml(path || '–')}</dd>${title}${metadata}<dt class="col-sm-3">Laufzeit</dt><dd class="col-sm-9">${run.trace.durationMs} ms</dd><dt class="col-sm-3">Tokenverbrauch</dt><dd class="col-sm-9">${usage}</dd><dt class="col-sm-3">Metadatenvollständigkeit</dt><dd class="col-sm-9">${classified && result['documentDate'] && result['title'] ? 'Vollständig' : 'Unvollständig'}</dd><dt class="col-sm-3">Modell</dt><dd class="col-sm-9">${escapeHtml(run.trace.model)}</dd><dt class="col-sm-3">Aktenplan-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(run.trace.snapshotCommit)}</code></dd></dl>${comparison}<p>${escapeHtml(result['message'] ?? '')}</p>${rejectionReasons.length ? `<p class="text-danger"><strong>Ablehnungsgründe:</strong> ${escapeHtml(rejectionReasons.join('; '))}</p>` : ''}<div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="json">JSON exportieren</button><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="markdown">Markdown exportieren</button></div>${diagnosticHtml(run.trace, index, run)}</div></article>`;
+  const learningPreview = run.learningProposals?.length
+    ? `<section class="mt-3" aria-label="Lernvorschläge als Vorschau"><h3 class="h5">Lernvorschläge (Vorschau)</h3><p>Dieser Testlauf erzeugt keine produktiven Belege und keine Commits.</p><ul>${run.learningProposals.map((proposal) => `<li><strong>${escapeHtml(proposal.term)}</strong> → ${escapeHtml(proposal.targetCode || 'manuelle Zielwahl')} (${escapeHtml(proposal.kind)}): ${escapeHtml(proposal.rationale)}</li>`).join('')}</ul></section>`
+    : '<p class="mt-3">Keine passenden Lernvorschläge.</p>';
+  return `<article class="card mb-4" aria-labelledby="run-${index}-heading"><div class="card-body"><h2 class="h3" id="run-${index}-heading">Lauf ${index + 1}: ${statusLabel}</h2><dl class="row"><dt class="col-sm-3">KI-Auswahl</dt><dd class="col-sm-9">${escapeHtml(aiCode || '–')}</dd><dt class="col-sm-3">Akzeptiertes Aktenzeichen</dt><dd class="col-sm-9">${escapeHtml(resultCode || '–')}</dd><dt class="col-sm-3">Vollständiger Pfad</dt><dd class="col-sm-9">${escapeHtml(path || '–')}</dd>${title}${metadata}<dt class="col-sm-3">Laufzeit</dt><dd class="col-sm-9">${run.trace.durationMs} ms</dd><dt class="col-sm-3">Tokenverbrauch</dt><dd class="col-sm-9">${usage}</dd><dt class="col-sm-3">Metadatenvollständigkeit</dt><dd class="col-sm-9">${classified && result['documentDate'] && result['title'] ? 'Vollständig' : 'Unvollständig'}</dd><dt class="col-sm-3">Modell</dt><dd class="col-sm-9">${escapeHtml(run.trace.model)}</dd><dt class="col-sm-3">Aktenplan-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(run.trace.snapshotCommit)}</code></dd></dl>${comparison}<p>${escapeHtml(result['message'] ?? '')}</p>${rejectionReasons.length ? `<p class="text-danger"><strong>Ablehnungsgründe:</strong> ${escapeHtml(rejectionReasons.join('; '))}</p>` : ''}${learningPreview}<div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="json">JSON exportieren</button><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="markdown">Markdown exportieren</button></div>${diagnosticHtml(run.trace, index, run)}</div></article>`;
 }
 
 function validationLists(trace: Trace): string {

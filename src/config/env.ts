@@ -1,5 +1,14 @@
 import { z } from 'zod';
 
+/** Wandelt ein kompaktes Intervall (z. B. 24h) in Sekunden um; 0 bei ungültigem Wert. */
+export function learningIntervalSeconds(value: string): number {
+  const match = /^(\d+)([smhd])$/u.exec(value);
+  if (!match) return 0;
+  const amount = Number(match[1]);
+  const factor = { s: 1, m: 60, h: 3600, d: 86400 }[match[2] as 's' | 'm' | 'h' | 'd'];
+  return amount * factor;
+}
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -42,8 +51,55 @@ const envSchema = z
     CLASSIFIER_PERSONS: z.string().default('[]'),
     CLASSIFIER_FAMILY_TAG: z.string().max(80).default('Person-Familie'),
     CLASSIFIER_TEMPERATURE: z.coerce.number().min(0).max(2).default(0),
+    CLASSIFIER_LEARNING_ENABLED: z.stringbool().default(false),
+    CLASSIFIER_LEARNING_AUTO_COMMIT: z.stringbool().default(false),
+    CLASSIFIER_LEARNING_MIN_EVIDENCE: z.coerce.number().int().min(1).max(20).default(3),
+    CLASSIFIER_LEARNING_COMMIT_INTERVAL: z
+      .string()
+      .regex(/^\d+[smhd]$/u)
+      .default('24h'),
+    CLASSIFIER_LEARNING_HMAC_SECRET: z.string().default(''),
+    CLASSIFIER_LEARNING_SOURCE_TOKEN: z.string().default(''),
+    CLASSIFIER_LEARNING_EDITORS: z.string().default(''),
+    CLASSIFIER_LEARNING_WRITE_KEY_FILE: z.string().default('/run/secrets/learning_deploy_key'),
+    CLASSIFIER_LEARNING_KNOWN_HOSTS_FILE: z.string().default(''),
   })
   .superRefine((value, context) => {
+    if (value.CLASSIFIER_LEARNING_AUTO_COMMIT && !value.CLASSIFIER_LEARNING_ENABLED)
+      context.addIssue({
+        code: 'custom',
+        path: ['CLASSIFIER_LEARNING_AUTO_COMMIT'],
+        message: 'Automatische Übernahme setzt CLASSIFIER_LEARNING_ENABLED voraus.',
+      });
+    if (
+      value.CLASSIFIER_LEARNING_ENABLED &&
+      learningIntervalSeconds(value.CLASSIFIER_LEARNING_COMMIT_INTERVAL) < 60
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['CLASSIFIER_LEARNING_COMMIT_INTERVAL'],
+        message: 'Das Sammelintervall muss mindestens 60 Sekunden betragen.',
+      });
+    if (value.CLASSIFIER_LEARNING_ENABLED && value.CLASSIFIER_LEARNING_HMAC_SECRET.length < 32)
+      context.addIssue({
+        code: 'custom',
+        path: ['CLASSIFIER_LEARNING_HMAC_SECRET'],
+        message:
+          'Für das Lernzentrum ist ein separater CLASSIFIER_LEARNING_HMAC_SECRET mit mindestens 32 Zeichen erforderlich.',
+      });
+    if (value.CLASSIFIER_LEARNING_ENABLED && value.CLASSIFIER_LEARNING_SOURCE_TOKEN.length < 32)
+      context.addIssue({
+        code: 'custom',
+        path: ['CLASSIFIER_LEARNING_SOURCE_TOKEN'],
+        message:
+          'Für getrennte Produktiv- und Testaufrufe ist ein eigener Quell-Token mit mindestens 32 Zeichen erforderlich.',
+      });
+    if (value.CLASSIFIER_LEARNING_AUTO_COMMIT && value.CLASSIFIER_LEARNING_MIN_EVIDENCE < 3)
+      context.addIssue({
+        code: 'custom',
+        path: ['CLASSIFIER_LEARNING_MIN_EVIDENCE'],
+        message: 'Für die automatische Übernahme sind mindestens drei Belege erforderlich.',
+      });
     if (!value.CLASSIFIER_ENABLED) return;
     if (value.CLASSIFIER_TOKEN.length < 32)
       context.addIssue({

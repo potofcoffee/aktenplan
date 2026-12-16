@@ -12,6 +12,7 @@ services:
       - ./secrets/git_deploy_key:/run/secrets/git_deploy_key:ro
       - ./secrets/known_hosts:/run/secrets/known_hosts:ro
       - ./secrets/backup_identity:/run/secrets/backup_identity:ro
+      - ./secrets/learning_deploy_key:/run/secrets/learning_deploy_key:ro
     read_only: true
     tmpfs: ['/tmp:rw,noexec,nosuid,size=32m']
     security_opt: [no-new-privileges:true]

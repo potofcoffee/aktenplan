@@ -37,6 +37,10 @@ services:
       CLASSIFIER_TOKEN: synthetic-e2e-classifier-token-with-at-least-32-characters
       MISTRAL_API_KEY: synthetic-e2e-key
       CLASSIFIER_MODEL: synthetic-e2e-model
+      CLASSIFIER_LEARNING_ENABLED: 'true'
+      CLASSIFIER_LEARNING_AUTO_COMMIT: 'false'
+      CLASSIFIER_LEARNING_HMAC_SECRET: synthetic-e2e-learning-hmac-secret-with-32-characters
+      CLASSIFIER_LEARNING_SOURCE_TOKEN: synthetic-e2e-learning-source-token-with-32-characters
       WEBAUTHN_RP_ID: aktenplan.test
       WEBAUTHN_ORIGIN: https://aktenplan.test:8443
   e2e-proxy:

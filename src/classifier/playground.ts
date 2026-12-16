@@ -12,6 +12,9 @@ import { classifyDocument } from './pipeline.js';
 import { parsePersonIdentities } from './persons.js';
 import { createClassificationTrace, type ClassificationTrace } from './types.js';
 import { diagnosticMarkdown, sanitizeDiagnosticTrace } from './diagnostics.js';
+import { buildLearningProposals } from '../learning/proposals.js';
+import type { LearningProposal } from '../learning/types.js';
+import type { ClassificationResult } from './types.js';
 
 const MAX_OCR_CHARACTERS = 100_000;
 const MAX_PARALLEL = 2;
@@ -157,6 +160,7 @@ export function registerPlaygroundRoutes(
         trace: ClassificationTrace;
         result: unknown;
         expectedMatch: boolean | null;
+        learningProposals: LearningProposal[];
       }> = [];
       try {
         const {
@@ -183,7 +187,7 @@ export function registerPlaygroundRoutes(
             config.CLASSIFIER_MODEL,
             config.CLASSIFIER_TEMPERATURE ?? 0,
           );
-          let result: unknown;
+          let result: ClassificationResult;
           try {
             result = await classifyDocument(
               input,
@@ -205,11 +209,25 @@ export function registerPlaygroundRoutes(
           } catch {
             result = {
               kind: 'technical_error',
+              code: 'classification_error',
               message: trace.error?.message ?? 'Interner Verarbeitungsfehler.',
             };
           }
           const codeMatches = matchesExpectation(result, 'code', expectedCode);
-          resultRuns.push({ trace, result, expectedMatch: codeMatches });
+          const learningProposals = buildLearningProposals({
+            input,
+            result,
+            trace,
+            snapshot: plan.snapshot,
+            origin: 'unbekannt',
+            sourceId: null,
+            docKey: 'dry-run',
+            personNames: parsePersonIdentities(config.CLASSIFIER_PERSONS).flatMap((person) => [
+              person.display,
+              ...person.names,
+            ]),
+          });
+          resultRuns.push({ trace, result, expectedMatch: codeMatches, learningProposals });
           trace.expected = {
             code: expectedCode,
             matches: codeMatches,

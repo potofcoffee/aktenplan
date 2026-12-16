@@ -4,7 +4,7 @@ import helmet from '@fastify/helmet';
 import formbody from '@fastify/formbody';
 import rateLimit from '@fastify/rate-limit';
 import middie from '@fastify/middie';
-import { config } from './config/env.js';
+import { config, learningIntervalSeconds } from './config/env.js';
 import { DataRepository } from './data/git.js';
 import { createPlanService, type PlanService } from './data/index.js';
 import type { PlanSnapshot } from './data/types.js';
@@ -17,6 +17,10 @@ import { registerMcpHttp } from './mcp/http.js';
 import { withSyncLock } from './security/sync-lock.js';
 import { createOAuthProvider } from './security/oauth-provider.js';
 import { registerOAuthInteractionRoutes } from './security/auth.js';
+import { registerLearningRoutes } from './learning/routes.js';
+import { LearningStore } from './learning/store.js';
+import { automaticKeywordChanges, publishLearningChange } from './learning/publisher.js';
+import { normalizeTerm } from './learning/normalize.js';
 import {
   claimPendingSyncJobs,
   finishSyncJobs,
@@ -124,8 +128,9 @@ const currentPlan = (): PlanService | null => {
   return activePlan;
 };
 registerRoutes(app, database, config, currentPlan);
-registerClassifierRoutes(app, config, currentPlan);
+registerClassifierRoutes(app, config, currentPlan, database);
 registerPlaygroundRoutes(app, database, config, currentPlan);
+registerLearningRoutes(app, database, config, currentPlan);
 registerOAuthInteractionRoutes(app, database, config, oauthProvider);
 registerMcpHttp(app, database, config, currentPlan, oauthProvider);
 
@@ -138,6 +143,68 @@ app.setErrorHandler((error, request, reply) => {
 });
 
 let syncRunning = false;
+let learningRunning = false;
+const learningRepoId = (
+  config.AKTENPLAN_REPOSITORY_ID || config.AKTENPLAN_REPOSITORY
+).toLocaleLowerCase('en');
+async function runLearningBatch(): Promise<void> {
+  if (
+    !config.CLASSIFIER_LEARNING_ENABLED ||
+    !config.CLASSIFIER_LEARNING_AUTO_COMMIT ||
+    !learningRepoId ||
+    learningRunning
+  )
+    return;
+  const plan = currentPlan();
+  if (!plan) return;
+  learningRunning = true;
+  const store = new LearningStore(database, learningRepoId);
+  try {
+    const state = store.state();
+    const interval = learningIntervalSeconds(config.CLASSIFIER_LEARNING_COMMIT_INTERVAL) * 1000;
+    if (!Number.isFinite(interval) || interval < 60_000) return;
+    if (!state.lastBatchAt) {
+      store.setState(null, true);
+      return;
+    }
+    if (Date.now() - Date.parse(state.lastBatchAt) < interval) return;
+    const proposals = store.list({ status: 'offen', haeufigkeit: '3+' });
+    const changes = automaticKeywordChanges(
+      plan.snapshot,
+      proposals,
+      config.CLASSIFIER_LEARNING_MIN_EVIDENCE,
+    );
+    if (changes.length === 0) {
+      store.setState(null, true);
+      return;
+    }
+    const eligible = new Set(
+      changes
+        .filter(
+          (change): change is Extract<typeof change, { kind: 'stichwort' }> =>
+            change.kind === 'stichwort',
+        )
+        .map((change) => `${normalizeTerm(change.term)}\0${change.targetCode}`),
+    );
+    const ids = proposals
+      .filter((proposal) =>
+        eligible.has(`${normalizeTerm(proposal.termLabel)}\0${proposal.targetCode}`),
+      )
+      .map((proposal) => proposal.id);
+    const sha = await publishLearningChange(config, changes, true);
+    store.markCommitted(ids, sha);
+    store.setState(null, true);
+  } catch {
+    store.setState('Git-Übernahme fehlgeschlagen; Vorschläge bleiben erhalten.');
+  } finally {
+    learningRunning = false;
+  }
+}
+
+setInterval(() => {
+  void runLearningBatch();
+}, 60_000).unref();
+
 async function runSyncJob(): Promise<void> {
   if (syncRunning) return;
   syncRunning = true;

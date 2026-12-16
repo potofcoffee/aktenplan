@@ -2,38 +2,47 @@
 
 Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Stores/Dateien, nicht in Git.
 
-| Variable                         | Zweck                                                                         | Standard                       |
-| -------------------------------- | ----------------------------------------------------------------------------- | ------------------------------ |
-| `APP_URL`                        | öffentliche HTTPS-URL                                                         | `http://localhost:8080`        |
-| `APP_PORT`                       | Container-Port                                                                | `8080`                         |
-| `HOST_PORT`                      | Loopback-Port des Dev- oder Produktionscontainers                             | `8080`                         |
-| `APP_SECRET`                     | Signatur-/Sitzungsgeheimnis                                                   | nur Entwicklungsfallback       |
-| `DATA_DIR`                       | persistente Laufzeitdaten                                                     | `/var/lib/aktenplan`           |
-| `AKTENPLAN_REPOSITORY`           | GitHub-SSH-Remote, z. B. `git@github.com:org/repo.git`                        | leer                           |
-| `AKTENPLAN_REPOSITORY_ID`        | GitHub `owner/repo`                                                           | leer                           |
-| `AKTENPLAN_BRANCH`               | Zielbranch                                                                    | `main`                         |
-| `AKTENPLAN_SYNC_INTERVAL`        | optionale Pollingsekunden; `0` deaktiviert                                    | `0`                            |
-| `AKTENPLAN_WEBHOOK_ENABLED`      | GitHub Push-Webhook                                                           | `false`                        |
-| `AKTENPLAN_WEBHOOK_SECRET`       | gemeinsames HMAC-Secret                                                       | leer                           |
-| `AKTENPLAN_SSH_KEY_FILE`         | Pfad des read-only Deploy Keys                                                | `/run/secrets/git_deploy_key`  |
-| `AKTENPLAN_SECRET_GID`           | ergänzende Containergruppe für Secret-Dateien                                 | `1000`                         |
-| `AKTENPLAN_KNOWN_HOSTS_FILE`     | verifizierte GitHub-Host-Schlüssel                                            | `/run/secrets/known_hosts`     |
-| `AKTENPLAN_BACKUP_RECIPIENT`     | öffentlicher age-Empfänger für verschlüsselte Backups                         | leer                           |
-| `AKTENPLAN_BACKUP_IDENTITY_FILE` | privater age-Schlüssel zur Wiederherstellung                                  | `/run/secrets/backup_identity` |
-| `WEBAUTHN_RP_NAME`               | angezeigter Passkey-RP-Name                                                   | `Aktenplan`                    |
-| `WEBAUTHN_RP_ID`                 | Domain des Relying Party                                                      | `localhost`                    |
-| `WEBAUTHN_ORIGIN`                | exakter Browser-Origin                                                        | `http://localhost:8080`        |
-| `CLASSIFIER_ENABLED`             | optionale Paperless-AI-Routen                                                 | `false`                        |
-| `CLASSIFIER_TOKEN`               | eigener Paperless-Dienstschlüssel                                             | leer                           |
-| `MISTRAL_API_KEY`                | Mistral-Upstreamschlüssel                                                     | leer                           |
-| `CLASSIFIER_MODEL`               | internes Modell                                                               | `mistral-small-latest`         |
-| `CLASSIFIER_MAX_CANDIDATES`      | Höchstzahl fachlicher Suchtreffer                                             | `12`                           |
-| `CLASSIFIER_ARCHIVE_MEMBERS`     | geschützte JSON-Liste zulässiger Namensbezüge                                 | `[]`                           |
-| `CLASSIFIER_ALIASES`             | geschütztes JSON-Objekt für Titelnamen                                        | `{}`                           |
-| `CLASSIFIER_ARCHIVE_FAMILY`      | Name der Archivfamilie für Familienbezüge                                     | leer                           |
-| `CLASSIFIER_PERSONS`             | geschütztes JSON-Array mit `id`, `tag`, `display`, `names`, optional `aclTag` | `[]`                           |
-| `CLASSIFIER_FAMILY_TAG`          | Personen-Tag für tatsächlich gemeinsame Familienangelegenheiten               | `Person-Familie`               |
-| `CLASSIFIER_TEMPERATURE`         | explizite Temperatur beider KI-Stufen                                         | `0`                            |
+| Variable                               | Zweck                                                                         | Standard                           |
+| -------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------- |
+| `APP_URL`                              | öffentliche HTTPS-URL                                                         | `http://localhost:8080`            |
+| `APP_PORT`                             | Container-Port                                                                | `8080`                             |
+| `HOST_PORT`                            | Loopback-Port des Dev- oder Produktionscontainers                             | `8080`                             |
+| `APP_SECRET`                           | Signatur-/Sitzungsgeheimnis                                                   | nur Entwicklungsfallback           |
+| `DATA_DIR`                             | persistente Laufzeitdaten                                                     | `/var/lib/aktenplan`               |
+| `AKTENPLAN_REPOSITORY`                 | GitHub-SSH-Remote, z. B. `git@github.com:org/repo.git`                        | leer                               |
+| `AKTENPLAN_REPOSITORY_ID`              | GitHub `owner/repo`                                                           | leer                               |
+| `AKTENPLAN_BRANCH`                     | Zielbranch                                                                    | `main`                             |
+| `AKTENPLAN_SYNC_INTERVAL`              | optionale Pollingsekunden; `0` deaktiviert                                    | `0`                                |
+| `AKTENPLAN_WEBHOOK_ENABLED`            | GitHub Push-Webhook                                                           | `false`                            |
+| `AKTENPLAN_WEBHOOK_SECRET`             | gemeinsames HMAC-Secret                                                       | leer                               |
+| `AKTENPLAN_SSH_KEY_FILE`               | Pfad des read-only Deploy Keys                                                | `/run/secrets/git_deploy_key`      |
+| `AKTENPLAN_SECRET_GID`                 | ergänzende Containergruppe für Secret-Dateien                                 | `1000`                             |
+| `AKTENPLAN_KNOWN_HOSTS_FILE`           | verifizierte GitHub-Host-Schlüssel                                            | `/run/secrets/known_hosts`         |
+| `AKTENPLAN_BACKUP_RECIPIENT`           | öffentlicher age-Empfänger für verschlüsselte Backups                         | leer                               |
+| `AKTENPLAN_BACKUP_IDENTITY_FILE`       | privater age-Schlüssel zur Wiederherstellung                                  | `/run/secrets/backup_identity`     |
+| `WEBAUTHN_RP_NAME`                     | angezeigter Passkey-RP-Name                                                   | `Aktenplan`                        |
+| `WEBAUTHN_RP_ID`                       | Domain des Relying Party                                                      | `localhost`                        |
+| `WEBAUTHN_ORIGIN`                      | exakter Browser-Origin                                                        | `http://localhost:8080`            |
+| `CLASSIFIER_ENABLED`                   | optionale Paperless-AI-Routen                                                 | `false`                            |
+| `CLASSIFIER_TOKEN`                     | eigener Paperless-Dienstschlüssel                                             | leer                               |
+| `MISTRAL_API_KEY`                      | Mistral-Upstreamschlüssel                                                     | leer                               |
+| `CLASSIFIER_MODEL`                     | internes Modell                                                               | `mistral-small-latest`             |
+| `CLASSIFIER_MAX_CANDIDATES`            | Höchstzahl fachlicher Suchtreffer                                             | `12`                               |
+| `CLASSIFIER_ARCHIVE_MEMBERS`           | geschützte JSON-Liste zulässiger Namensbezüge                                 | `[]`                               |
+| `CLASSIFIER_ALIASES`                   | geschütztes JSON-Objekt für Titelnamen                                        | `{}`                               |
+| `CLASSIFIER_ARCHIVE_FAMILY`            | Name der Archivfamilie für Familienbezüge                                     | leer                               |
+| `CLASSIFIER_PERSONS`                   | geschütztes JSON-Array mit `id`, `tag`, `display`, `names`, optional `aclTag` | `[]`                               |
+| `CLASSIFIER_FAMILY_TAG`                | Personen-Tag für tatsächlich gemeinsame Familienangelegenheiten               | `Person-Familie`                   |
+| `CLASSIFIER_TEMPERATURE`               | explizite Temperatur beider KI-Stufen                                         | `0`                                |
+| `CLASSIFIER_LEARNING_ENABLED`          | geschützte Sammlung von Klassifikationsvorschlägen                            | `false`                            |
+| `CLASSIFIER_LEARNING_AUTO_COMMIT`      | tägliche, streng begrenzte automatische Stichwortübernahme                    | `false`                            |
+| `CLASSIFIER_LEARNING_MIN_EVIDENCE`     | Mindestzahl unabhängiger produktiver Dokumente für die Automatik              | `3`                                |
+| `CLASSIFIER_LEARNING_COMMIT_INTERVAL`  | Mindestabstand zwischen automatischen Sammelcommits                           | `24h`                              |
+| `CLASSIFIER_LEARNING_HMAC_SECRET`      | separates dauerhaftes Geheimnis zur Dokument-Deduplizierung                   | leer                               |
+| `CLASSIFIER_LEARNING_SOURCE_TOKEN`     | separates Token zur Kennzeichnung produktiver Paperless-Aufrufe               | leer                               |
+| `CLASSIFIER_LEARNING_EDITORS`          | kommagetrennte Nutzer-IDs mit Schreibrecht zusätzlich zu Admins               | leer                               |
+| `CLASSIFIER_LEARNING_WRITE_KEY_FILE`   | eigener Deploy Key mit Schreibrecht nur für das Datenrepository               | `/run/secrets/learning_deploy_key` |
+| `CLASSIFIER_LEARNING_KNOWN_HOSTS_FILE` | verifizierte GitHub-Host-Schlüssel für den Schreibzugang                      | `/run/secrets/known_hosts`         |
 
 `CLASSIFIER_PERSONS` enthält ausschließlich die geschützten Identitäten der Anwendung, zum Beispiel `{"id":"christoph","tag":"Person-Christoph","display":"Fischer, Christoph","names":["Christoph Fischer"],"aclTag":"ACL-Christoph"}`. Namensvarianten ohne Akzente, Doppelnamen und OCR-Schreibweisen gehören in `names`; Benutzer- und Gruppenrechte werden daraus nicht abgeleitet. `ACL-Freigabe` wird vom Klassifikator nie gesetzt. Die Identitäten gehören nicht in das Datenrepository.
 
@@ -44,3 +53,34 @@ Das Datenrepository wird über SSH mit dem read-only Deploy Key abgerufen. Der H
 Der private Backup-Schlüssel muss für die Anwendungs-UID `999` lesbar sein, aber darf nicht im Repository oder im Backup-Archiv liegen. Die öffentliche Empfängerkennung darf in `.env` gespeichert werden. Die Laufzeitvalidierung in `src/config/env.ts` ist maßgeblich.
 
 Details zu Einrichtung, Rotation, Tests und Grenzen des optionalen Paperless-AI-Adapters stehen in [Paperless-AI-Klassifikation](../paperless-ai-klassifikation.md).
+
+## Lernzentrum (Issue #8)
+
+Das Lernzentrum ist standardmäßig deaktiviert. Für einen isolierten Pilotbetrieb müssen der Klassifikator, ein separater HMAC-Schlüssel (mindestens 32 Zeichen) und ein separater Produktiv-Quell-Token (mindestens 32 Zeichen) konfiguriert werden. Produktive Paperless-Aufrufe verwenden ausschließlich den Endpunkt `/v1/learning/chat/completions` mit dem Quell-Token als Bearer-Token. Der reguläre Endpunkt `/v1/chat/completions` bleibt für Playground- und Testkonfigurationen reserviert; dessen Aufrufe zählen nie als produktive Belege. Beide Endpunkte liefern denselben Paperless-AI-Vertrag. Der interne Playground speichert keine Belege.
+
+```dotenv
+CLASSIFIER_LEARNING_ENABLED=true
+CLASSIFIER_LEARNING_AUTO_COMMIT=false
+CLASSIFIER_LEARNING_MIN_EVIDENCE=3
+CLASSIFIER_LEARNING_COMMIT_INTERVAL=24h
+CLASSIFIER_LEARNING_HMAC_SECRET=<separates zufälliges Geheimnis mit mindestens 32 Zeichen>
+CLASSIFIER_LEARNING_SOURCE_TOKEN=<separates starkes Bearer-Token für den Produktiv-Endpunkt>
+```
+
+Im ersten Schritt bleibt `CLASSIFIER_LEARNING_AUTO_COMMIT=false`. Admins sehen Vorschläge unter `/lernzentrum`; weitere Bearbeiter können mit ihren internen Nutzer-IDs in `CLASSIFIER_LEARNING_EDITORS` eingetragen werden. Die App speichert weder OCR noch Modellantworten, sondern nur geprüfte Begriffe, Ziel-AZ, Snapshot-SHA, Herkunftskategorien und einen HMAC-Deduplizierungsschlüssel. Passende produktive Quell-IDs werden zusätzlich gespeichert; Dokumentlinks werden mangels durchsetzbarer Paperless-Dokumentberechtigung nicht angezeigt.
+
+Die Paperless-AI-Instanz für Tests muss den normalen Endpunkt und das normale Dienst-Token verwenden. Nur die produktive Paperless-AI-Instanz erhält den Quell-Token und den `/v1/learning/chat/completions`-Endpunkt. Bei nicht vertrauenswürdigem oder fehlendem Token bleiben Vorschläge sichtbar, zählen aber nicht als produktive Belege. `GET /v1/models` akzeptiert beide konfigurierten Token, damit Paperless-AI-Verbindungstests funktionieren; dessen reine Modellabfrage erzeugt keinen Beleg.
+
+Ein leerer Schreibschlüssel lässt weiterhin Vorschau und Vorschlagssammlung zu. Für manuelle Freigaben ist ein eigener, minimal berechtigter SSH-Deploy-Key für `potofcoffee/privater-aktenplan` erforderlich. Er darf ausschließlich dort Schreibzugriff erhalten und wird als `secrets/learning_deploy_key` mit Modus `0640` und passender `AKTENPLAN_SECRET_GID` bereitgestellt. Der bestehende Leseschlüssel bleibt schreibgeschützt. GitHub-Host-Schlüssel werden nicht zur Laufzeit ermittelt.
+
+Die Automatik lässt ausschließlich neue Stichwörter zu bereits vorhandenen Aktenzeichen zu. Erforderlich sind mindestens drei unterschiedliche, produktiv gekennzeichnete Dokument-HMACs; jeder Begriff muss im Dokument belegt sein, die AZ-Zuordnung muss unabhängig vom Begriff gestützt sein, und es darf weder ein gegenteiliger Verweis noch ein bereits vorhandener Begriff bestehen. Generische Begriffe, typische Personenangaben, Kennungen, Kontakt-/Adressdaten und sensible Gesundheitsbegriffe werden verworfen. Automatische Sammelcommits erfolgen erst nach dem konfigurierten Intervall, ändern ausschließlich `register/stichwoerter.yaml`, validieren den gesamten Snapshot und pushen ohne Force. Ein paralleler GitHub-Push führt zu einem späteren erneuten Versuch.
+
+Nach Prüfung des Pilotbestands kann die Schreibautomatik getrennt aktiviert werden:
+
+```dotenv
+CLASSIFIER_LEARNING_AUTO_COMMIT=true
+```
+
+Die Einstellung wird in diesem Release nicht produktiv aktiviert. Deaktivieren erfolgt durch `CLASSIFIER_LEARNING_AUTO_COMMIT=false`; die gesammelten Vorschläge bleiben erhalten. Einzelne automatische Ergänzungen können im Lernzentrum zurückgenommen werden. Der Gegencommit entfernt nur den betroffenen AZ-Verweis, erhält parallele Änderungen, und die Sperre verhindert eine erneute automatische Aufnahme.
+
+Jede Änderung erhält einen datensparsamen Commit. Ein Rücknahmevorgang entfernt nur den betroffenen AZ-Verweis in einem neuen Commit und blockiert die erneute automatische Aufnahme. Der Git-Commit und der im Webprozess aktive Snapshot sind getrennte Zustände; nach dem Push zeigt `/lernzentrum` weiterhin den aktuell aktivierten Snapshot-SHA. Der vorhandene authentifizierte GitHub-Push-Webhook aktiviert ihn nach dem Datenabgleich.

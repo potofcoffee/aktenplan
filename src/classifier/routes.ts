@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type Database from 'better-sqlite3';
 import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
 import {
@@ -12,6 +13,8 @@ import { parsePaperlessInput } from './prompt.js';
 import { classifyDocument } from './pipeline.js';
 import { parsePersonIdentities } from './persons.js';
 import { MistralClient } from './mistral.js';
+import { collectLearning } from '../learning/collector.js';
+import { createClassificationTrace } from './types.js';
 
 const MODEL = 'aktenplan-classifier';
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -50,7 +53,7 @@ function errorBody(
 }
 
 function authorized(header: string | undefined, expected: string): boolean {
-  if (!header?.startsWith('Bearer ')) return false;
+  if (!expected || !header?.startsWith('Bearer ')) return false;
   const supplied = Buffer.from(header.slice(7));
   const expectedDigest = createHash('sha256').update(expected).digest();
   const suppliedDigest = createHash('sha256').update(supplied).digest();
@@ -151,6 +154,7 @@ export function registerClassifierRoutes(
   app: FastifyInstance,
   config: AppConfig,
   getPlan: () => PlanService | null,
+  database?: Database.Database,
 ): void {
   if (!config.CLASSIFIER_ENABLED) return;
   let active = 0;
@@ -158,7 +162,10 @@ export function registerClassifierRoutes(
     '/v1/models',
     { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      if (!authorized(request.headers.authorization, config.CLASSIFIER_TOKEN))
+      if (
+        !authorized(request.headers.authorization, config.CLASSIFIER_TOKEN) &&
+        !authorized(request.headers.authorization, config.CLASSIFIER_LEARNING_SOURCE_TOKEN)
+      )
         return reply
           .code(401)
           .header('WWW-Authenticate', 'Bearer')
@@ -170,220 +177,241 @@ export function registerClassifierRoutes(
         .send({ object: 'list', data: [{ id: MODEL, object: 'model' }] });
     },
   );
-  app.post<{ Body: ChatRequest }>(
-    '/v1/chat/completions',
-    {
-      bodyLimit: MAX_BODY_BYTES,
-      config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
-    },
-    async (request: FastifyRequest<{ Body: ChatRequest }>, reply) => {
-      if (!authorized(request.headers.authorization, config.CLASSIFIER_TOKEN))
+  const chatOptions = {
+    bodyLimit: MAX_BODY_BYTES,
+    config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+  };
+  const handleChat = async (
+    request: FastifyRequest<{ Body: ChatRequest }>,
+    reply: FastifyReply,
+  ): Promise<FastifyReply> => {
+    const learningEndpoint = request.routeOptions.url === '/v1/learning/chat/completions';
+    const expectedToken = learningEndpoint
+      ? config.CLASSIFIER_LEARNING_SOURCE_TOKEN
+      : config.CLASSIFIER_TOKEN;
+    if (!authorized(request.headers.authorization, expectedToken))
+      return reply
+        .code(401)
+        .header('WWW-Authenticate', 'Bearer')
+        .send(errorBody('Ungültiger Dienstschlüssel.', 'invalid_api_key', 'authentication_error'));
+    if (!checkRequestSize(request.body))
+      return reply.code(413).send(errorBody('Die Anfrage ist zu groß.', 'request_too_large'));
+    if (!isRecord(request.body))
+      return reply.code(400).send(errorBody('Die Anfrage ist ungültig.', 'invalid_request'));
+    const body = request.body as ChatRequest;
+    if (body.stream === true)
+      return reply
+        .code(400)
+        .send(errorBody('Streaming wird nicht unterstützt.', 'unsupported_streaming'));
+    if (
+      isRecord(request.body) &&
+      ('tools' in request.body || 'tool_choice' in request.body || 'functions' in request.body)
+    )
+      return reply
+        .code(400)
+        .send(errorBody('Werkzeugaufrufe werden nicht unterstützt.', 'unsupported_feature'));
+    if (body.model !== MODEL)
+      return reply
+        .code(400)
+        .send(errorBody('Das angeforderte Modell ist nicht verfügbar.', 'model_not_found'));
+    const suppliedSchema = readSchema(body);
+    if (suppliedSchema && !hasClassificationProfile(suppliedSchema))
+      return reply
+        .code(503)
+        .send(
+          errorBody(
+            'Das Dokumentprofil muss Titel, Dokumentdatum und das Textfeld Aktenzeichen anfordern.',
+            'classification_profile_unavailable',
+            'server_error',
+          ),
+        );
+    if (active >= MAX_PARALLEL)
+      return reply
+        .code(429)
+        .header('Retry-After', '5')
+        .send(
+          errorBody(
+            'Der Klassifikationsdienst ist ausgelastet.',
+            'rate_limit_exceeded',
+            'rate_limit_error',
+          ),
+        );
+    const validated = validateRequest(request.body);
+    if (!validated)
+      return reply
+        .code(400)
+        .send(errorBody('Die Anfrage oder das Dokumentprofil ist ungültig.', 'invalid_request'));
+    const requestId =
+      typeof request.headers['x-request-id'] === 'string' &&
+      request.headers['x-request-id'].length <= 128
+        ? request.headers['x-request-id']
+        : `chatcmpl-${randomUUID()}`;
+    const started = Date.now();
+    active += 1;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(new Error('timeout')), 60_000);
+    request.raw.once('aborted', () => controller.abort(new Error('client disconnected')));
+    const client = new MistralClient(
+      config.MISTRAL_API_KEY,
+      config.CLASSIFIER_MODEL,
+      config.CLASSIFIER_TEMPERATURE ?? 0,
+    );
+    try {
+      if (validated.test) {
+        await client.probe(controller.signal);
+        const usage = client.usage();
+        return reply.header('Cache-Control', 'no-store').send(completion(requestId, usage, 'OK'));
+      }
+      if (!validated.schema)
         return reply
-          .code(401)
-          .header('WWW-Authenticate', 'Bearer')
+          .code(400)
+          .send(errorBody('Das Dokumentprofil ist ungültig.', 'invalid_request'));
+      if (validated.messages.user.length > MAX_OCR_CHARACTERS)
+        return reply
+          .code(413)
+          .send(errorBody('Der Dokumenttext ist zu groß.', 'request_too_large'));
+      const input = parsePaperlessInput(validated.messages.user, validated.messages.system);
+      if (!input)
+        return reply
+          .code(400)
           .send(
-            errorBody('Ungültiger Dienstschlüssel.', 'invalid_api_key', 'authentication_error'),
+            errorBody('Das Dokumentformat kann nicht gelesen werden.', 'invalid_document_format'),
           );
-      if (!checkRequestSize(request.body))
-        return reply.code(413).send(errorBody('Die Anfrage ist zu groß.', 'request_too_large'));
-      if (!isRecord(request.body))
-        return reply.code(400).send(errorBody('Die Anfrage ist ungültig.', 'invalid_request'));
-      const body = request.body as ChatRequest;
-      if (body.stream === true)
-        return reply
-          .code(400)
-          .send(errorBody('Streaming wird nicht unterstützt.', 'unsupported_streaming'));
-      if (
-        isRecord(request.body) &&
-        ('tools' in request.body || 'tool_choice' in request.body || 'functions' in request.body)
-      )
-        return reply
-          .code(400)
-          .send(errorBody('Werkzeugaufrufe werden nicht unterstützt.', 'unsupported_feature'));
-      if (body.model !== MODEL)
-        return reply
-          .code(400)
-          .send(errorBody('Das angeforderte Modell ist nicht verfügbar.', 'model_not_found'));
-      const suppliedSchema = readSchema(body);
-      if (suppliedSchema && !hasClassificationProfile(suppliedSchema))
+      const plan = getPlan();
+      if (!plan)
         return reply
           .code(503)
           .send(
             errorBody(
-              'Das Dokumentprofil muss Titel, Dokumentdatum und das Textfeld Aktenzeichen anfordern.',
-              'classification_profile_unavailable',
+              'Der Aktenplan-Datenstand ist nicht verfügbar.',
+              'service_unavailable',
               'server_error',
             ),
           );
-      if (active >= MAX_PARALLEL)
-        return reply
-          .code(429)
-          .header('Retry-After', '5')
-          .send(
-            errorBody(
-              'Der Klassifikationsdienst ist ausgelastet.',
-              'rate_limit_exceeded',
-              'rate_limit_error',
-            ),
-          );
-      const validated = validateRequest(request.body);
-      if (!validated)
-        return reply
-          .code(400)
-          .send(errorBody('Die Anfrage oder das Dokumentprofil ist ungültig.', 'invalid_request'));
-      const requestId =
-        typeof request.headers['x-request-id'] === 'string' &&
-        request.headers['x-request-id'].length <= 128
-          ? request.headers['x-request-id']
-          : `chatcmpl-${randomUUID()}`;
-      const started = Date.now();
-      active += 1;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(new Error('timeout')), 60_000);
-      request.raw.once('aborted', () => controller.abort(new Error('client disconnected')));
-      const client = new MistralClient(
-        config.MISTRAL_API_KEY,
-        config.CLASSIFIER_MODEL,
-        config.CLASSIFIER_TEMPERATURE ?? 0,
+      const trace = createClassificationTrace(input, config.CLASSIFIER_MODEL, plan.snapshot.commit);
+      const result = await classifyDocument(
+        input,
+        plan,
+        client,
+        {
+          maxCandidates: config.CLASSIFIER_MAX_CANDIDATES,
+          archiveMembers: parseMembers(config.CLASSIFIER_ARCHIVE_MEMBERS),
+          aliases: parseAliases(config.CLASSIFIER_ALIASES),
+          timeoutMs: 60_000,
+          temperature: config.CLASSIFIER_TEMPERATURE ?? 0,
+          archiveFamily: config.CLASSIFIER_ARCHIVE_FAMILY ?? '',
+          personIdentities: parsePersonIdentities(config.CLASSIFIER_PERSONS),
+          familyPersonTag: config.CLASSIFIER_FAMILY_TAG || undefined,
+        },
+        controller.signal,
+        trace,
       );
-      try {
-        if (validated.test) {
-          await client.probe(controller.signal);
-          const usage = client.usage();
-          return reply.header('Cache-Control', 'no-store').send(completion(requestId, usage, 'OK'));
-        }
-        if (!validated.schema)
-          return reply
-            .code(400)
-            .send(errorBody('Das Dokumentprofil ist ungültig.', 'invalid_request'));
-        if (validated.messages.user.length > MAX_OCR_CHARACTERS)
-          return reply
-            .code(413)
-            .send(errorBody('Der Dokumenttext ist zu groß.', 'request_too_large'));
-        const input = parsePaperlessInput(validated.messages.user, validated.messages.system);
-        if (!input)
-          return reply
-            .code(400)
-            .send(
-              errorBody('Das Dokumentformat kann nicht gelesen werden.', 'invalid_document_format'),
-            );
-        const plan = getPlan();
-        if (!plan)
-          return reply
-            .code(503)
-            .send(
-              errorBody(
-                'Der Aktenplan-Datenstand ist nicht verfügbar.',
-                'service_unavailable',
-                'server_error',
-              ),
-            );
-        const result = await classifyDocument(
-          input,
+      if (database)
+        collectLearning(
+          // Learning storage is deliberately best effort and isolated from the response.
+          database,
+          config,
           plan,
-          client,
+          input,
+          result,
+          trace,
           {
-            maxCandidates: config.CLASSIFIER_MAX_CANDIDATES,
-            archiveMembers: parseMembers(config.CLASSIFIER_ARCHIVE_MEMBERS),
-            aliases: parseAliases(config.CLASSIFIER_ALIASES),
-            timeoutMs: 60_000,
-            temperature: config.CLASSIFIER_TEMPERATURE ?? 0,
-            archiveFamily: config.CLASSIFIER_ARCHIVE_FAMILY ?? '',
-            personIdentities: parsePersonIdentities(config.CLASSIFIER_PERSONS),
-            familyPersonTag: config.CLASSIFIER_FAMILY_TAG || undefined,
+            source: learningEndpoint ? config.CLASSIFIER_LEARNING_SOURCE_TOKEN : undefined,
+            documentId:
+              typeof request.headers['x-paperless-document-id'] === 'string'
+                ? request.headers['x-paperless-document-id']
+                : undefined,
           },
-          controller.signal,
         );
-        const usage = client.usage();
-        if (result.kind === 'review') {
-          request.log.info(
-            {
-              durationMs: Date.now() - started,
-              promptTokens: usage.promptTokens,
-              completionTokens: usage.completionTokens,
-              snapshotCommit: plan.snapshot.commit,
-              status: 422,
-            },
-            'Klassifikation zur manuellen Prüfung zurückgestellt',
-          );
-          return reply
-            .code(422)
-            .send(errorBody(result.message, result.code, 'classification_error'));
-        }
-        if (result.kind === 'technical_error') {
-          request.log.warn(
-            { durationMs: Date.now() - started, snapshotCommit: plan.snapshot.commit, status: 503 },
-            'Klassifikationsantwort technisch ungültig',
-          );
-          return reply.code(503).send(errorBody(result.message, result.code, 'server_error'));
-        }
-        const output = buildPaperlessValue(result, validated.schema);
-        if (!output)
-          return reply
-            .code(503)
-            .send(
-              errorBody(
-                'Das angeforderte Dokumentprofil ist für die Klassifikation nicht verfügbar.',
-                'classification_profile_unavailable',
-                'server_error',
-              ),
-            );
+      const usage = client.usage();
+      if (result.kind === 'review') {
         request.log.info(
           {
             durationMs: Date.now() - started,
             promptTokens: usage.promptTokens,
             completionTokens: usage.completionTokens,
-            candidateCount: result.candidates.length,
-            snapshotCommit: result.snapshotCommit,
-            status: 200,
+            snapshotCommit: plan.snapshot.commit,
+            status: 422,
           },
-          'Klassifikation abgeschlossen',
+          'Klassifikation zur manuellen Prüfung zurückgestellt',
         );
-        return reply
-          .header('Cache-Control', 'no-store')
-          .send(completion(requestId, usage, JSON.stringify(output)));
-      } catch (error) {
-        const message = error instanceof Error ? error.message : '';
-        if (controller.signal.aborted)
-          return reply
-            .code(503)
-            .send(
-              errorBody(
-                'Die Klassifikation dauerte zu lange oder wurde abgebrochen.',
-                'service_unavailable',
-                'server_error',
-              ),
-            );
-        if (message.includes('Kontingent'))
-          return reply
-            .code(429)
-            .header('Retry-After', '30')
-            .send(
-              errorBody(
-                'Das Modellkontingent ist vorübergehend ausgeschöpft.',
-                'rate_limit_exceeded',
-                'rate_limit_error',
-              ),
-            );
+        return reply.code(422).send(errorBody(result.message, result.code, 'classification_error'));
+      }
+      if (result.kind === 'technical_error') {
         request.log.warn(
-          { durationMs: Date.now() - started, status: 503 },
-          'Klassifikationsanbieter nicht verfügbar',
+          { durationMs: Date.now() - started, snapshotCommit: plan.snapshot.commit, status: 503 },
+          'Klassifikationsantwort technisch ungültig',
         );
+        return reply.code(503).send(errorBody(result.message, result.code, 'server_error'));
+      }
+      const output = buildPaperlessValue(result, validated.schema);
+      if (!output)
         return reply
           .code(503)
           .send(
             errorBody(
-              'Der Klassifikationsanbieter ist vorübergehend nicht verfügbar.',
-              'upstream_unavailable',
+              'Das angeforderte Dokumentprofil ist für die Klassifikation nicht verfügbar.',
+              'classification_profile_unavailable',
               'server_error',
             ),
           );
-      } finally {
-        clearTimeout(timeout);
-        active -= 1;
-      }
-    },
-  );
+      request.log.info(
+        {
+          durationMs: Date.now() - started,
+          promptTokens: usage.promptTokens,
+          completionTokens: usage.completionTokens,
+          candidateCount: result.candidates.length,
+          snapshotCommit: result.snapshotCommit,
+          status: 200,
+        },
+        'Klassifikation abgeschlossen',
+      );
+      return reply
+        .header('Cache-Control', 'no-store')
+        .send(completion(requestId, usage, JSON.stringify(output)));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (controller.signal.aborted)
+        return reply
+          .code(503)
+          .send(
+            errorBody(
+              'Die Klassifikation dauerte zu lange oder wurde abgebrochen.',
+              'service_unavailable',
+              'server_error',
+            ),
+          );
+      if (message.includes('Kontingent'))
+        return reply
+          .code(429)
+          .header('Retry-After', '30')
+          .send(
+            errorBody(
+              'Das Modellkontingent ist vorübergehend ausgeschöpft.',
+              'rate_limit_exceeded',
+              'rate_limit_error',
+            ),
+          );
+      request.log.warn(
+        { durationMs: Date.now() - started, status: 503 },
+        'Klassifikationsanbieter nicht verfügbar',
+      );
+      return reply
+        .code(503)
+        .send(
+          errorBody(
+            'Der Klassifikationsanbieter ist vorübergehend nicht verfügbar.',
+            'upstream_unavailable',
+            'server_error',
+          ),
+        );
+    } finally {
+      clearTimeout(timeout);
+      active -= 1;
+    }
+  };
+  app.post<{ Body: ChatRequest }>('/v1/chat/completions', chatOptions, handleChat);
+  app.post<{ Body: ChatRequest }>('/v1/learning/chat/completions', chatOptions, handleChat);
 }
 
 function completion(

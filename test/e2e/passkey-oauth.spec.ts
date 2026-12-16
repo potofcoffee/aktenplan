@@ -80,6 +80,7 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
       matchedKeywords: ['synthetisches Stichwort'],
       matchedAncestorTerms: [],
       triggeredBy: ['Synthetische Suchanfrage'],
+      origins: ['hierarchie'],
       offered: true,
       excludedReason: null,
     };
@@ -111,6 +112,13 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
                 estimatedInputTokens: 10,
                 truncations: [],
                 referenceDate: '2026-06-01',
+              },
+              extraction: {
+                overviewCharacters: 40,
+                overviewTruncated: false,
+                instructionsTruncated: false,
+                membersProvided: 0,
+                overviewEntries: 1,
               },
               modelCalls: [
                 {
@@ -187,6 +195,16 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
   expect(playgroundAxe.violations).toEqual([]);
+  await page.goto('/lernzentrum');
+  await expect(page.getByRole('heading', { name: 'Lernzentrum' })).toBeVisible();
+  const learningCenterAxe = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  expect(learningCenterAxe.violations).toEqual([]);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByRole('heading', { name: 'Lernzentrum' })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/klassifikations-playground');
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(page.getByLabel('OCR-Text')).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 900 });

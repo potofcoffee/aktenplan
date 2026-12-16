@@ -25,7 +25,72 @@ export async function openDatabase(dataDirectory: string): Promise<Database.Data
     INSERT OR IGNORE INTO sync_lock(id, owner, lease_until) VALUES (1, NULL, 0);
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
     CREATE INDEX IF NOT EXISTS sync_jobs_status ON sync_jobs(status, requested_at);
+    CREATE TABLE IF NOT EXISTS learning_observations (
+      id TEXT PRIMARY KEY,
+      repo_id TEXT NOT NULL,
+      term TEXT NOT NULL,
+      term_label TEXT NOT NULL,
+      target_code TEXT NOT NULL,
+      doc_key TEXT NOT NULL,
+      content_hmac TEXT NOT NULL,
+      source_id TEXT,
+      origin TEXT NOT NULL,
+      snapshot_commit TEXT NOT NULL,
+      rationale TEXT NOT NULL DEFAULT '',
+      proposed_by_model INTEGER NOT NULL DEFAULT 0,
+      document_confirmed INTEGER NOT NULL DEFAULT 0,
+      independent_evidence INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      UNIQUE(repo_id, term, target_code, doc_key)
+    );
+    CREATE INDEX IF NOT EXISTS learning_observations_term ON learning_observations(repo_id, term, target_code);
+    CREATE INDEX IF NOT EXISTS learning_observations_doc ON learning_observations(repo_id, doc_key);
+    CREATE TABLE IF NOT EXISTS learning_suggestions (
+      id TEXT PRIMARY KEY,
+      repo_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      term TEXT NOT NULL,
+      term_label TEXT NOT NULL,
+      target_code TEXT NOT NULL,
+      parent_code TEXT,
+      rationale TEXT NOT NULL,
+      sources TEXT NOT NULL DEFAULT '[]',
+      proposed_by_model INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'offen',
+      blocked INTEGER NOT NULL DEFAULT 0,
+      commit_sha TEXT,
+      decided_by TEXT,
+      decided_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(repo_id, kind, term, target_code)
+    );
+    CREATE INDEX IF NOT EXISTS learning_suggestions_status ON learning_suggestions(repo_id, status);
+    CREATE TABLE IF NOT EXISTS learning_commits (
+      sha TEXT PRIMARY KEY,
+      repo_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS learning_suggestion_commits (
+      suggestion_id TEXT NOT NULL REFERENCES learning_suggestions(id) ON DELETE CASCADE,
+      sha TEXT NOT NULL REFERENCES learning_commits(sha),
+      PRIMARY KEY(suggestion_id, sha)
+    );
+    CREATE TABLE IF NOT EXISTS learning_state (
+      repo_id TEXT PRIMARY KEY,
+      last_error TEXT,
+      last_batch_at TEXT
+    );
   `);
+  const observationColumns = database.pragma('table_info(learning_observations)') as Array<{
+    name: string;
+  }>;
+  if (!observationColumns.some(({ name }) => name === 'content_hmac'))
+    database.exec(
+      "ALTER TABLE learning_observations ADD COLUMN content_hmac TEXT NOT NULL DEFAULT ''",
+    );
   const syncJobColumns = database.pragma('table_info(sync_jobs)') as Array<{ name: string }>;
   if (!syncJobColumns.some(({ name }) => name === 'next_attempt_at'))
     database.exec('ALTER TABLE sync_jobs ADD COLUMN next_attempt_at TEXT');

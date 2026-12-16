@@ -1,0 +1,428 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import { normalizeTerm } from './normalize.js';
+import type {
+  DecisionAction,
+  LearningFilters,
+  LearningProposal,
+  LearningStats,
+  Observation,
+  SuggestionKind,
+  SuggestionRow,
+  SuggestionStatus,
+} from './types.js';
+
+interface SuggestionRecord {
+  id: string;
+  repo_id: string;
+  kind: SuggestionKind;
+  term: string;
+  term_label: string;
+  target_code: string;
+  parent_code: string | null;
+  rationale: string;
+  sources: string;
+  proposed_by_model: number;
+  status: SuggestionStatus;
+  blocked: number;
+  commit_sha: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+  observations: number;
+  qualified: number;
+  conflicting: string | null;
+}
+
+function mapRow(row: SuggestionRecord): SuggestionRow {
+  let sources: string[] = [];
+  try {
+    const parsed: unknown = JSON.parse(row.sources);
+    if (Array.isArray(parsed))
+      sources = parsed.filter((item): item is string => typeof item === 'string');
+  } catch {
+    sources = [];
+  }
+  const conflicting = row.conflicting ? row.conflicting.split(',').filter(Boolean) : [];
+  return {
+    id: row.id,
+    repoId: row.repo_id,
+    kind: row.kind,
+    term: row.term,
+    termLabel: row.term_label,
+    targetCode: row.target_code,
+    parentCode: row.parent_code,
+    rationale: row.rationale,
+    sources,
+    proposedByModel: row.proposed_by_model === 1,
+    status: row.status,
+    blocked: row.blocked === 1,
+    commitSha: row.commit_sha,
+    decidedBy: row.decided_by,
+    decidedAt: row.decided_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    observations: row.observations,
+    qualifiedObservations: row.qualified,
+    conflictingCodes: conflicting,
+  };
+}
+
+const SELECT = `SELECT s.*,
+  (SELECT COUNT(*) FROM learning_observations o WHERE o.repo_id=s.repo_id AND o.term=s.term AND o.target_code=s.target_code) AS observations,
+  (SELECT COUNT(*) FROM learning_observations o WHERE o.repo_id=s.repo_id AND o.term=s.term AND o.target_code=s.target_code AND o.origin='produktiv' AND o.document_confirmed=1 AND o.independent_evidence=1) AS qualified,
+  (SELECT GROUP_CONCAT(DISTINCT o.target_code) FROM learning_observations o WHERE o.repo_id=s.repo_id AND o.term=s.term AND o.target_code<>s.target_code) AS conflicting
+  FROM learning_suggestions s`;
+
+export class LearningStore {
+  constructor(
+    private readonly database: Database.Database,
+    readonly repoId: string,
+  ) {}
+
+  suggestionId(kind: SuggestionKind, term: string, targetCode: string): string {
+    return createHash('sha256')
+      .update([this.repoId, kind, term, targetCode].join('\u0000'))
+      .digest('hex')
+      .slice(0, 32);
+  }
+
+  /** Vorschläge bleiben über Neustarts erhalten und werden idempotent zusammengeführt. */
+  recordProposals(proposals: readonly LearningProposal[]): string[] {
+    const timestamp = new Date().toISOString();
+    const insert = this.database.prepare(
+      `INSERT OR IGNORE INTO learning_suggestions
+        (id, repo_id, kind, term, term_label, target_code, parent_code, rationale, sources, proposed_by_model, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'offen', ?, ?)`,
+    );
+    const ids: string[] = [];
+    const transaction = this.database.transaction(() => {
+      for (const proposal of proposals) {
+        const id = this.suggestionId(proposal.kind, proposal.normalized, proposal.targetCode);
+        insert.run(
+          id,
+          this.repoId,
+          proposal.kind,
+          proposal.normalized,
+          proposal.term.slice(0, 80),
+          proposal.targetCode,
+          proposal.parentCode,
+          proposal.rationale,
+          JSON.stringify([...new Set(proposal.sources)].sort()),
+          proposal.byModel ? 1 : 0,
+          timestamp,
+          timestamp,
+        );
+        this.refresh(id);
+        ids.push(id);
+      }
+    });
+    transaction();
+    return ids;
+  }
+
+  /** Ein Beleg pro Dokument je Begriff und Ziel-AZ; Wiederholungen zählen nur einmal. */
+  recordObservation(observation: Observation): boolean {
+    const insert = this.database.prepare(
+      `INSERT OR IGNORE INTO learning_observations
+        (id, repo_id, term, term_label, target_code, doc_key, content_hmac, source_id, origin, snapshot_commit, rationale, proposed_by_model, document_confirmed, independent_evidence, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    let changed = false;
+    const transaction = this.database.transaction(() => {
+      const existing = this.database
+        .prepare(
+          `SELECT id, origin FROM learning_observations WHERE repo_id=? AND term=? AND target_code=?
+         AND (doc_key=? OR content_hmac=? OR (? IS NOT NULL AND source_id=?)) LIMIT 1`,
+        )
+        .get(
+          observation.repoId,
+          normalizeTerm(observation.term),
+          observation.targetCode,
+          observation.docKey,
+          observation.contentHmac,
+          observation.sourceId,
+          observation.sourceId,
+        );
+      if (existing) {
+        const row = existing as { id: string; origin: string };
+        if (row.origin === 'unbekannt' && observation.origin === 'produktiv')
+          this.database
+            .prepare(
+              `UPDATE learning_observations SET origin='produktiv', source_id=COALESCE(source_id, ?),
+             snapshot_commit=?, proposed_by_model=?, document_confirmed=?, independent_evidence=? WHERE id=?`,
+            )
+            .run(
+              observation.sourceId,
+              observation.snapshotCommit,
+              observation.proposedByModel ? 1 : 0,
+              observation.documentConfirmed ? 1 : 0,
+              observation.independentEvidence ? 1 : 0,
+              row.id,
+            );
+        return;
+      }
+      const result = insert.run(
+        randomUUID(),
+        observation.repoId,
+        observation.term,
+        observation.termLabel.slice(0, 80),
+        observation.targetCode,
+        observation.docKey,
+        observation.contentHmac,
+        observation.sourceId,
+        observation.origin,
+        observation.snapshotCommit,
+        observation.rationale,
+        observation.proposedByModel ? 1 : 0,
+        observation.documentConfirmed ? 1 : 0,
+        observation.independentEvidence ? 1 : 0,
+        new Date().toISOString(),
+      );
+      changed = result.changes === 1;
+      if (!changed) return;
+      const suggestions = this.database
+        .prepare(
+          "SELECT id FROM learning_suggestions WHERE repo_id=? AND term=? AND kind='stichwort'",
+        )
+        .all(this.repoId, observation.term) as Array<{ id: string }>;
+      for (const suggestion of suggestions) this.refresh(suggestion.id);
+    });
+    transaction();
+    return changed;
+  }
+
+  /** Stellt Konflikte und Belegzahlen neu her; manuelle Entscheidungen bleiben unangetastet. */
+  refresh(id: string): void {
+    const row = this.database.prepare(`${SELECT} WHERE s.id=?`).get(id) as
+      SuggestionRecord | undefined;
+    if (!row) return;
+    const conflicting = row.conflicting ? row.conflicting.split(',').filter(Boolean) : [];
+    let status = row.status;
+    if (status === 'offen' || status === 'konflikt')
+      status = conflicting.length > 0 ? 'konflikt' : 'offen';
+    this.database
+      .prepare('UPDATE learning_suggestions SET status=?, updated_at=? WHERE id=?')
+      .run(status, new Date().toISOString(), id);
+  }
+
+  get(id: string): SuggestionRow | null {
+    const row = this.database.prepare(`${SELECT} WHERE s.id=?`).get(id) as
+      SuggestionRecord | undefined;
+    return row ? mapRow(row) : null;
+  }
+
+  list(filters: LearningFilters = {}): SuggestionRow[] {
+    const clauses = ['s.repo_id=?'];
+    const params: string[] = [this.repoId];
+    if (filters.status && filters.status !== 'alle') {
+      clauses.push('s.status=?');
+      params.push(filters.status);
+    }
+    if (filters.art && filters.art !== 'alle') {
+      clauses.push('s.kind=?');
+      params.push(filters.art);
+    }
+    if (filters.az) {
+      clauses.push('(s.target_code LIKE ? OR s.parent_code LIKE ?)');
+      params.push(`%${filters.az}%`, `%${filters.az}%`);
+    }
+    const rows = this.database
+      .prepare(`${SELECT} WHERE ${clauses.join(' AND ')} ORDER BY s.created_at DESC, s.id`)
+      .all(...params) as SuggestionRecord[];
+    const mapped = rows.map(mapRow);
+    if (filters.haeufigkeit === '3+') return mapped.filter((row) => row.qualifiedObservations >= 3);
+    if (filters.haeufigkeit === '1-2') return mapped.filter((row) => row.qualifiedObservations < 3);
+    return mapped;
+  }
+
+  stats(): LearningStats {
+    const byStatus = (status: SuggestionStatus): number =>
+      (
+        this.database
+          .prepare(
+            'SELECT COUNT(*) AS count FROM learning_suggestions WHERE repo_id=? AND status=?',
+          )
+          .get(this.repoId, status) as { count: number }
+      ).count;
+    const beobachtungen = (
+      this.database
+        .prepare('SELECT COUNT(*) AS count FROM learning_observations WHERE repo_id=?')
+        .get(this.repoId) as { count: number }
+    ).count;
+    return {
+      beobachtungen,
+      offen: byStatus('offen'),
+      konflikte: byStatus('konflikt'),
+      automatisch: byStatus('automatisch'),
+      angenommen: byStatus('angenommen'),
+      abgelehnt: byStatus('abgelehnt'),
+      ignoriert: byStatus('ignoriert'),
+      zurueckgenommen: byStatus('zurueckgenommen'),
+    };
+  }
+
+  setStatus(
+    id: string,
+    status: SuggestionStatus,
+    userId: string | null,
+    commitSha: string | null = null,
+  ): void {
+    this.database
+      .prepare(
+        `UPDATE learning_suggestions SET status=?, commit_sha=COALESCE(?, commit_sha), decided_by=?, decided_at=?, updated_at=? WHERE id=?`,
+      )
+      .run(status, commitSha, userId, new Date().toISOString(), new Date().toISOString(), id);
+  }
+
+  edit(id: string, term: string, rationale: string, userId: string): void {
+    this.database
+      .prepare(
+        `UPDATE learning_suggestions SET term=?, term_label=?, rationale=?, status='offen', decided_by=?, decided_at=NULL, updated_at=? WHERE id=?`,
+      )
+      .run(
+        normalizeTerm(term),
+        term.slice(0, 80),
+        rationale.slice(0, 300),
+        userId,
+        new Date().toISOString(),
+        id,
+      );
+    this.refresh(id);
+  }
+
+  resolveConflict(id: string, targetCode: string, userId: string): void {
+    const row = this.get(id);
+    if (!row) return;
+    const timestamp = new Date().toISOString();
+    this.database.transaction(() => {
+      this.database
+        .prepare(
+          `UPDATE learning_suggestions SET status='abgelehnt', decided_by=?, decided_at=?, updated_at=?
+         WHERE repo_id=? AND kind='stichwort' AND term=? AND target_code<>? AND status='konflikt'`,
+        )
+        .run(userId, timestamp, timestamp, this.repoId, row.term, targetCode);
+      this.database
+        .prepare(
+          `UPDATE learning_suggestions SET status='offen', decided_by=?, decided_at=?, updated_at=?
+         WHERE repo_id=? AND kind='stichwort' AND term=? AND target_code=?`,
+        )
+        .run(userId, timestamp, timestamp, this.repoId, row.term, targetCode);
+    })();
+  }
+
+  block(id: string, blocked: boolean): void {
+    this.database
+      .prepare('UPDATE learning_suggestions SET blocked=?, updated_at=? WHERE id=?')
+      .run(blocked ? 1 : 0, new Date().toISOString(), id);
+  }
+
+  decide(id: string, action: DecisionAction, userId: string): boolean {
+    const row = this.get(id);
+    if (!row) return false;
+    const status: SuggestionStatus =
+      action === 'annehmen'
+        ? 'angenommen'
+        : action === 'ablehnen'
+          ? 'abgelehnt'
+          : action === 'ignorieren'
+            ? 'ignoriert'
+            : 'offen';
+    if (action === 'ignorieren') this.block(id, true);
+    if (action === 'wiedereroeffnen') this.block(id, false);
+    this.setStatus(id, status, userId);
+    return true;
+  }
+
+  markCommitted(ids: readonly string[], sha: string): void {
+    const statement = this.database.prepare(
+      `UPDATE learning_suggestions SET status='automatisch', commit_sha=?, updated_at=? WHERE id=?`,
+    );
+    const timestamp = new Date().toISOString();
+    const transaction = this.database.transaction(() => {
+      for (const id of ids) statement.run(sha, timestamp, id);
+      this.database
+        .prepare(
+          `INSERT OR REPLACE INTO learning_commits(sha, repo_id, kind, summary, created_at) VALUES (?, ?, 'auto', ?, ?)`,
+        )
+        .run(sha, this.repoId, `${ids.length} Stichwort/Ergänzung(en)`, timestamp);
+      const link = this.database.prepare(
+        'INSERT OR IGNORE INTO learning_suggestion_commits(suggestion_id, sha) VALUES (?, ?)',
+      );
+      for (const id of ids) link.run(id, sha);
+    });
+    transaction();
+  }
+
+  recordRevert(id: string, sha: string, userId: string): void {
+    this.setStatus(id, 'zurueckgenommen', userId, sha);
+    this.block(id, true);
+    this.database
+      .prepare(
+        `INSERT OR REPLACE INTO learning_commits(sha, repo_id, kind, summary, created_at) VALUES (?, ?, 'revert', 'Einzelne Übernahme zurückgenommen', ?)`,
+      )
+      .run(sha, this.repoId, new Date().toISOString());
+  }
+
+  recordManualCommit(ids: readonly string[], sha: string, userId: string): void {
+    const statement = this.database.prepare(
+      `UPDATE learning_suggestions SET status='angenommen', commit_sha=?, decided_by=?, decided_at=?, updated_at=? WHERE id=?`,
+    );
+    const timestamp = new Date().toISOString();
+    const transaction = this.database.transaction(() => {
+      for (const id of ids) statement.run(sha, userId, timestamp, timestamp, id);
+      this.database
+        .prepare(
+          `INSERT OR REPLACE INTO learning_commits(sha, repo_id, kind, summary, created_at) VALUES (?, ?, 'manual', 'Manuell freigegebene Änderung', ?)`,
+        )
+        .run(sha, this.repoId, timestamp);
+      const link = this.database.prepare(
+        'INSERT OR IGNORE INTO learning_suggestion_commits(suggestion_id, sha) VALUES (?, ?)',
+      );
+      for (const id of ids) link.run(id, sha);
+    });
+    transaction();
+  }
+
+  commits(): Array<{ sha: string; kind: string; summary: string; createdAt: string }> {
+    const rows = this.database
+      .prepare(
+        'SELECT sha, kind, summary, created_at FROM learning_commits WHERE repo_id=? ORDER BY created_at DESC LIMIT 25',
+      )
+      .all(this.repoId) as Array<{
+      sha: string;
+      kind: string;
+      summary: string;
+      created_at: string;
+    }>;
+    return rows.map((row) => ({
+      sha: row.sha,
+      kind: row.kind,
+      summary: row.summary,
+      createdAt: row.created_at,
+    }));
+  }
+
+  setState(error: string | null, batchCompleted = false): void {
+    this.database
+      .prepare(
+        `INSERT INTO learning_state(repo_id, last_error, last_batch_at) VALUES (?, ?, ?)
+         ON CONFLICT(repo_id) DO UPDATE SET last_error=excluded.last_error,
+           last_batch_at=CASE WHEN ?=1 THEN excluded.last_batch_at ELSE learning_state.last_batch_at END`,
+      )
+      .run(
+        this.repoId,
+        error?.slice(0, 300) ?? null,
+        new Date().toISOString(),
+        batchCompleted ? 1 : 0,
+      );
+  }
+
+  state(): { lastError: string | null; lastBatchAt: string | null } {
+    const row = this.database
+      .prepare('SELECT last_error, last_batch_at FROM learning_state WHERE repo_id=?')
+      .get(this.repoId) as { last_error: string | null; last_batch_at: string | null } | undefined;
+    return { lastError: row?.last_error ?? null, lastBatchAt: row?.last_batch_at ?? null };
+  }
+}

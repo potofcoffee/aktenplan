@@ -43,6 +43,7 @@ trap rollback ERR
 for file in secrets/git_deploy_key secrets/known_hosts secrets/backup_identity; do
   [[ -f "$app_dir/$file" ]] || { printf 'Erforderliche Konfigurationsdatei fehlt: %s\n' "$file" >&2; exit 1; }
 done
+[[ -f "$app_dir/secrets/learning_deploy_key" ]] || install -m 600 /dev/null "$app_dir/secrets/learning_deploy_key"
 
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" == healthy ]] || {
   echo "Der aktuelle Prod-Container ist nicht gesund; kein Wechsel durchgeführt." >&2
@@ -66,7 +67,7 @@ git clone --branch main --single-branch "$repo_url" "$stage"
 cp -a "$app_dir/.env" "$stage/.env"
 cp -a "$app_dir/secrets" "$stage/secrets"
 cmp -s "$app_dir/.env" "$stage/.env"
-for file in secrets/git_deploy_key secrets/known_hosts secrets/backup_identity; do
+for file in secrets/git_deploy_key secrets/known_hosts secrets/backup_identity secrets/learning_deploy_key; do
   cmp -s "$app_dir/$file" "$stage/$file"
 done
 [[ -z "$(git -C "$stage" status --porcelain)" ]] || {
@@ -88,7 +89,7 @@ printf 'Aktualisiere Produktionscontainer aus Git-Checkout %s.\n' "$(git -C "$ap
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" == healthy ]]
 [[ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/aktenplan"}}{{.Name}}{{end}}{{end}}' "$container")" == "$volume" ]]
 cmp -s "$app_dir/.env" "$backup/.env"
-for file in secrets/git_deploy_key secrets/known_hosts secrets/backup_identity; do
+for file in secrets/git_deploy_key secrets/known_hosts secrets/backup_identity secrets/learning_deploy_key; do
   cmp -s "$app_dir/$file" "$backup/$file"
 done
 

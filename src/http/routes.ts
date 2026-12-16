@@ -200,6 +200,16 @@ export function registerRoutes(
         ? String(request.query['q'])
         : '';
     const results = plan.search.search(query);
+    const currentUser = getUserSession(database, request, config.NODE_ENV === 'production');
+    const learningEditors = config.CLASSIFIER_LEARNING_EDITORS.split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const learningLink =
+      config.CLASSIFIER_LEARNING_ENABLED &&
+      currentUser &&
+      (currentUser.isAdmin || learningEditors.includes(currentUser.id))
+        ? ' · <a href="/lernzentrum">Lernzentrum</a>'
+        : '';
     const lastSync = database
       .prepare('SELECT status, requested_at FROM sync_jobs ORDER BY requested_at DESC LIMIT 1')
       .get() as { status: string; requested_at: string } | undefined;
@@ -211,7 +221,7 @@ export function registerRoutes(
           failed: 'Fehlgeschlagen – bitte ./aktenplan sync ausführen',
         }[lastSync.status] ?? 'Unbekannter Status')
       : 'Noch kein Webhook-Abgleich';
-    const content = `<h1>Aktenplansuche</h1><form action="/" method="get" class="mb-4"><label for="q" class="form-label">Aktenzeichen, Bezeichnung oder Stichwort</label><div class="input-group input-group-lg"><input class="form-control" id="q" type="search" name="q" value="${escapeHtml(query)}" required><button class="btn btn-primary" type="submit">Suchen</button></div></form><p><a href="/aktenplan">Gesamten Aktenplan anzeigen</a> · <a href="/stichwoerter">Stichwortverzeichnis</a></p>${query ? `<section aria-labelledby="result-heading"><h2 id="result-heading">Suchergebnisse</h2>${results.length ? `<ul class="list-group">${results.map(({ node, excerpt }) => `<li class="list-group-item"><div>${nodeLink(node)}</div><p class="mb-0 text-body-secondary">${escapeHtml(excerpt)}</p></li>`).join('')}</ul>` : '<p>Keine passenden Aktenzeichen gefunden.</p>'}</section>` : ''}<section class="mt-5" aria-labelledby="status-heading"><h2 id="status-heading" class="h3">Datenstand</h2><dl class="row"><dt class="col-sm-3">Git-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(plan.snapshot.commit)}</code></dd><dt class="col-sm-3">Aktiviert</dt><dd class="col-sm-9"><time datetime="${escapeHtml(plan.snapshot.activatedAt)}">${escapeHtml(new Date(plan.snapshot.activatedAt).toLocaleString('de-DE'))}</time></dd><dt class="col-sm-3">Synchronisation</dt><dd class="col-sm-9">${escapeHtml(syncStatus)}</dd></dl></section>`;
+    const content = `<h1>Aktenplansuche</h1><form action="/" method="get" class="mb-4"><label for="q" class="form-label">Aktenzeichen, Bezeichnung oder Stichwort</label><div class="input-group input-group-lg"><input class="form-control" id="q" type="search" name="q" value="${escapeHtml(query)}" required><button class="btn btn-primary" type="submit">Suchen</button></div></form><p><a href="/aktenplan">Gesamten Aktenplan anzeigen</a> · <a href="/stichwoerter">Stichwortverzeichnis</a>${learningLink}</p>${query ? `<section aria-labelledby="result-heading"><h2 id="result-heading">Suchergebnisse</h2>${results.length ? `<ul class="list-group">${results.map(({ node, excerpt }) => `<li class="list-group-item"><div>${nodeLink(node)}</div><p class="mb-0 text-body-secondary">${escapeHtml(excerpt)}</p></li>`).join('')}</ul>` : '<p>Keine passenden Aktenzeichen gefunden.</p>'}</section>` : ''}<section class="mt-5" aria-labelledby="status-heading"><h2 id="status-heading" class="h3">Datenstand</h2><dl class="row"><dt class="col-sm-3">Git-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(plan.snapshot.commit)}</code></dd><dt class="col-sm-3">Aktiviert</dt><dd class="col-sm-9"><time datetime="${escapeHtml(plan.snapshot.activatedAt)}">${escapeHtml(new Date(plan.snapshot.activatedAt).toLocaleString('de-DE'))}</time></dd><dt class="col-sm-3">Synchronisation</dt><dd class="col-sm-9">${escapeHtml(syncStatus)}</dd></dl></section>`;
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/html; charset=utf-8')
