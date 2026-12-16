@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 container=private-aktenplan-web-1
-app_dir="$(docker inspect --format '{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}' "$container")"
+app_dir="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$container")"
 [[ -d "$app_dir" ]] || { echo "Der laufende Container verweist auf kein erreichbares Installationsverzeichnis." >&2; exit 1; }
 site_dir="$(dirname "$app_dir")"
 site_name="$(basename "$app_dir")"
