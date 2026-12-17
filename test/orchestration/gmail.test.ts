@@ -78,15 +78,40 @@ describe('Gmail-Adapter', () => {
       return answer({ access_token: 'access', refresh_token: 'refresh', expiry_date: 0 });
     };
     const oauth = new GmailOAuth(db, secret, config, fetchImpl);
-    const { url, state } = oauth.authorizationUrl('user-1');
+    const { url, state } = oauth.authorizationUrl('user-1', 'mein-postfach@gmail.com');
     expect(url).toContain('code_challenge_method=S256');
     expect(url).toContain('access_type=offline');
     expect(url).toContain(`state=${state}`);
+    expect(new URL(url).searchParams.get('login_hint')).toBe('mein-postfach@gmail.com');
     expect(await oauth.complete('falsch', 'code')).toBe(false);
     expect(await oauth.complete(state, 'code')).toBe(true);
     const stored = loadCredential(db, 'gmail:gmail');
     expect(stored).not.toContain('refresh');
+    expect(oauth.accountEmail()).toBe('mein-postfach@gmail.com');
     expect(calls).toHaveLength(1);
+  });
+
+  it('listet die Gmail-Labels für die Auswahl im Verbindungsablauf', async () => {
+    const db = await database();
+    const fetchImpl = (url: string): Promise<Response> => {
+      if (url.endsWith('/labels'))
+        return answer({
+          labels: [
+            { id: 'Label_1', name: 'Rechnungen' },
+            { id: 'Label_2', name: 'Erledigt' },
+            { id: 'SENT' },
+          ],
+        });
+      return answer({ access_token: 'access', refresh_token: 'refresh' });
+    };
+    const oauth = new GmailOAuth(db, secret, config, fetchImpl);
+    const { state } = oauth.authorizationUrl('user-1', 'mein-postfach@gmail.com');
+    expect(await oauth.complete(state, 'code')).toBe(true);
+    const source = new GmailQuelle(db, secret, config, fetchImpl);
+    expect(await source.listLabels()).toEqual([
+      { id: 'Label_1', name: 'Rechnungen' },
+      { id: 'Label_2', name: 'Erledigt' },
+    ]);
   });
 
   it('schließt Spam, Papierkorb, Entwürfe und INBOX aus', async () => {

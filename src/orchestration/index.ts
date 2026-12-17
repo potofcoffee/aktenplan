@@ -18,6 +18,7 @@ import { ImapQuelle, ImapZiel, type ImapConfig } from './imap.js';
 import {
   buildMailboxAdapters,
   getMailbox,
+  gmailConfigOf,
   listMailboxes,
   type GmailOAuthConfig,
   type MailboxConfig,
@@ -274,6 +275,12 @@ export function createOrchestration(
           if (!mailbox?.aktiv) return null;
           if (mailbox.typ === 'gmail' && !oauthConfig()) return null;
           return buildMailboxAdapters(database, secret, mailbox, oauthConfig()).source;
+        },
+        async (sourceId) => {
+          const mailbox = mailboxFor('gmail', sourceId);
+          const oauth = oauthConfig();
+          if (!mailbox || mailbox.typ !== 'gmail' || !oauth) return null;
+          return new GmailQuelle(database, secret, gmailConfigOf(mailbox, oauth)).listLabels();
         },
         getPlan,
       );

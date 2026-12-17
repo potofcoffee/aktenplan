@@ -73,6 +73,28 @@ const imapFormSchema = z
   .strict();
 const mailboxFormSchema = z.discriminatedUnion('typ', [gmailFormSchema, imapFormSchema]);
 const idFormSchema = z.object({ id: idSchema, csrf: z.string().max(200).optional() }).strict();
+const connectSchema = z
+  .object({
+    email: z.string().trim().email().max(320),
+    csrf: z.string().max(200).optional(),
+  })
+  .strict();
+const labelsSchema = z
+  .object({
+    labels: z.unknown().optional(),
+    statusLabels: z.unknown().optional(),
+    csrf: z.string().max(200).optional(),
+  })
+  .strict();
+
+function labelWerte(value: unknown): string[] {
+  const entries = Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string')
+    : typeof value === 'string'
+      ? value.split(',')
+      : [];
+  return [...new Set(entries.map((entry) => entry.trim()).filter(Boolean))].slice(0, 20);
+}
 
 function allowed(
   request: FastifyRequest,
@@ -149,7 +171,7 @@ function renderPage(
         mailbox.typ === 'gmail'
           ? connected
             ? `<form method="post" action="/postfaecher/gmail/${encodeURIComponent(mailbox.id)}/trennen" class="d-inline"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-sm btn-outline-danger" type="submit">Freigabe trennen</button></form>`
-            : `<a class="btn btn-sm btn-outline-primary" href="/postfaecher/gmail/${encodeURIComponent(mailbox.id)}/verbinden">Verbinden</a>`
+            : `<form method="post" action="/postfaecher/gmail/${encodeURIComponent(mailbox.id)}/verbinden" class="d-flex gap-1 flex-wrap align-items-center"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><label class="visually-hidden" for="connect-${escapeHtml(mailbox.id)}">Gmail-Adresse für ${escapeHtml(mailbox.name)}</label><input class="form-control form-control-sm" style="max-width:16rem" id="connect-${escapeHtml(mailbox.id)}" name="email" type="email" required placeholder="name@gmail.com"><button class="btn btn-sm btn-outline-primary" type="submit">Verbinden</button></form>`
           : '—';
       return `<tr><td class="font-monospace">${escapeHtml(mailbox.id)}</td><td>${escapeHtml(mailbox.name)}</td><td>${escapeHtml(mailbox.typ)}</td><td>${mailbox.aktiv ? 'Aktiv' : 'Inaktiv'}</td><td>${connected === true ? 'Verbunden' : connected === false ? 'Nicht verbunden' : 'IMAP'}</td><td>${connection} <form method="post" action="/postfaecher/${encodeURIComponent(mailbox.id)}/testen" class="d-inline mt-1"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-sm btn-outline-secondary" type="submit" title="Erste ausstehende Nachricht im Trockenlauf klassifizieren">Testnachricht</button></form></td><td><form method="post" action="/postfaecher/${encodeURIComponent(mailbox.id)}/loeschen" class="d-inline"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-sm btn-outline-danger" type="submit">Löschen</button></form></td></tr>`;
     })
@@ -178,6 +200,9 @@ export function registerMailboxRoutes(
   secret: string,
   oauth: (sourceId: string) => GmailOAuth | null,
   sourceFor: (sourceId: string) => SourceAdapter | null,
+  labelsFor: (
+    sourceId: string,
+  ) => Promise<readonly { readonly id: string; readonly name: string }[] | null>,
   getPlan: () => PlanService | null,
 ): void {
   app.get('/mailboxes.js', async (_request, reply) =>
@@ -302,15 +327,19 @@ export function registerMailboxRoutes(
     return reply.redirect(`/auftraege/${encodeURIComponent(result.id)}`, 303);
   });
 
-  app.get('/postfaecher/gmail/:id/verbinden', async (request, reply) => {
+  app.post('/postfaecher/gmail/:id/verbinden', async (request, reply) => {
     const user = requireAdmin(request, reply, database, config);
     if (!user) return;
     const { id } = request.params as { id: string };
     if (!idSchema.safeParse(id).success)
       return reply.code(400).send({ fehler: 'Ungültige Kennung.' });
+    const parsed = connectSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ fehler: 'Ungültige Gmail-Adresse.' });
+    if (!allowed(request, parsed.data.csrf, user, config))
+      return reply.code(403).send({ fehler: 'Ungültige Herkunft der Anfrage.' });
     const client = oauth(id);
     if (!client) return reply.code(404).send({ fehler: 'Postfach nicht gefunden.' });
-    const { url } = client.authorizationUrl(user.id);
+    const { url } = client.authorizationUrl(user.id, parsed.data.email);
     return reply.header('Cache-Control', 'no-store').redirect(url, 302);
   });
 
@@ -345,6 +374,86 @@ export function registerMailboxRoutes(
     const client = oauth(sourceId);
     if (!client) return reply.code(400).send({ fehler: 'Postfach nicht gefunden.' });
     const connected = await client.complete(state, code);
-    return reply.redirect(`/postfaecher?gmail=${connected ? 'verbunden' : 'fehlgeschlagen'}`, 303);
+    if (!connected) return reply.redirect('/postfaecher?gmail=fehlgeschlagen', 303);
+    return reply.redirect(
+      `/postfaecher/gmail/${encodeURIComponent(sourceId)}/labels?verbunden=1`,
+      303,
+    );
+  });
+
+  const labelAuswahl = (
+    mailbox: MailboxConfig,
+    labels: readonly { readonly id: string; readonly name: string }[],
+    token: string,
+  ): string => {
+    const current = mailbox.typ === 'gmail' ? mailbox.einstellungen : null;
+    const checkboxes = (name: string, selected: readonly string[]): string =>
+      labels
+        .map(
+          (label) =>
+            `<div class="form-check"><input class="form-check-input" type="checkbox" id="${escapeHtml(name)}-${escapeHtml(label.id)}" name="${name}" value="${escapeHtml(label.id)}" ${selected.includes(label.id) ? 'checked' : ''}><label class="form-check-label" for="${escapeHtml(name)}-${escapeHtml(label.id)}">${escapeHtml(label.name)} <small class="text-body-secondary">(${escapeHtml(label.id)})</small></label></div>`,
+        )
+        .join('');
+    return `<form method="post" action="/postfaecher/gmail/${encodeURIComponent(mailbox.id)}/labels"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><fieldset class="mb-3"><legend class="h6">Eingangslabels – aus diesen Labels werden neue Nachrichten gelesen</legend>${checkboxes('labels', current?.labels ?? [])}</fieldset><fieldset class="mb-3"><legend class="h6">Statuslabels – als erledigt markierte Nachrichten</legend>${checkboxes('statusLabels', current?.statusLabels ?? [])}</fieldset><button class="btn btn-primary" type="submit">Auswahl speichern</button></form>`;
+  };
+
+  app.get('/postfaecher/gmail/:id/labels', async (request, reply) => {
+    const user = requireAdmin(request, reply, database, config);
+    if (!user) return;
+    const { id } = request.params as { id: string };
+    if (!idSchema.safeParse(id).success)
+      return reply.code(400).send({ fehler: 'Ungültige Kennung.' });
+    const mailbox = getMailbox(database, config.ABLAGE_CREDENTIAL_SECRET, id);
+    if (!mailbox || mailbox.typ !== 'gmail')
+      return reply.code(404).send({ fehler: 'Postfach nicht gefunden.' });
+    const labels = await labelsFor(id);
+    if (!labels) return reply.code(503).send({ fehler: 'Labels konnten nicht geladen werden.' });
+    const token = createInteractionCsrfToken(CSRF_CONTEXT, user.id, config.APP_SECRET);
+    const client = oauth(id);
+    const account = client && 'accountEmail' in client ? client.accountEmail() : null;
+    const success =
+      (request.query as Record<string, unknown>)['verbunden'] === '1'
+        ? '<div class="alert alert-success" role="alert">Google-Freigabe erteilt. Bitte die Labels auswählen.</div>'
+        : '';
+    const html = renderLayout({
+      title: 'Gmail-Labels auswählen',
+      active: 'postfaecher',
+      user,
+      config,
+      content: `<section class="card" aria-labelledby="labels-heading"><div class="card-body"><h1 class="h3" id="labels-heading">Gmail-Labels für ${escapeHtml(mailbox.name)}</h1><p class="text-body-secondary">${account ? `Verbunden als <strong>${escapeHtml(account)}</strong>. ` : ''}Wähle die Labels, aus denen neue Nachrichten gelesen werden, sowie die Labels, die als erledigt gelten. Ohne Eingangslabel werden archivierte Nachrichten geprüft.</p>${success}${labels.length ? labelAuswahl(mailbox, labels, token) : '<p>Keine Labels im Postfach gefunden.</p>'}</div></section>`,
+    });
+    return reply.header('Cache-Control', 'no-store').type('text/html; charset=utf-8').send(html);
+  });
+
+  app.post('/postfaecher/gmail/:id/labels', async (request, reply) => {
+    const user = requireAdmin(request, reply, database, config);
+    if (!user) return;
+    const { id } = request.params as { id: string };
+    if (!idSchema.safeParse(id).success)
+      return reply.code(400).send({ fehler: 'Ungültige Kennung.' });
+    const parsed = labelsSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ fehler: 'Ungültige Labelauswahl.' });
+    if (!allowed(request, parsed.data.csrf, user, config))
+      return reply.code(403).send({ fehler: 'Ungültige Herkunft der Anfrage.' });
+    const mailbox = getMailbox(database, config.ABLAGE_CREDENTIAL_SECRET, id);
+    if (!mailbox || mailbox.typ !== 'gmail')
+      return reply.code(404).send({ fehler: 'Postfach nicht gefunden.' });
+    const labels = labelWerte(parsed.data.labels);
+    const statusLabels = labelWerte(parsed.data.statusLabels);
+    saveMailbox(database, config.ABLAGE_CREDENTIAL_SECRET, {
+      ...mailbox,
+      einstellungen: {
+        ...mailbox.einstellungen,
+        labels,
+        statusLabels,
+        modus: labels.length > 0 ? 'labels' : 'archiviert',
+      },
+    });
+    recordAudit(database, {
+      actor: user.id,
+      event: 'postfach_labels_gespeichert',
+      detail: `${id}:${labels.length}/${statusLabels.length}`,
+    });
+    return reply.redirect('/postfaecher?labels=gespeichert', 303);
   });
 }

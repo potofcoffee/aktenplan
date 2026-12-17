@@ -67,12 +67,13 @@ async function setup(pending: readonly SourceReference[] = []): Promise<Setup> {
     ABLAGE_GMAIL_CLIENT_ID: '',
   } as AppConfig;
   const oauth = vi.fn(() => ({
-    authorizationUrl: (): { url: string; state: string } => ({
-      url: 'https://accounts.google.com/auth?state=postfach-eins.abc',
+    authorizationUrl: (_userId: string, email?: string): { url: string; state: string } => ({
+      url: `https://accounts.google.com/auth?state=postfach-eins.abc&login_hint=${encodeURIComponent(email ?? '')}`,
       state: 'postfach-eins.abc',
     }),
     complete: (): Promise<boolean> => Promise.resolve(true),
     revoke: (): void => undefined,
+    accountEmail: (): string | null => 'test@gmail.com',
   }));
   const app = Fastify({ logger: false });
   await app.register(cookie);
@@ -87,6 +88,11 @@ async function setup(pending: readonly SourceReference[] = []): Promise<Setup> {
       listPending: (): Promise<readonly SourceReference[]> => Promise.resolve(pending),
       fetch: (): Promise<null> => Promise.resolve(null),
     }),
+    () =>
+      Promise.resolve([
+        { id: 'Label_1', name: 'Rechnungen' },
+        { id: 'Label_2', name: 'Erledigt' },
+      ]),
     () => null,
   );
   await app.ready();
@@ -225,18 +231,48 @@ describe('Postfach-Verwaltung in der Oberfläche', () => {
       payload: gmailPayload(config).toString(),
     });
     const connect = await app.inject({
-      method: 'GET',
+      method: 'POST',
       url: '/postfaecher/gmail/postfach-eins/verbinden',
-      headers: session(adminToken),
+      headers: { ...session(adminToken), 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({
+        email: 'mein-postfach@gmail.com',
+        csrf: csrfFor(config, 'admin-1'),
+      }).toString(),
     });
     expect(connect.statusCode).toBe(302);
     expect(connect.headers.location).toContain('accounts.google.com');
+    expect(connect.headers.location).toContain('login_hint=mein-postfach%40gmail.com');
     const callback = await app.inject({
       method: 'GET',
       url: '/oauth/gmail/callback?state=postfach-eins.abc&code=synthetic',
     });
     expect(callback.statusCode).toBe(303);
+    expect(callback.headers.location).toContain('/postfaecher/gmail/postfach-eins/labels');
     expect(oauth).toHaveBeenCalledWith('postfach-eins');
+    const labelPage = await app.inject({
+      method: 'GET',
+      url: '/postfaecher/gmail/postfach-eins/labels?verbunden=1',
+      headers: session(adminToken),
+    });
+    expect(labelPage.statusCode).toBe(200);
+    expect(labelPage.body).toContain('Rechnungen');
+    expect(labelPage.body).toContain('name="labels"');
+    expect(labelPage.body).toContain('name="statusLabels"');
+    expect(labelPage.body).toContain('Google-Freigabe erteilt');
+    const selected = await app.inject({
+      method: 'POST',
+      url: '/postfaecher/gmail/postfach-eins/labels',
+      headers: { ...session(adminToken), 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({
+        labels: 'Label_1',
+        statusLabels: 'Label_2',
+        csrf: csrfFor(config, 'admin-1'),
+      }).toString(),
+    });
+    expect(selected.statusCode).toBe(303);
+    const saved = getMailbox(database, secret, 'postfach-eins');
+    expect(saved?.typ === 'gmail' && saved.einstellungen.labels).toEqual(['Label_1']);
+    expect(saved?.typ === 'gmail' && saved.einstellungen.statusLabels).toEqual(['Label_2']);
     const disconnect = await app.inject({
       method: 'POST',
       url: '/postfaecher/gmail/postfach-eins/trennen',

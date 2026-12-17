@@ -67,7 +67,7 @@ export class GmailOAuth {
     private readonly fetchImpl: HttpFetch = (url, init) => fetch(url, init),
   ) {}
 
-  public authorizationUrl(userId: string): { url: string; state: string } {
+  public authorizationUrl(userId: string, email?: string): { url: string; state: string } {
     const state = `${this.config.sourceId}.${randomBytes(32).toString('base64url')}`;
     const verifier = randomBytes(32).toString('base64url');
     const challenge = createHash('sha256').update(verifier).digest('base64url');
@@ -76,7 +76,7 @@ export class GmailOAuth {
       `gmail-state:${this.config.sourceId}:${state}`,
       encryptSecret(
         this.secret,
-        JSON.stringify({ userId, verifier, expiresAt: Date.now() + 600_000 }),
+        JSON.stringify({ userId, email: email ?? null, verifier, expiresAt: Date.now() + 600_000 }),
       ),
     );
     const url = new URL(AUTH);
@@ -87,6 +87,7 @@ export class GmailOAuth {
     url.searchParams.set('state', state);
     url.searchParams.set('access_type', 'offline');
     url.searchParams.set('prompt', 'consent');
+    if (email) url.searchParams.set('login_hint', email);
     url.searchParams.set('code_challenge', challenge);
     url.searchParams.set('code_challenge_method', 'S256');
     return { url: url.toString(), state };
@@ -100,7 +101,7 @@ export class GmailOAuth {
     const stored = decryptSecret(this.secret, raw);
     this.database.prepare('DELETE FROM orchestration_credentials WHERE id=?').run(id);
     if (!stored) return false;
-    let meta: { userId?: string; verifier?: string; expiresAt?: number };
+    let meta: { userId?: string; email?: string | null; verifier?: string; expiresAt?: number };
     try {
       meta = JSON.parse(stored) as typeof meta;
     } catch {
@@ -131,10 +132,24 @@ export class GmailOAuth {
           access_token: tokens.access_token,
           refresh_token: tokens.refresh_token,
           expiry_date: Date.now() + (tokens.expiry_date ?? 3600_000),
+          email: meta.email ?? null,
         }),
       ),
     );
     return true;
+  }
+
+  public accountEmail(): string | null {
+    const raw = loadCredential(this.database, `gmail:${this.config.sourceId}`);
+    if (!raw) return null;
+    const decrypted = decryptSecret(this.secret, raw);
+    if (!decrypted) return null;
+    try {
+      const value = JSON.parse(decrypted) as { email?: unknown };
+      return typeof value.email === 'string' ? value.email : null;
+    } catch {
+      return null;
+    }
   }
 
   public revoke(): void {
@@ -199,6 +214,31 @@ export class GmailQuelle implements SourceAdapter {
     });
     if (!response.ok) throw new Error(`Gmail-Antwort ${response.status}.`);
     return (await response.json()) as T;
+  }
+
+  /** Die beim Verbinden angegebene Gmail-Adresse, datensparsam aus dem Token gespeichert. */
+  public accountEmail(): string | null {
+    const raw = loadCredential(this.database, `gmail:${this.config.sourceId}`);
+    if (!raw) return null;
+    const decrypted = decryptSecret(this.secret, raw);
+    if (!decrypted) return null;
+    try {
+      const value = JSON.parse(decrypted) as { email?: unknown };
+      return typeof value.email === 'string' ? value.email : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Liste aller Gmail-Labels für die Auswahl im Verbindungsablauf. */
+  public async listLabels(): Promise<readonly { readonly id: string; readonly name: string }[]> {
+    const data = await this.api<{ labels?: Array<{ id?: unknown; name?: unknown }> }>('/labels');
+    return (data.labels ?? [])
+      .filter(
+        (label): label is { id: string; name: string } =>
+          typeof label.id === 'string' && typeof label.name === 'string' && label.id.length > 0,
+      )
+      .map((label) => ({ id: label.id, name: label.name }));
   }
 
   private parts(part: GmailPart | undefined, result: GmailPart[]): GmailPart[] {
