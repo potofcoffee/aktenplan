@@ -3,6 +3,7 @@ import { createPlanService, type PlanService } from '../../src/data/index.js';
 import { loadSnapshot } from '../../src/data/loader.js';
 import { buildCompactPlanOverview } from '../../src/classifier/prompt.js';
 import { classifyDocument } from '../../src/classifier/pipeline.js';
+import { syntheticOcr } from './ocr-fixture.js';
 import {
   createClassificationTrace,
   type ClassificationResult,
@@ -124,7 +125,7 @@ async function run(
     {
       today: '2026-12-16',
       fileName: 'synthetisch.txt',
-      content: 'SYNTHETISCHER OCR-TEXT NICHT AN DIE AUSWAHL WEITERGEBEN',
+      content: `${syntheticOcr(extraction)} NICHT AN DIE AUSWAHL WEITERGEBEN`,
       paperlessInstructions: 'Metadatenhinweis',
     },
     'synthetic-model',
@@ -134,7 +135,7 @@ async function run(
     {
       today: '2026-12-16',
       fileName: 'synthetisch.txt',
-      content: 'SYNTHETISCHER OCR-TEXT NICHT AN DIE AUSWAHL WEITERGEBEN',
+      content: `${syntheticOcr(extraction)} NICHT AN DIE AUSWAHL WEITERGEBEN`,
       paperlessInstructions: 'Metadatenhinweis',
     },
     plan,

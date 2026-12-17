@@ -12,6 +12,34 @@ groups:
           classification_hint: 'Befundberichte und Arztbriefe mit Diagnose, auch wenn Therapieempfehlungen enthalten sind.'
         - title: Behandlungspläne
           classification_hint: 'Eigenständige Behandlungspläne ohne Befundcharakter.'
+      P22:
+        - title: Synthetische Krankenhilfe 1
+        - title: Synthetische Krankenhilfe 2
+        - title: Synthetische Krankenhilfe 3
+        - title: Krankheitshilfe
+          classification_hint: 'Synthetische Hilfeleistung bei Krankheit; keine Abrechnung.'
+  P3:
+    title: Steuern
+    subjects:
+      P33:
+        - title: Synthetische Steuerakte 1
+        - title: Synthetische Steuerakte 2
+        - title: Synthetische Steuerakte 3
+        - title: Synthetische Steuerakte 4
+        - title: Lohnsteuerbescheinigung
+          classification_hint: 'Synthetischer steuerlicher Nachweis; keine Gehaltsabrechnung.'
+  P4:
+    title: Haushalt
+    subjects:
+      P43:
+        - title: Synthetische Haushaltsakte 1
+        - title: Synthetische Haushaltsakte 2
+        - title: Synthetische Haushaltsakte 3
+        - title: Synthetische Haushaltsakte 4
+        - title: Synthetische Haushaltsakte 5
+        - title: Synthetische Haushaltsakte 6
+        - title: Stoffkauf
+          classification_hint: 'Synthetischer Kauf von Stoff; keine Bekleidungsrechnung.'
   P5:
     title: Sachvermögen und Fahrzeuge
     subjects:
@@ -27,6 +55,12 @@ groups:
         - title: Transportleistungen
         - title: Mietfahrzeuge
           classification_hint: 'Anmietung von Kraftfahrzeugen, auch mit umfangreichen AGB und Versicherungsbedingungen.'
+      P53:
+        - title: Synthetische Mobilität 1
+        - title: Synthetische Mobilität 2
+        - title: Synthetische Mobilität 3
+        - title: Jugendticket-Abo
+          classification_hint: 'Synthetisches Jugendticket-Abo; keine Fahrzeugmiete.'
       P56:
         - title: Werkstatt und Reparatur
           classification_hint: 'Reparaturaufträge und Werkstattrechnungen für ein identifiziertes Fahrzeug.'
@@ -42,3 +76,10 @@ groups:
         - title: IT-Projekte
         - title: Entgelt und Bezüge
           classification_hint: 'Gehaltsabrechnungen und Vergütungsunterlagen; Bank- und Steuerdaten sind Nebeninformationen.'
+  P8:
+    title: Bildung
+    subjects:
+      P82:
+        - title: Synthetische Bildungsakte
+        - title: Buchkauf
+          classification_hint: 'Synthetischer Buchkauf; keine allgemeine Rechnung.'

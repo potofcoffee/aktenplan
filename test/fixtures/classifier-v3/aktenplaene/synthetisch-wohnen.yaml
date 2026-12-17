@@ -1,0 +1,10 @@
+version: '0.1'
+prefix: I
+groups:
+  I2:
+    title: Wohnen
+    classification_hint: 'Wohnungsangelegenheiten; Routermiete ist von der Wohnungsmiete abzugrenzen.'
+    subjects:
+      I21:
+        - title: Routermiete
+          classification_hint: 'Synthetische Routermiete; nicht die Wohnungsmiete.'

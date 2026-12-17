@@ -97,7 +97,7 @@ const chatBody = {
     {
       role: 'user',
       content:
-        'Today\'s date: 2026-07-30\nOriginal file name: scan-20260730.pdf\n\nDocument content:\n"""\nGehaltsmitteilung Juni 2026. Ausgestellt am 01.06.2026 für Erika Muster.\n"""',
+        'Today\'s date: 2026-07-30\nOriginal file name: scan-20260730.pdf\n\nDocument content:\n"""\nGehaltsmitteilung Juni 2026. Ausgestellt am 01.06.2026 für Erika Muster und Emma Muster.\n"""',
     },
   ],
   response_format: {

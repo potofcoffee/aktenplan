@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { normalizeTerm } from './normalize.js';
 import type {
+  BatchDecisionAction,
   DecisionAction,
   LearningFilters,
   LearningProposal,
@@ -337,6 +338,20 @@ export class LearningStore {
     if (action === 'wiedereroeffnen') this.block(id, false);
     this.setStatus(id, status, userId);
     return true;
+  }
+
+  /**
+   * Wenden eine Prüfungsentscheidung atomar auf mehrere markierte Vorschläge an.
+   * Es wird ausschließlich der lokale Bearbeitungsstand geändert; niemals wird hierdurch
+   * ein Git-Commit ausgelöst oder ein Aktenplan verändert.
+   */
+  decideMany(ids: readonly string[], action: BatchDecisionAction, userId: string): number {
+    const unique = [...new Set(ids)];
+    return this.database.transaction(() => {
+      let changed = 0;
+      for (const id of unique) if (this.decide(id, action, userId)) changed += 1;
+      return changed;
+    })();
   }
 
   markCommitted(ids: readonly string[], sha: string): void {

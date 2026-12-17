@@ -143,7 +143,7 @@ describe('Synthetische Klassifikationsregressionen', () => {
       {
         today: '2026-12-16',
         fileName: 'synthetisch.txt',
-        content: `Synthetischer Dokumentfall: ${scenario.name}`,
+        content: `Synthetischer Dokumentfall: ${scenario.name}. Ausgestellt am 01.06.2026.`,
         paperlessInstructions: '',
       },
       activePlan,

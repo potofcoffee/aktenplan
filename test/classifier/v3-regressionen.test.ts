@@ -3,6 +3,7 @@ import { createPlanService, type PlanService } from '../../src/data/index.js';
 import { loadSnapshot } from '../../src/data/loader.js';
 import { buildCompactPlanOverview, buildFactsJsonSchema } from '../../src/classifier/prompt.js';
 import { classifyDocument } from '../../src/classifier/pipeline.js';
+import { syntheticOcr } from './ocr-fixture.js';
 import {
   createClassificationTrace,
   type ClassificationResult,
@@ -246,7 +247,7 @@ async function run(scenario: Scenario): Promise<Run> {
   const input = {
     today: '2026-12-16',
     fileName: 'synthetisch.txt',
-    content: 'SYNTHETISCHER OCR-TEXT',
+    content: syntheticOcr(scenario.facts),
     paperlessInstructions: '',
   };
   const trace = createClassificationTrace(input, 'v3-synthetic', plan.snapshot.commit);

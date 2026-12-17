@@ -30,6 +30,7 @@ export function deriveTags(
   today: string,
   snapshot: PlanSnapshot,
   additionalAllowedTags: readonly string[] = [],
+  suspiciousFirm = false,
 ): TagProposal {
   const warnings: string[] = [];
   const proposed = new Set<string>();
@@ -45,6 +46,10 @@ export function deriveTags(
   if (identities.ambiguous) {
     reviewRequired = true;
     warnings.push('Personenzuordnung widersprüchlich oder unbekannt.');
+  }
+  if (suspiciousFirm) {
+    reviewRequired = true;
+    warnings.push('Korrespondent enthält einen Platzhalter; Zuordnung prüfen.');
   }
 
   if (facts.privateContext === false) proposed.add(dienstlich);
@@ -80,10 +85,14 @@ export function deriveTags(
 
   let aclTag: string;
   let aclRule: string;
-  if (facts.jointContext === 'family') {
+  if (facts.jointContext === 'family' && identities.family && !identities.ambiguous) {
     aclTag = 'ACL-Familie';
     aclRule = snapshot.metadata.aclRules['familie'] ?? 'Ausdrücklich gemeinsames Familiendokument.';
-  } else if (facts.jointContext === 'couple') {
+  } else if (
+    facts.jointContext === 'couple' &&
+    identities.identities.length === 2 &&
+    !identities.ambiguous
+  ) {
     aclTag = 'ACL-Ehepaar';
     aclRule = snapshot.metadata.aclRules['ehepaar'] ?? 'Ausdrücklich gemeinsames Ehepaardokument.';
   } else if (identities.identities.length === 1 && !identities.ambiguous) {

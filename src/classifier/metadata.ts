@@ -24,12 +24,28 @@ export function resolveDocumentType(
   raw: string,
   synonyms: readonly string[],
   snapshot: PlanSnapshot,
+  precise: string | null | undefined = null,
 ): DocumentTypeResolution {
   const metadata = snapshot.metadata;
   const canonicalByKey = new Map<string, string>();
   for (const entry of metadata.documentTypes) canonicalByKey.set(normalize(entry.name), entry.name);
 
-  const candidates = [raw, ...synonyms].filter((value) => value.trim());
+  // Ein allgemeines Rundschreiben ist keine individuelle Gehaltsabrechnung.
+  if (precise && /rundschreiben|roundsheet/iu.test(precise)) {
+    const circular = canonicalByKey.get(normalize('Schreiben'));
+    if (circular)
+      return {
+        canonical: circular,
+        precise,
+        matchedSynonym: 'Gehaltsrundschreiben',
+        ambiguous: false,
+        unknown: false,
+      };
+  }
+
+  const candidates = [raw, ...(precise ? [precise] : []), ...synonyms].filter((value) =>
+    value.trim(),
+  );
   for (const candidate of candidates) {
     const key = normalize(candidate);
     const canonical = canonicalByKey.get(key);

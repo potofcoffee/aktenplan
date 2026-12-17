@@ -13,13 +13,12 @@ import {
 import { buildCandidates } from './candidates.js';
 import {
   actionableEvents,
-  formatPerson,
-  normalizePersonName,
   resolveCorrespondence,
   resolveIdentityTags,
   resolvePersons,
   titleFor,
 } from './persons.js';
+import { redactedFirmPlaceholder } from './ocr-evidence.js';
 import { resolveDocumentDate } from './dates.js';
 import { buildSubject } from './title.js';
 import { resolveDocumentType } from './metadata.js';
@@ -54,13 +53,36 @@ function review(message: string): ClassificationResult {
   return { kind: 'review', code: 'classification_review_required', message };
 }
 
+/** Ergänzt datensparsame Ablehnungsgründe, ohne das Ergebnis zu verändern. */
+function recordRejection(trace: ClassificationTrace, reason: string): void {
+  if (!trace?.selection || !reason) return;
+  if (!trace.selection.rejectionReasons.includes(reason))
+    trace.selection.rejectionReasons = [...trace.selection.rejectionReasons, reason];
+}
+
 function finishReview(
   trace: ClassificationTrace | undefined,
   outcome: ClassificationResult,
   started: number,
   rejectionReason?: string,
 ): ClassificationResult {
-  if (trace?.selection && rejectionReason) {
+  if (trace && rejectionReason) {
+    if (!trace.selection) {
+      trace.selection = {
+        offered: [],
+        candidateId: null,
+        code: null,
+        reason: null,
+        alternativeId: null,
+        ambiguous: false,
+        accepted: false,
+        acceptedCode: null,
+        rejectionReasons: [],
+        validation: null,
+        conflict: null,
+        deviationJustification: null,
+      };
+    }
     trace.selection.rejectionReasons = [...trace.selection.rejectionReasons, rejectionReason];
     trace.selection.accepted = false;
     trace.selection.acceptedCode = null;
@@ -190,7 +212,7 @@ async function classifyDocumentPipeline(
     trace.suggestedPositions = factValidation.suggestedPositions;
     trace.search.sensitiveTermsRemoved = factValidation.sensitiveTermsRemoved;
   }
-  const dateResolution = resolveDocumentDate(facts, input.today);
+  const dateResolution = resolveDocumentDate(facts, input.today, input.content);
   if (trace) {
     trace.dates = dateResolution.diagnostics;
     if (dateResolution.source === 'abgeleitet:abrechnungszeitraum')
@@ -231,6 +253,7 @@ async function classifyDocumentPipeline(
       trace,
       review('Das übermittelte Ausstellungsdatum ist ungültig.'),
       totalStarted,
+      'Ausstellungsdatum ungültig',
     );
   }
   if (dateResolution.severe) {
@@ -242,12 +265,14 @@ async function classifyDocumentPipeline(
           : 'Die Datumsangaben widersprechen sich erheblich und sind nicht geklärt.',
       ),
       totalStarted,
+      dateResolution.rejectionReason ?? 'Datumsprüfung',
     );
   }
   const typeResolution = resolveDocumentType(
     facts.documentType,
     facts.documentTypeSynonyms ?? [],
     plan.snapshot,
+    facts.preciseDocumentType,
   );
   if (trace)
     trace.documentTypeResolution = {
@@ -286,7 +311,12 @@ async function classifyDocumentPipeline(
       false,
       'Weder ein explizites Ausstellungsdatum noch ein ableitbarer Abrechnungsmonat vorhanden.',
     );
-    return finishReview(trace, review('Ein eindeutiges Dokumentdatum fehlt.'), totalStarted);
+    return finishReview(
+      trace,
+      review('Ein eindeutiges Dokumentdatum fehlt.'),
+      totalStarted,
+      dateResolution.rejectionReason ?? 'Kein belegtes Dokumentdatum',
+    );
   }
   facts = { ...facts, issueDate: dateResolution.date, issueDateSource: dateResolution.source };
   markRule(
@@ -619,6 +649,7 @@ async function classifyDocumentPipeline(
   );
 
   const correspondence = resolveCorrespondence(facts, options);
+  const identityResolution = resolveIdentityTags(facts, options, plan.snapshot, input.content);
   if (trace)
     trace.persons = {
       issuer: correspondence.issuer,
@@ -628,13 +659,14 @@ async function classifyDocumentPipeline(
       direction: facts.direction,
       correspondent: correspondence.correspondent,
       correspondentRole: correspondence.role,
+      evidenceRejections: identityResolution.rejections,
     };
   if (trace)
     trace.classificationHints = trace.classificationHints.map((entry) => ({
       ...entry,
       usedInSelection: entry.code === node.code,
     }));
-  const identityResolution = resolveIdentityTags(facts, options, plan.snapshot);
+  const suspiciousFirm = redactedFirmPlaceholder(correspondence.correspondent);
   const tagProposal = deriveTags(
     facts,
     typeResolution,
@@ -642,7 +674,14 @@ async function classifyDocumentPipeline(
     input.today,
     plan.snapshot,
     (options.personIdentities ?? []).map((identity) => identity.tag),
+    suspiciousFirm,
   );
+  if (trace) {
+    for (const reason of identityResolution.rejections) recordRejection(trace, reason);
+    if (suspiciousFirm) recordRejection(trace, 'Firmenname als Platzhalter erkannt');
+    if (tagProposal.reviewRequired)
+      recordRejection(trace, `Prüfung erforderlich: ${tagProposal.warnings.join(' ')}`);
+  }
   if (trace)
     trace.tagProposal = {
       tags: tagProposal.tags,
@@ -662,20 +701,23 @@ async function classifyDocumentPipeline(
       : `Tags: ${tagProposal.tags.join(', ') || 'keine'}; ACL: ${tagProposal.aclTag}.`,
   );
   const resolution = resolvePersons(correspondence.affectedPersons, options);
-  const identityForTitle =
-    identityResolution.identities.length === 1 ? identityResolution.identities[0] : undefined;
+  const configuredIdentities = options.personIdentities ?? [];
+  const titleLabel =
+    configuredIdentities.length > 0
+      ? (identityResolution.label ?? (identityResolution.family ? resolution.label : null))
+      : resolution.label;
   markRule(
     trace,
     'person-resolution',
     'Personenauflösung',
     true,
-    resolution.label
-      ? resolution.family
+    titleLabel
+      ? identityResolution.family || resolution.family
         ? 'Gemeinsamer Familienbezug aus geschützter Konfiguration.'
-        : 'Person über geschützte Mitglieder-/Aliasliste aufgelöst.'
+        : 'Person im OCR-Text und in der geschützten Konfiguration belegt.'
       : correspondence.affectedPersons.length === 0
         ? 'Dokument enthält keinen erkannten Personenbezug.'
-        : 'Keine erkannte Person passt zur geschützten Mitglieder-/Aliasliste; kein Name im Titel.',
+        : 'Keine betroffene Person im OCR-Text belegt; kein Name im Titel.',
   );
   const cleanup = buildSubject(
     facts.subject,
@@ -684,12 +726,6 @@ async function classifyDocumentPipeline(
     resolution,
   );
   if (trace) trace.titleWork = cleanup.diagnostics;
-  const titleLabel =
-    identityForTitle && !resolution.family
-      ? identityForTitle.display.includes(',')
-        ? identityForTitle.display.replace(/\s+/gu, ' ').trim()
-        : formatPerson(normalizePersonName(identityForTitle.display))
-      : resolution.label;
   const title = titleFor(node.code, dateResolution.date ?? '', titleLabel, cleanup.subject);
   if (!title) {
     markRule(
