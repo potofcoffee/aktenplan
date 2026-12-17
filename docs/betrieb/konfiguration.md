@@ -72,7 +72,7 @@ ABLAGE_DATEI_QUELLE=/srv/eingang
 ABLAGE_DATEI_ZIEL=/srv/ablage
 ```
 
-Die Verwaltung liegt unter `/auftraege` und ist ausschließlich angemeldeten Personen zugänglich. Aufträge sind standardmäßig Trockenläufe; Änderungen an Zielsystemen erfordern eine ausdrückliche Freigabe. Der Arbeiter läuft im Webcontainer, reservierte Aufträge werden nach einem Neustart fortgesetzt. Details, Grenzen und der Ausblick auf Gmail, IMAP, Paperless und NAS stehen in [Ablage-Orchestrierung](../ablage-orchestrierung.md) und [ADR 0008](../adr/0008-ablage-orchestrierung.md).
+Die Verwaltung liegt unter `/auftraege` und ist ausschließlich angemeldeten Personen zugänglich. Aufträge sind standardmäßig Trockenläufe; Änderungen an Zielsystemen erfordern eine ausdrückliche, auf Administratoren beschränkte Freigabe. Der Arbeiter läuft im Webcontainer, reservierte Aufträge werden nach einem Neustart fortgesetzt. Details, Grenzen und der Ausblick auf Gmail, IMAP, Paperless und NAS stehen in [Ablage-Orchestrierung](../ablage-orchestrierung.md) und [ADR 0008](../adr/0008-ablage-orchestrierung.md).
 
 ## Lernzentrum (Issue #8)
 

@@ -149,6 +149,39 @@ describe('Auftragsverwaltung', () => {
     expect(object?.content).toContain('Eine konkrete Notiz');
   });
 
+  it('erlaubt Freigaben für Zielsysteme nur der Administration', async () => {
+    const { app, database, config } = await setup();
+    const token = 'b'.repeat(43);
+    const now = new Date().toISOString();
+    database
+      .prepare('INSERT INTO users(id, display_name, is_admin, created_at) VALUES (?, ?, 0, ?)')
+      .run('user-2', 'Mitglied', now);
+    database
+      .prepare('INSERT INTO sessions(id_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+      .run(
+        createHash('sha256').update(token).digest('hex'),
+        'user-2',
+        new Date(Date.now() + 60_000).toISOString(),
+        now,
+      );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/auftraege',
+      headers: { ...session(token), accept: 'application/json' },
+      payload: {
+        quellart: 'datei',
+        quellkennung: 'nas',
+        objektkennung: 'eingang/beleg.txt',
+        profil: 'datei',
+        zweck: 'eingang',
+        strategie: 'nur-dateiablage',
+        freigabe: '1',
+        csrf: createInteractionCsrfToken('auftraege', 'user-2', config.APP_SECRET),
+      },
+    });
+    expect(response.statusCode).toBe(403);
+  });
+
   it('pausiert Aufträge und liefert ein geschütztes Protokoll', async () => {
     const { app, database, token } = await setup();
     const created = await app.inject({

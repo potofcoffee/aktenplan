@@ -50,7 +50,7 @@ Der Arbeiter läuft im Server alle zwei Sekunden. Nach einem Neustart werden unt
 
 ## Trockenlauf und Freigabe
 
-Ein Trockenlauf ist voreingestellt. Er erzeugt einen vollständigen Aktionsplan und ein Protokoll, verändert aber keine Zielsysteme und benötigt keine Freigabe. Für echte Ablagen muss die Freigabe im Formular ausdrücklich gesetzt werden; sie wird dem ausführenden Nutzerkonto zugeordnet und im Audit-Log festgehalten. Ohne Freigabe bleibt der Auftrag im Status `pruefung`.
+Ein Trockenlauf ist voreingestellt. Er erzeugt einen vollständigen Aktionsplan und ein Protokoll, verändert aber keine Zielsysteme und benötigt keine Freigabe. Für echte Ablagen muss die Freigabe im Formular ausdrücklich gesetzt werden; sie ist auf Administratoren beschränkt, wird dem freigebenden Nutzerkonto zugeordnet und im Audit-Log festgehalten. Ohne Freigabe bleibt der Auftrag im Status `pruefung`.
 
 ## Aktenzeichen und Pfade
 
