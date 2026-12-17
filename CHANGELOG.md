@@ -4,6 +4,7 @@ Alle relevanten Änderungen werden hier auf Deutsch dokumentiert.
 
 ## Unveröffentlicht
 
+- Lernzentrum kompakter: Vorschlagskarten sind zunächst eingeklappt und öffnen sich akkordeonartig einzeln über die Kopfzeile mit Begriff, Status, Art, Ziel und Belegzahl. Details und Aktionen bleiben vollständig erhalten; Tastatur und Screenreader nutzen das native `details`-Element.
 - Formularaktionen des Lernzentrums erreichbar: `APP_URL` wird wie der Browser-`Origin` auf Scheme, Host und Port normalisiert; zusätzlich enthalten alle Formulare einen an Nutzer und App-Geheimnis gebundenen CSRF-Token, der greift, wenn Browser oder Proxy Herkunftsheader auslassen. Damit scheitern die Buttons nicht mehr mit „Ungültige Herkunft der Anfrage". Fremde Origins ohne gültigen Token, `null` und mehrere Origin-Werte bleiben abgewiesen; neue Regressionstests für Origin, Token und Lernzentrum-Routen.
 - Oberfläche überarbeitet: Alle angemeldeten Ansichten nutzen jetzt ein gemeinsames Layout mit linker Sidebar, seitenbezogenen Aktionen in der Topbar und Benutzermenü oben rechts. Das Lernzentrum steht dort projektabhängig bereit und fehlt nicht mehr in der Navigation; der Klassifikations-Playground und KI-Exporte sind ebenfalls verlinkt. Der Dark-Mode-Umschalter wurde entfernt. Anmeldung, Einladung und Freigabe verwenden eine reduzierte Hülle; Druckstylesheet und Print-Ausblendung sind an das neue Layout angepasst. Neue Layout-Tests und aktualisierte Benutzungsdokumentation.
 

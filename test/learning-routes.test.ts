@@ -237,6 +237,11 @@ describe('Lernzentrum: geschützte Sammelfreigabe', () => {
       });
       const csrf = createInteractionCsrfToken('lernzentrum', 'editor', config.APP_SECRET);
       expect(page.body).toContain(`name="csrf" value="${csrf}"`);
+      expect(page.body).toContain('<details class="card app-learning-item" name="lernzentrum">');
+      expect(page.body).toContain('<summary class="app-learning-summary card-header">');
+      expect(page.body).not.toContain(
+        '<details class="card app-learning-item" name="lernzentrum" open',
+      );
       const response = await app.inject({
         method: 'POST',
         url: '/lernzentrum/aktion',

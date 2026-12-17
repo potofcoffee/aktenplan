@@ -23,6 +23,8 @@ Die Druckansicht blendet Navigation und Steuerelemente auf Papier aus. Im Druckd
 
 Die geschützten Ansichten teilen sich eine linke Sidebar, eine Kopfzeile mit seitenbezogenen Aktionen und ein Benutzermenü oben rechts. Die Sidebar führt zur Suche, zum gesamten Aktenplan, zum Stichwortverzeichnis und zu den freigeschalteten Werkzeugen. Der **Klassifikations-Playground** erscheint nur bei aktiviertem Klassifikationsdienst, das **Lernzentrum** nur für berechtigte Personen. Im Benutzermenü stehen Konto und Abmeldung bereit; auf kleinen Bildschirmen lässt sich die Sidebar über die Schaltfläche in der Kopfzeile öffnen. Ein Umschalter für helle oder dunkle Darstellung ist nicht vorhanden.
 
+Die Vorschläge im **Lernzentrum** sind zunächst eingeklappt. Die Kopfzeile jeder Karte zeigt Begriff, Status, Art, Ziel-Aktenzeichen und Zahl der unabhängigen Belege; ein Klick darauf klappt Details und Aktionen auf. Dabei ist jeweils nur eine Karte geöffnet.
+
 HTML, JSON und Markdown sowie der Export eines Teilbaums oder des gesamten Plans sind ebenfalls geschützt. Exporte enthalten ausschließlich den aktiven validierten YAML-Datenbestand.
 
 ## KI-Kompaktexporte
