@@ -1,4 +1,5 @@
 import type { DateDiagnostics, DocumentDateSource, DocumentFacts } from './types.js';
+import { dateOccursInOcr, excludedDateRole, ocrIllegible } from './ocr-evidence.js';
 import { validDate } from './prompt.js';
 
 interface Month {
@@ -63,16 +64,26 @@ export interface DateResolution {
   readonly conflicts: readonly string[];
   readonly severe: boolean;
   readonly incomplete: boolean;
+  /** Fachlicher Grund für eine Zurückweisung, ohne Datumswerte oder Namen. */
+  readonly rejectionReason: string | null;
   readonly diagnostics: DateDiagnostics;
 }
 
 /**
  * Bestimmt das Dokumentdatum ausschließlich aus belegten Angaben. Bei nur bekanntem
  * Monat/Jahr wird kein Tag erfunden; der Lauf wird zur fachlichen Prüfung zurückgegeben.
+ * Wird OCR-Text übergeben, muss das Datum dort mit der passenden Rolle belegt sein.
  */
-export function resolveDocumentDate(facts: DocumentFacts, today: string): DateResolution {
+export function resolveDocumentDate(
+  facts: DocumentFacts,
+  today: string,
+  ocr: string | null = null,
+): DateResolution {
   const dates = facts.dates ?? null;
+  const ocrChecked = ocr !== null;
+  const illegible = ocrChecked && ocrIllegible(ocr ?? '');
   const explicit = iso(facts.issueDate ?? '');
+  let acceptedExplicit = explicit;
   const structuredExplicit = iso(dates?.explicitIssueDate ?? null);
   const billing = facts.referencePeriod ?? dates?.billingPeriod ?? null;
   const billingType =
@@ -80,6 +91,7 @@ export function resolveDocumentDate(facts: DocumentFacts, today: string): DateRe
       `${facts.documentType} ${facts.mainConcern}`,
     );
   const conflicts: string[] = [];
+  const roleConflicts: string[] = [];
 
   if (explicit && structuredExplicit && explicit !== structuredExplicit)
     conflicts.push('Explizites Ausstellungsdatum und strukturiertes Datum weichen ab.');
@@ -98,19 +110,40 @@ export function resolveDocumentDate(facts: DocumentFacts, today: string): DateRe
     if (explicit && date && explicit === date)
       conflicts.push(`Ausstellungsdatum entspricht dem ${label}.`);
 
+  if (illegible) roleConflicts.push('Datumsangabe im OCR-Text unleserlich.');
+  if (explicit && ocrChecked && !illegible) {
+    if (!dateOccursInOcr(ocr ?? '', explicit)) {
+      roleConflicts.push('Explizites Ausstellungsdatum im OCR-Text nicht belegt.');
+      acceptedExplicit = null;
+    } else if (excludedDateRole(ocr ?? '', explicit)) {
+      roleConflicts.push('Ausstellungsdatum hat im OCR-Text eine andere Rolle.');
+      acceptedExplicit = null;
+    }
+  }
+
   let date: string | null = null;
   let source: DocumentDateSource = 'fehlt';
-  if (explicit) {
-    date = explicit;
+  let ocrEvidence: DateDiagnostics['ocrEvidence'] = 'fehlt';
+  if (acceptedExplicit && !illegible) {
+    date = acceptedExplicit;
     source = 'explizit';
-  } else if (billingType) {
+    ocrEvidence = ocrChecked ? 'explizit' : 'nicht_geprueft';
+  } else if (billingType && !illegible) {
     const billingDate = fullDateOf(billing);
-    if (billingDate) {
+    if (
+      billingDate &&
+      (!ocrChecked ||
+        (dateOccursInOcr(ocr ?? '', billingDate) && !excludedDateRole(ocr ?? '', billingDate)))
+    ) {
       date = billingDate;
       source = 'abgeleitet:abrechnungszeitraum';
+      ocrEvidence = ocrChecked ? 'abrechnungszeitraum' : 'nicht_geprueft';
+    } else if (ocrChecked && billingDate) {
+      roleConflicts.push('Abrechnungsdatum im OCR-Text nicht als Dokumentdatum belegt.');
     }
   }
   const incomplete = !date && Boolean(monthOf(billing)) && billingType;
+  const allConflicts = [...conflicts, ...roleConflicts];
 
   const diagnostics: DateDiagnostics = {
     explicitIssueDate: explicit,
@@ -126,20 +159,37 @@ export function resolveDocumentDate(facts: DocumentFacts, today: string): DateRe
     otherDates: dates?.other ?? [],
     selectedDate: date,
     source,
-    conflicts,
+    conflicts: allConflicts,
+    ocrEvidence,
+    roleConflicts,
   };
+  const rejectionReason = roleConflicts.length
+    ? roleConflicts.join(' ')
+    : incomplete
+      ? 'Für den Bezugszeitraum ist nur Monat und Jahr bekannt; ein Dokumentdatum würde erfunden.'
+      : conflicts.some(
+            (entry) =>
+              entry.includes('Zukunft') ||
+              entry.includes('weichen ab') ||
+              entry.includes('Vertragsbeginn'),
+          )
+        ? 'Die Datumsangaben widersprechen sich erheblich und sind nicht geklärt.'
+        : null;
   return {
     date,
     source,
-    conflicts,
+    conflicts: allConflicts,
     incomplete,
     severe:
+      roleConflicts.length > 0 ||
       conflicts.some(
         (entry) =>
           entry.includes('Zukunft') ||
           entry.includes('weichen ab') ||
           entry.includes('Vertragsbeginn'),
-      ) || incomplete,
+      ) ||
+      incomplete,
+    rejectionReason,
     diagnostics,
   };
 }

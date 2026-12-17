@@ -24,6 +24,10 @@ Automatik ist separat konfiguriert und standardmäßig aus. Zulässig sind nur n
 2. Herkunft aus Nachrichtentext oder Modellantwort ableiten. Das vermischt nicht vertrauenswürdige Dokumentdaten mit Betriebsrichtlinien und ist manipulierbar.
 3. Die bestehende authentifizierte Route bei gesetztem Lernflag sammeln lassen. Das passt zur Basis-URL-Konfiguration und wurde gewählt; externe Dokumenttests können dabei ebenfalls Vorschläge erzeugen.
 
+## Stapelaktionen (Issue #16)
+
+Alle Vorschläge sind für Stapelaktionen markierbar. Ablehnen, Ignorieren und Wieder öffnen wirken atomar auf die markierten oder – bei entsprechender Auswahl – auf alle offenen Vorschläge und ändern ausschließlich den lokalen Bearbeitungsstand. Die Sammelübernahme veröffentlicht weiterhin einen Git-Commit und bleibt bewusst auf markierte, offene, konfliktfreie Stichwörter mit vorhandenem Ziel und zulässigem Begriff beschränkt. Herkunfts-, CSRF- und Admin-/Bearbeiterprüfung gelten unverändert für alle Stapelaktionen.
+
 ## Folgen und Grenzen
 
 - Die Lernfunktion und Git-Automatik bleiben standardmäßig aus; Einführung erfordert bewusste Konfiguration des HMAC- und optionalen Schreibzugangs. Der bestehende `CLASSIFIER_TOKEN` bleibt der einzige Dienstschlüssel.

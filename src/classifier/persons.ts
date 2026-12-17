@@ -1,4 +1,5 @@
 import type { PlanSnapshot } from '../data/types.js';
+import { findIdentityInOcr, jointSupportedByOcr, roleSupportedByOcr } from './ocr-evidence.js';
 import type {
   ClassifierOptions,
   CorrespondenceRole,
@@ -276,11 +277,28 @@ export function titleFor(
   person: string | null,
   subject: string,
 ): string {
-  const base = `${code}_${date.replaceAll('-', '')}${person ? ` ${person}` : ''}`;
-  const limit = 128 - base.length - (subject.trim() ? 1 : 0);
-  if (limit < 1) return '';
-  const shortened = subject.trim().replace(/\s+/gu, ' ').slice(0, limit).trimEnd();
-  return `${base}${shortened ? ` ${shortened}` : ''}`.replace(/ {2,}/gu, ' ').slice(0, 128);
+  const limit = 128;
+  const prefix = `${code}_${date.replaceAll('-', '')}`;
+  const cleanPerson = person?.trim().replace(/\s+/gu, ' ') ?? '';
+  const cleanSubject = subject.trim().replace(/\s+/gu, ' ');
+  if (!cleanSubject) return prefix;
+  const reserved = Math.min(12, cleanSubject.length);
+  let base = cleanPerson ? `${prefix} ${cleanPerson}` : prefix;
+  let available = limit - base.length - 1;
+  if (available < reserved) {
+    base = prefix;
+    available = limit - base.length - 1;
+  }
+  if (available < 1) return '';
+  const words = cleanSubject.split(' ');
+  let shortened = '';
+  for (const word of words) {
+    const candidate = shortened ? `${shortened} ${word}` : word;
+    if (candidate.length > available) break;
+    shortened = candidate;
+  }
+  if (!shortened && words[0]) shortened = words[0].slice(0, available);
+  return `${base} ${shortened}`.replace(/ {2,}/gu, ' ').slice(0, limit);
 }
 
 /** Liest die geschützte Personenkonfiguration aus dem JSON-Environment-Wert. */
@@ -324,6 +342,24 @@ export interface IdentityResolution {
   readonly family: boolean;
   readonly ambiguous: boolean;
   readonly unresolved: readonly string[];
+  /** Einmalig geprüfter, bereinigter Anzeigename für Titel, Tags und ACL. */
+  readonly label: string | null;
+  /** Datensparsame Ablehnungsgründe der OCR-Belegprüfung. */
+  readonly rejections: readonly string[];
+}
+
+/** Nennt jede betroffene Person genau einmal, unabhängig von Akzent und Reihenfolge. */
+function identityLabel(identities: readonly PersonIdentity[]): string | null {
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  for (const identity of identities) {
+    const key = nameKey(identity.display);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const display = identity.display.replace(/\s+/gu, ' ').trim();
+    labels.push(display.includes(',') ? display : formatPerson(normalizePersonName(display)));
+  }
+  return labels.length ? labels.join(' und ') : null;
 }
 
 function identityTokens(value: string): string[] {
@@ -361,13 +397,16 @@ function matchesIdentity(value: string, identity: PersonIdentity): boolean {
   // Ein bloßer Nachname (etwa "Fischer") genügt nicht.
   if (tokens.length < 2 && identity.names.every((name) => identityTokens(name).length >= 2))
     return false;
+  const reversed = [...tokens].reverse();
   return identity.names.some((name) => {
     const alias = identityTokens(name);
     return (
       alias.length === tokens.length &&
-      tokens.every(
-        (token, index) =>
-          token === alias[index] || editDistanceAtMostOne(token, alias[index] ?? ''),
+      [tokens, reversed].some((ordered) =>
+        ordered.every(
+          (token, index) =>
+            token === alias[index] || editDistanceAtMostOne(token, alias[index] ?? ''),
+        ),
       )
     );
   });
@@ -381,52 +420,111 @@ export function resolveIdentityTags(
   facts: DocumentFacts,
   options: ClassifierOptions,
   snapshot: PlanSnapshot,
+  ocr: string | null = null,
 ): IdentityResolution {
   const identities = options.personIdentities ?? [];
   if (!identities.length)
-    return { tags: [], identities: [], family: false, ambiguous: false, unresolved: [] };
+    return {
+      tags: [],
+      identities: [],
+      family: false,
+      ambiguous: false,
+      unresolved: [],
+      label: null,
+      rejections: [],
+    };
   const affected = [
     ...new Set(facts.affectedPersons?.length ? facts.affectedPersons : facts.subjects),
   ];
-  const joint = facts.jointContext ?? 'none';
-  if (joint === 'family') {
-    const familyTag = options.familyPersonTag ?? snapshot.metadata.familyPersonTag;
-    return { tags: [familyTag], identities: [], family: true, ambiguous: false, unresolved: [] };
-  }
+  const rejections: string[] = [];
   const matched = new Map<string, PersonIdentity>();
   const unresolved: string[] = [];
   const ambiguousNames: string[] = [];
   for (const person of affected) {
     const found = identities.filter((identity) => matchesIdentity(person, identity));
-    if (found.length > 1) ambiguousNames.push(person);
-    else if (found.length === 1) matched.set(found[0]!.id, found[0]!);
-    else unresolved.push(person);
+    if (found.length > 1) {
+      ambiguousNames.push(person);
+      rejections.push('Personenzuordnung mehrdeutig.');
+      continue;
+    }
+    if (found.length === 0) {
+      unresolved.push(person);
+      continue;
+    }
+    const identity = found[0]!;
+    if (ocr !== null) {
+      const evidence = findIdentityInOcr(ocr, identity);
+      if (!evidence) {
+        rejections.push('Vollständiger Personenname im OCR-Text nicht belegt.');
+        continue;
+      }
+      if (!roleSupportedByOcr(ocr, evidence.index)) {
+        rejections.push('Person nur als Kontakt oder „z. Hd." erwähnt.');
+        continue;
+      }
+    }
+    matched.set(identity.id, identity);
   }
   const resolvedIdentities = [...matched.values()];
-  if (joint === 'couple') {
-    const couple = resolvedIdentities.filter((identity) =>
-      options.personIdentities?.some(
-        (entry) => entry.id === identity.id && /rebecca|christoph/iu.test(entry.id),
-      ),
+  const joint = facts.jointContext ?? 'none';
+  const jointEvidence =
+    ocr === null ||
+    joint === 'none' ||
+    jointSupportedByOcr(ocr, facts, options, resolvedIdentities);
+  if (!jointEvidence) rejections.push('Gemeinsamer Bezug im OCR-Text nicht belegt.');
+
+  if (joint === 'family' && jointEvidence) {
+    const familyTag = options.familyPersonTag ?? snapshot.metadata.familyPersonTag;
+    const claimedFamily = normalizePersonName(facts.affectedPersons?.[0] ?? '').replace(
+      /^familie\s+/iu,
+      '',
     );
-    if (couple.length !== 2 || unresolved.length || ambiguousNames.length)
-      return {
-        tags: [],
-        identities: [],
-        family: false,
-        ambiguous: true,
-        unresolved,
-      };
     return {
-      tags: couple.map((identity) => identity.tag),
-      identities: couple,
-      family: false,
+      tags: [familyTag],
+      identities: [],
+      family: true,
       ambiguous: false,
       unresolved: [],
+      label: `Familie ${familyName(options) || claimedFamily}`.trim(),
+      rejections: [],
+    };
+  }
+  if (joint === 'couple') {
+    if (
+      jointEvidence &&
+      resolvedIdentities.length === 2 &&
+      !unresolved.length &&
+      !ambiguousNames.length
+    )
+      return {
+        tags: resolvedIdentities.map((identity) => identity.tag),
+        identities: resolvedIdentities,
+        family: false,
+        ambiguous: false,
+        unresolved: [],
+        label: identityLabel(resolvedIdentities),
+        rejections: [],
+      };
+    return {
+      tags: [],
+      identities: [],
+      family: false,
+      ambiguous: true,
+      unresolved,
+      label: null,
+      rejections: [...rejections, 'Gemeinsamer Ehepaarbezug nicht belegt.'],
     };
   }
   if (ambiguousNames.length || resolvedIdentities.length > 1)
-    return { tags: [], identities: [], family: false, ambiguous: true, unresolved };
+    return {
+      tags: [],
+      identities: [],
+      family: false,
+      ambiguous: true,
+      unresolved,
+      label: null,
+      rejections,
+    };
   if (resolvedIdentities.length === 1 && unresolved.length === 0)
     return {
       tags: [resolvedIdentities[0]!.tag],
@@ -434,6 +532,8 @@ export function resolveIdentityTags(
       family: false,
       ambiguous: false,
       unresolved: [],
+      label: identityLabel(resolvedIdentities),
+      rejections: [],
     };
   return {
     tags: [],
@@ -441,6 +541,8 @@ export function resolveIdentityTags(
     family: false,
     ambiguous: affected.length > 0,
     unresolved,
+    label: null,
+    rejections,
   };
 }
 

@@ -214,6 +214,10 @@ export interface DateDiagnostics {
   readonly selectedDate: string | null;
   readonly source: DocumentDateSource;
   readonly conflicts: readonly string[];
+  /** Kategorie des OCR-Belegs für das gewählte Datum (kein OCR-Inhalt). */
+  readonly ocrEvidence: 'nicht_geprueft' | 'explizit' | 'abrechnungszeitraum' | 'fehlt';
+  /** Rollen-/Fundstellenkonflikte ohne Datumswerte oder Namen. */
+  readonly roleConflicts: readonly string[];
 }
 
 export interface PersonDiagnostics {
@@ -224,6 +228,8 @@ export interface PersonDiagnostics {
   readonly direction: string;
   readonly correspondent: string | null;
   readonly correspondentRole: CorrespondenceRole;
+  /** Datensparsame Ablehnungsgründe der OCR-Belegprüfung. */
+  readonly evidenceRejections: readonly string[];
 }
 
 export interface TitleDiagnostics {

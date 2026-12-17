@@ -15,9 +15,9 @@ dokumenttypen:
   - name: Befundbericht
     synonyme: [Arztbrief, Laborbefund, Befund]
   - name: Bescheid
-    synonyme: [Rentenbescheid, Steuerbescheid, Bußgeldbescheid]
+    synonyme: [Rentenbescheid, Steuerbescheid, Bußgeldbescheid, BAföG-Bescheid, Leistungsbescheid]
   - name: Bescheinigung
-    synonyme: [Arbeitsunfähigkeitsbescheinigung]
+    synonyme: [Arbeitsunfähigkeitsbescheinigung, Lohnsteuerbescheinigung]
   - name: Buchungsbestätigung
     synonyme: []
   - name: E-Mail
@@ -39,9 +39,9 @@ dokumenttypen:
   - name: Quittung
     synonyme: [Kassenbon, Kaufbeleg]
   - name: Rechnung
-    synonyme: []
+    synonyme: [Domainrechnung]
   - name: Schreiben
-    synonyme: [Brief]
+    synonyme: [Brief, Gehaltsrundschreiben]
   - name: SEPA-Mandat
     synonyme: [SEPA Mandat]
   - name: Sonstiges

@@ -70,7 +70,11 @@ async function submit(
       return;
     }
     await refreshList();
-    message(typeof body['aktion'] === 'string' ? 'Aktion ausgeführt.' : 'Auswahl übernommen.');
+    message(
+      Array.isArray(body['ids'])
+        ? `Stapelaktion für ${body['ids'].length} Vorschläge ausgeführt.`
+        : 'Aktion ausgeführt.',
+    );
   } catch {
     message('Die Aktion konnte nicht ausgeführt werden.', true);
   } finally {
@@ -78,6 +82,19 @@ async function submit(
       item.disabled = false;
     });
   }
+}
+
+function bindSelectAll(): void {
+  const button = document.querySelector<HTMLButtonElement>('#batch-select-all');
+  if (!button) return;
+  button.addEventListener('click', () => {
+    document
+      .querySelectorAll<HTMLInputElement>('[data-learning-list] input[name="ids"]')
+      .forEach((checkbox) => {
+        checkbox.checked = true;
+      });
+    message('Alle sichtbaren Vorschläge markiert.');
+  });
 }
 
 function bindForms(): void {
@@ -99,3 +116,4 @@ function bindForms(): void {
 }
 
 bindForms();
+bindSelectAll();

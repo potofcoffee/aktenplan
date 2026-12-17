@@ -6,6 +6,7 @@ import { resolveDocumentType } from '../../src/classifier/metadata.js';
 import { parsePersonIdentities } from '../../src/classifier/persons.js';
 import { validateExtractedFactsDetailed } from '../../src/classifier/prompt.js';
 import { createClassificationTrace } from '../../src/classifier/types.js';
+import { syntheticOcr } from './ocr-fixture.js';
 import type {
   ClassificationResult,
   ClassifierOptions,
@@ -111,7 +112,7 @@ async function run(
   const input = {
     today: '2026-12-16',
     fileName: 'synthetisch.txt',
-    content: 'SYNTHETISCHER OCR-TEXT',
+    content: syntheticOcr(facts),
     paperlessInstructions: '',
   };
   let call = 0;

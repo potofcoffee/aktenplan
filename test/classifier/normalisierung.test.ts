@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createPlanService, type PlanService } from '../../src/data/index.js';
 import { loadSnapshot } from '../../src/data/loader.js';
 import { classifyDocument } from '../../src/classifier/pipeline.js';
+import { syntheticOcr } from './ocr-fixture.js';
 import {
   validateExtractedFactsDetailed,
   type NormalizationContext,
@@ -103,7 +104,7 @@ async function run(
   const input = {
     today: '2026-12-16',
     fileName: null,
-    content: 'synthetisch',
+    content: syntheticOcr(extraction),
     paperlessInstructions: '',
   };
   const trace = createClassificationTrace(input, 'synthetic-model', activePlan.snapshot.commit);

@@ -99,6 +99,9 @@ export interface LearningFilters {
 export type DecisionAction =
   'annehmen' | 'ablehnen' | 'ignorieren' | 'wiedereroeffnen' | 'zuruecknehmen';
 
+/** Stapelaktionen, die nur die Prüfungsentscheidung ändern und keinen Git-Commit auslösen. */
+export type BatchDecisionAction = 'ablehnen' | 'ignorieren' | 'wiedereroeffnen';
+
 export interface DecisionResult {
   readonly ok: boolean;
   readonly message: string;
