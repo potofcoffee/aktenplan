@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { isSameOrigin } from '../security/origin.js';
-import { getUserSession } from '../security/auth.js';
+import { getUserSession, type UserSession } from '../security/auth.js';
+import { renderLayout } from '../ui/layout.js';
 import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
 import { MistralClient } from './mistral.js';
@@ -58,10 +59,11 @@ function requireSession(
   reply: FastifyReply,
   database: Database.Database,
   config: AppConfig,
-): boolean {
-  if (getUserSession(database, request, config.NODE_ENV === 'production')) return true;
+): UserSession | null {
+  const user = getUserSession(database, request, config.NODE_ENV === 'production');
+  if (user) return user;
   reply.header('Cache-Control', 'no-store').redirect('/login');
-  return false;
+  return null;
 }
 function sameOrigin(request: FastifyRequest, reply: FastifyReply, config: AppConfig): boolean {
   if (isSameOrigin(request.headers, config.APP_URL)) return true;
@@ -71,12 +73,21 @@ function sameOrigin(request: FastifyRequest, reply: FastifyReply, config: AppCon
     .send({ fehler: 'Ungültige Herkunft der Anfrage.' });
   return false;
 }
-function page(content: string): string {
-  return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Klassifikations-Playground – Aktenplan</title><link rel="stylesheet" href="/bootstrap.min.css"><script type="module" src="/classifier-playground.js"></script></head><body><nav class="navbar border-bottom mb-4" aria-label="Hauptnavigation"><div class="container"><a class="navbar-brand" href="/">Aktenplan</a><div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary" href="/">Aktenplansuche</a><a class="btn btn-outline-secondary" href="/konto">Konto</a><button class="btn btn-outline-secondary" type="button" data-logout>Abmelden</button></div></div></nav><main class="container py-3 py-md-5">${content}</main><footer class="container border-top py-3 small text-body-secondary"><p class="mb-0">Geschützter Aktenplan</p></footer></body></html>`;
+function page(content: string, user: UserSession, config: AppConfig): string {
+  return renderLayout({
+    title: 'Klassifikations-Playground',
+    active: 'playground',
+    user,
+    config,
+    content,
+    headScripts: '<script type="module" src="/passkey.js"></script>',
+  });
 }
-function playgroundHtml(): string {
+function playgroundHtml(user: UserSession, config: AppConfig): string {
   return page(
-    `<script type="module" src="/passkey.js"></script><h1>Klassifikations-Playground</h1><p>Untersucht die aktuelle Klassifikationspipeline mit einem nicht gespeicherten Testlauf. Das Ergebnis verändert weder Dokumente noch Aktenplan.</p><div class="alert alert-warning" role="note">Der eingegebene Dokumenttext und die Hinweise werden für diese Analyse an den konfigurierten KI-Anbieter übertragen. Verwende nur Inhalte, die du dort verarbeiten lassen darfst.</div><form id="classifier-form" novalidate><div class="mb-3"><label class="form-label" for="ocr">OCR-Text</label><textarea class="form-control" id="ocr" name="content" rows="10" maxlength="100000" required></textarea><div class="form-text">Maximal 100.000 Zeichen. Der Inhalt bleibt nur für diesen Browserlauf im Arbeitsspeicher.</div></div><div class="mb-3"><label class="form-label" for="file">UTF-8-Textdatei</label><input class="form-control" id="file" type="file" accept=".txt,text/plain"><div class="form-text" id="file-status" aria-live="polite"></div></div><div class="row g-3"><div class="col-12 col-md-6"><label class="form-label" for="filename">Ursprünglicher Dateiname (optional)</label><input class="form-control" id="filename" maxlength="260"></div><div class="col-12 col-md-6"><label class="form-label" for="reference-date">Referenzdatum</label><input class="form-control" id="reference-date" type="date" required></div></div><div class="mt-3 mb-3"><label class="form-label" for="instructions">Paperless-AI-Metadatenhinweise (optional)</label><textarea class="form-control" id="instructions" rows="3" maxlength="32000"></textarea></div><div class="mb-3"><label class="form-label" for="expected">Erwartetes Aktenzeichen (optional)</label><input class="form-control" id="expected" maxlength="40" aria-describedby="expected-results"><div id="expected-results" class="list-group mt-1" role="listbox" aria-label="Aktenplansuche"></div></div><div class="row g-3"><div class="col-12 col-md-4"><label class="form-label" for="expected-date">Erwartetes Dokumentdatum (optional)</label><input class="form-control" id="expected-date" type="date"></div><div class="col-12 col-md-4"><label class="form-label" for="expected-correspondent">Erwarteter Korrespondent (optional)</label><input class="form-control" id="expected-correspondent" maxlength="160"></div><div class="col-12 col-md-4"><label class="form-label" for="expected-title">Erwarteter Titel (optional)</label><input class="form-control" id="expected-title" maxlength="240"></div></div><div class="form-check mb-3"><input class="form-check-input" id="repeat" type="checkbox"><label class="form-check-label" for="repeat">Dreimal sequenziell ausführen</label></div><button class="btn btn-primary" type="submit">Klassifikation ausführen</button><button class="btn btn-outline-secondary ms-2 d-none" id="cancel" type="button">Läufe abbrechen</button><p class="mt-3" role="status" aria-live="polite" id="run-status"></p></form><section id="results" class="mt-4" aria-live="polite"></section>`,
+    `<h1>Klassifikations-Playground</h1><p>Untersucht die aktuelle Klassifikationspipeline mit einem nicht gespeicherten Testlauf. Das Ergebnis verändert weder Dokumente noch Aktenplan.</p><div class="alert alert-warning" role="note">Der eingegebene Dokumenttext und die Hinweise werden für diese Analyse an den konfigurierten KI-Anbieter übertragen. Verwende nur Inhalte, die du dort verarbeiten lassen darfst.</div><form id="classifier-form" novalidate><div class="mb-3"><label class="form-label" for="ocr">OCR-Text</label><textarea class="form-control" id="ocr" name="content" rows="10" maxlength="100000" required></textarea><div class="form-text">Maximal 100.000 Zeichen. Der Inhalt bleibt nur für diesen Browserlauf im Arbeitsspeicher.</div></div><div class="mb-3"><label class="form-label" for="file">UTF-8-Textdatei</label><input class="form-control" id="file" type="file" accept=".txt,text/plain"><div class="form-text" id="file-status" aria-live="polite"></div></div><div class="row g-3"><div class="col-12 col-md-6"><label class="form-label" for="filename">Ursprünglicher Dateiname (optional)</label><input class="form-control" id="filename" maxlength="260"></div><div class="col-12 col-md-6"><label class="form-label" for="reference-date">Referenzdatum</label><input class="form-control" id="reference-date" type="date" required></div></div><div class="mt-3 mb-3"><label class="form-label" for="instructions">Paperless-AI-Metadatenhinweise (optional)</label><textarea class="form-control" id="instructions" rows="3" maxlength="32000"></textarea></div><div class="mb-3"><label class="form-label" for="expected">Erwartetes Aktenzeichen (optional)</label><input class="form-control" id="expected" maxlength="40" aria-describedby="expected-results"><div id="expected-results" class="list-group mt-1" role="listbox" aria-label="Aktenplansuche"></div></div><div class="row g-3"><div class="col-12 col-md-4"><label class="form-label" for="expected-date">Erwartetes Dokumentdatum (optional)</label><input class="form-control" id="expected-date" type="date"></div><div class="col-12 col-md-4"><label class="form-label" for="expected-correspondent">Erwarteter Korrespondent (optional)</label><input class="form-control" id="expected-correspondent" maxlength="160"></div><div class="col-12 col-md-4"><label class="form-label" for="expected-title">Erwarteter Titel (optional)</label><input class="form-control" id="expected-title" maxlength="240"></div></div><div class="form-check mb-3"><input class="form-check-input" id="repeat" type="checkbox"><label class="form-check-label" for="repeat">Dreimal sequenziell ausführen</label></div><button class="btn btn-primary" type="submit">Klassifikation ausführen</button><button class="btn btn-outline-secondary ms-2 d-none" id="cancel" type="button">Läufe abbrechen</button><p class="mt-3" role="status" aria-live="polite" id="run-status"></p></form><section id="results" class="mt-4" aria-live="polite"></section>`,
+    user,
+    config,
   );
 }
 
@@ -95,11 +106,12 @@ export function registerPlaygroundRoutes(
       .send(await readFile(resolve('public/classifier-playground.js')));
   });
   app.get('/klassifikations-playground', async (request, reply) => {
-    if (!requireSession(request, reply, database, config)) return;
+    const user = requireSession(request, reply, database, config);
+    if (!user) return;
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/html; charset=utf-8')
-      .send(playgroundHtml());
+      .send(playgroundHtml(user, config));
   });
   app.post<{ Body: unknown }>(
     '/api/classifier-playground/search',

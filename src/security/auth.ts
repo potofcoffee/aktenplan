@@ -17,6 +17,7 @@ import { z } from 'zod';
 import type { AppConfig } from '../config/env.js';
 import type Provider from 'oidc-provider';
 import { createInteractionCsrfToken, isSameOrigin, verifyInteractionCsrfToken } from './origin.js';
+import { renderAuthLayout, renderLayout } from '../ui/layout.js';
 
 const registrationInput = z.object({
   token: z.string().min(1).max(200),
@@ -151,9 +152,15 @@ export function registerAuthRoutes(
 ): void {
   const production = config.NODE_ENV === 'production';
   app.get('/login', async (_request, reply) =>
-    reply.header('Cache-Control', 'no-store').type('text/html; charset=utf-8').send(`<!doctype html>
-<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Anmelden – Aktenplan</title><link rel="stylesheet" href="/bootstrap.min.css"><script type="module" src="/passkey.js"></script></head>
-<body><main class="container py-5"><h1>Anmeldung</h1><p>Bitte melden Sie sich mit einem Passkey an.</p><button class="btn btn-primary" type="button" data-passkey-login>Anmeldung mit Passkey</button><p class="mt-3" role="status" aria-live="polite" data-auth-status></p></main></body></html>`),
+    reply
+      .header('Cache-Control', 'no-store')
+      .type('text/html; charset=utf-8')
+      .send(
+        renderAuthLayout(
+          'Anmelden',
+          '<h1>Anmeldung</h1><p>Bitte melden Sie sich mit einem Passkey an.</p><button class="btn btn-primary" type="button" data-passkey-login>Anmeldung mit Passkey</button><p class="mt-3" role="status" aria-live="polite" data-auth-status></p>',
+        ),
+      ),
   );
 
   app.get('/konto', async (request, reply) => {
@@ -194,7 +201,13 @@ export function registerAuthRoutes(
           )
           .join('')}</ul>`
       : '<p>Es bestehen keine aktiven MCP-Freigaben.</p>';
-    const page = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Konto – Aktenplan</title><link rel="stylesheet" href="/bootstrap.min.css"><script type="module" src="/passkey.js"></script></head><body><main class="container py-4"><p><a href="/">Zurück zum Aktenplan</a></p><h1>Konto von ${escapeHtml(user.displayName)}</h1><h2 class="h4 mt-4">Passkeys</h2><p>Sie können mehrere Passkeys für dieses Konto einrichten. Mindestens ein aktiver Passkey bleibt erhalten.</p><ul class="list-group mb-3">${list}</ul><button class="btn btn-primary" type="button" data-add-passkey>Weiteren Passkey einrichten</button><section class="mt-5" aria-labelledby="authorizations-heading"><h2 id="authorizations-heading" class="h4">MCP-Freigaben</h2><p>Widerrufene Freigaben sperren den Zugriff sofort.</p>${authorizationList}</section><p class="mt-3" role="status" aria-live="polite" data-auth-status></p></main></body></html>`;
+    const page = renderLayout({
+      title: 'Konto',
+      active: 'konto',
+      user,
+      config,
+      content: `<h1>Konto von ${escapeHtml(user.displayName)}</h1><h2 class="h4 mt-4">Passkeys</h2><p>Sie können mehrere Passkeys für dieses Konto einrichten. Mindestens ein aktiver Passkey bleibt erhalten.</p><ul class="list-group mb-3">${list}</ul><button class="btn btn-primary" type="button" data-add-passkey>Weiteren Passkey einrichten</button><section class="mt-5" aria-labelledby="authorizations-heading"><h2 id="authorizations-heading" class="h4">MCP-Freigaben</h2><p>Widerrufene Freigaben sperren den Zugriff sofort.</p>${authorizationList}</section><p class="mt-3" role="status" aria-live="polite" data-auth-status></p>`,
+    });
     return reply.header('Cache-Control', 'no-store').type('text/html; charset=utf-8').send(page);
   });
 
@@ -344,14 +357,20 @@ export function registerAuthRoutes(
           .header('Cache-Control', 'no-store')
           .type('text/html; charset=utf-8')
           .send(
-            '<!doctype html><html lang="de"><meta charset="utf-8"><title>Einladung ungültig</title><main><h1>Einladung ungültig oder abgelaufen</h1></main></html>',
+            renderAuthLayout(
+              'Einladung ungültig',
+              '<h1>Einladung ungültig oder abgelaufen</h1><p>Die Einladung kann nicht mehr verwendet werden.</p>',
+            ),
           );
       const safeToken = escapeHtml(token);
       return reply
         .header('Cache-Control', 'no-store')
         .type('text/html; charset=utf-8')
         .send(
-          `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Registrierung – Aktenplan</title><link rel="stylesheet" href="/bootstrap.min.css"><script type="module" src="/passkey.js"></script></head><body><main class="container py-5"><h1>Konto einrichten</h1><p>Die Einladung ist einmalig verwendbar.</p><form data-passkey-registration><input type="hidden" name="token" value="${safeToken}"><label class="form-label" for="displayName">Anzeigename</label><input class="form-control" id="displayName" name="displayName" required maxlength="100" autocomplete="name"><button class="btn btn-primary mt-3" type="submit">Passkey einrichten</button></form><p class="mt-3" role="status" aria-live="polite" data-auth-status></p></main></body></html>`,
+          renderAuthLayout(
+            'Registrierung',
+            `<h1>Konto einrichten</h1><p>Die Einladung ist einmalig verwendbar.</p><form data-passkey-registration><input type="hidden" name="token" value="${safeToken}"><label class="form-label" for="displayName">Anzeigename</label><input class="form-control" id="displayName" name="displayName" required maxlength="100" autocomplete="name"><button class="btn btn-primary mt-3" type="submit">Passkey einrichten</button></form><p class="mt-3" role="status" aria-live="polite" data-auth-status></p>`,
+          ),
         );
     },
   );
@@ -609,7 +628,10 @@ export function registerOAuthInteractionRoutes(
     const clientId = typeof rawClientId === 'string' ? rawClientId : '';
     const clientName = clientId || 'Unbekannter Client';
     const csrfToken = createInteractionCsrfToken(request.params.uid, user.id, config.APP_SECRET);
-    const content = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Freigabe – Aktenplan</title><link rel="stylesheet" href="/bootstrap.min.css"></head><body><main class="container py-4"><h1>Zugriff freigeben</h1><p>Die Anwendung <strong>${escapeHtml(clientName)}</strong> möchte lesend auf den Aktenplan zugreifen.</p><p>Freigegebener Zugriff: Suche, Aktenzeichen und Stichwortverzeichnis.</p><form method="post" class="d-flex flex-wrap gap-2"><input type="hidden" name="csrf" value="${csrfToken}"><button class="btn btn-primary" name="entscheidung" value="zustimmen" type="submit">Freigeben</button><button class="btn btn-outline-secondary" name="entscheidung" value="ablehnen" type="submit">Ablehnen</button></form></main></body></html>`;
+    const content = renderAuthLayout(
+      'Freigabe',
+      `<h1>Zugriff freigeben</h1><p>Die Anwendung <strong>${escapeHtml(clientName)}</strong> möchte lesend auf den Aktenplan zugreifen.</p><p>Freigegebener Zugriff: Suche, Aktenzeichen und Stichwortverzeichnis.</p><form method="post" class="d-flex flex-wrap gap-2"><input type="hidden" name="csrf" value="${csrfToken}"><button class="btn btn-primary" name="entscheidung" value="zustimmen" type="submit">Freigeben</button><button class="btn btn-outline-secondary" name="entscheidung" value="ablehnen" type="submit">Ablehnen</button></form>`,
+    );
     return reply.header('Cache-Control', 'no-store').type('text/html; charset=utf-8').send(content);
   });
   app.post<{ Params: { uid: string }; Body: { entscheidung?: string; csrf?: string } }>(

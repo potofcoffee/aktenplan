@@ -253,6 +253,7 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   expect(lastCredentialResponse).toBe(409);
 
   await page.goto('/');
+  await page.locator('.app-user-button').click();
   await page.locator('[data-logout]').click();
   await expect(page).toHaveURL(/\/login$/);
   await page.getByRole('button', { name: 'Anmeldung mit Passkey' }).click();

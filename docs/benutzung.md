@@ -19,9 +19,11 @@ In einer Detailansicht lässt sich über „Ordneretikett“ oder „Ordnerrück
 
 Die Druckansicht blendet Navigation und Steuerelemente auf Papier aus. Im Druckdialog Skalierung 100 % wählen und Papierformat, Ränder und Druckertreiber kontrollieren. Etikettenbögen mit mehreren Etiketten pro Seite werden nicht automatisch angeordnet; jedes Etikett ist eine eigene Druckseite.
 
-## Exporte und Darstellung
+## Navigation und Exporte
 
-HTML, JSON und Markdown sowie der Export eines Teilbaums oder des gesamten Plans sind ebenfalls geschützt. Exporte enthalten ausschließlich den aktiven validierten YAML-Datenbestand. Der Dark Mode kann in der Kopfzeile umgeschaltet werden; die Auswahl wird lokal im Browser gespeichert.
+Die geschützten Ansichten teilen sich eine linke Sidebar, eine Kopfzeile mit seitenbezogenen Aktionen und ein Benutzermenü oben rechts. Die Sidebar führt zur Suche, zum gesamten Aktenplan, zum Stichwortverzeichnis und zu den freigeschalteten Werkzeugen. Der **Klassifikations-Playground** erscheint nur bei aktiviertem Klassifikationsdienst, das **Lernzentrum** nur für berechtigte Personen. Im Benutzermenü stehen Konto und Abmeldung bereit; auf kleinen Bildschirmen lässt sich die Sidebar über die Schaltfläche in der Kopfzeile öffnen. Ein Umschalter für helle oder dunkle Darstellung ist nicht vorhanden.
+
+HTML, JSON und Markdown sowie der Export eines Teilbaums oder des gesamten Plans sind ebenfalls geschützt. Exporte enthalten ausschließlich den aktiven validierten YAML-Datenbestand.
 
 ## KI-Kompaktexporte
 

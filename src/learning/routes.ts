@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
 import { getUserSession, type UserSession } from '../security/auth.js';
+import { renderLayout } from '../ui/layout.js';
 import { isSameOrigin } from '../security/origin.js';
 import { LearningStore } from './store.js';
 import { publishLearningChange } from './publisher.js';
@@ -64,8 +65,14 @@ function authorizedEditor(
   return user.isAdmin || editors.includes(user.id) ? user : null;
 }
 
-function page(content: string): string {
-  return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Lernzentrum – Aktenplan</title><link rel="stylesheet" href="/bootstrap.min.css"><script type="module" src="/passkey.js"></script></head><body><nav class="navbar border-bottom mb-4" aria-label="Hauptnavigation"><div class="container"><a class="navbar-brand" href="/">Aktenplan</a><div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary" href="/">Aktenplansuche</a><a class="btn btn-outline-secondary" href="/konto">Konto</a><button class="btn btn-outline-secondary" type="button" data-logout>Abmelden</button></div></div></nav><main class="container py-3 py-md-5">${content}</main><footer class="container border-top py-3 small text-body-secondary"><p class="mb-0">Geschützter Aktenplan</p></footer></body></html>`;
+function page(content: string, user: UserSession, config: AppConfig): string {
+  return renderLayout({
+    title: 'Lernzentrum',
+    active: 'lernzentrum',
+    user,
+    config,
+    content,
+  });
 }
 
 function queryValue(request: FastifyRequest, key: string, allowed: readonly string[]): string {
@@ -91,7 +98,8 @@ export function registerLearningRoutes(
   app.get('/lernzentrum', async (request, reply) => {
     if (!config.CLASSIFIER_LEARNING_ENABLED)
       return reply.code(404).send({ fehler: 'Nicht gefunden' });
-    if (!authorizedEditor(request, database, config))
+    const user = authorizedEditor(request, database, config);
+    if (!user)
       return reply
         .header('Cache-Control', 'no-store')
         .code(403)
@@ -186,7 +194,9 @@ export function registerLearningRoutes(
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/html; charset=utf-8')
-      .send(page(content.replace('<form method="get"', `${batchForm}<form method="get"`)));
+      .send(
+        page(content.replace('<form method="get"', `${batchForm}<form method="get"`), user, config),
+      );
   });
 
   app.post<{ Body: unknown }>('/lernzentrum/sammel-aktion', async (request, reply) => {

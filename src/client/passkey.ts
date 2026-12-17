@@ -13,14 +13,16 @@ interface AuthenticationCeremony {
   readonly options: PublicKeyCredentialRequestOptionsJSON;
 }
 
-const statusElement = document.querySelector<HTMLElement>('[data-auth-status]');
+const statusElements = document.querySelectorAll<HTMLElement>('[data-auth-status]');
 const loginReturnTo = new URLSearchParams(window.location.search).get('returnTo');
 const safeLoginDestination =
   loginReturnTo?.startsWith('/passkey-interaction/') && !loginReturnTo.startsWith('//')
     ? loginReturnTo
     : '/';
 function status(message: string): void {
-  if (statusElement) statusElement.textContent = message;
+  statusElements.forEach((element) => {
+    element.textContent = message;
+  });
 }
 async function postJson(url: string, value: unknown): Promise<Record<string, unknown>> {
   const response = await fetch(url, {
@@ -111,24 +113,54 @@ document.querySelectorAll<HTMLButtonElement>('[data-copy-url]').forEach((button)
   });
 });
 
-document
-  .querySelector<HTMLButtonElement>('[data-dark-mode]')
-  ?.addEventListener('click', (): void => {
-    const dark = document.documentElement.dataset['bsTheme'] !== 'dark';
-    document.documentElement.dataset['bsTheme'] = dark ? 'dark' : 'light';
-    try {
-      localStorage.setItem('aktenplan-theme', dark ? 'dark' : 'light');
-    } catch {
-      status('Darstellung geändert; die Auswahl kann nicht gespeichert werden.');
-    }
-  });
-try {
-  const savedTheme = localStorage.getItem('aktenplan-theme');
-  if (savedTheme === 'dark' || savedTheme === 'light')
-    document.documentElement.dataset['bsTheme'] = savedTheme;
-} catch {
-  // Darstellung kann auch ohne dauerhaftes Speichern umgeschaltet werden.
+// Progressive Verbesserung: Ohne JavaScript bleibt die Sidebar im Seitenfluss sichtbar.
+document.documentElement.classList.add('js');
+
+const sidebar = document.querySelector<HTMLElement>('[data-sidebar]');
+const sidebarToggle = document.querySelector<HTMLButtonElement>('[data-sidebar-toggle]');
+const sidebarClose = document.querySelector<HTMLButtonElement>('[data-sidebar-close]');
+const sidebarBackdrop = document.querySelector<HTMLElement>('[data-sidebar-backdrop]');
+const userMenu = document.querySelector<HTMLDetailsElement>('.app-user-menu');
+
+function openSidebar(): void {
+  document.body.classList.add('sidebar-open');
+  sidebarToggle?.setAttribute('aria-expanded', 'true');
+  sidebarToggle?.setAttribute('aria-label', 'Navigation schließen');
+  sidebarClose?.focus();
 }
+
+function closeSidebar(): void {
+  if (!document.body.classList.contains('sidebar-open')) return;
+  const focusInSidebar = sidebar?.contains(document.activeElement) ?? false;
+  document.body.classList.remove('sidebar-open');
+  sidebarToggle?.setAttribute('aria-expanded', 'false');
+  sidebarToggle?.setAttribute('aria-label', 'Navigation öffnen');
+  if (focusInSidebar) sidebarToggle?.focus();
+}
+
+sidebarToggle?.addEventListener('click', (): void => {
+  if (document.body.classList.contains('sidebar-open')) closeSidebar();
+  else openSidebar();
+});
+sidebarClose?.addEventListener('click', closeSidebar);
+sidebarBackdrop?.addEventListener('click', closeSidebar);
+sidebar?.querySelectorAll<HTMLAnchorElement>('a').forEach((link) => {
+  link.addEventListener('click', closeSidebar);
+});
+
+document.addEventListener('click', (event): void => {
+  if (!userMenu?.open) return;
+  if (event.target instanceof Node && !userMenu.contains(event.target)) userMenu.open = false;
+});
+
+document.addEventListener('keydown', (event): void => {
+  if (event.key !== 'Escape') return;
+  if (userMenu?.open) {
+    userMenu.open = false;
+    userMenu.querySelector<HTMLElement>('.app-user-button')?.focus();
+  }
+  closeSidebar();
+});
 
 document.querySelector<HTMLButtonElement>('[data-logout]')?.addEventListener('click', (): void => {
   void (async (): Promise<void> => {
