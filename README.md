@@ -20,6 +20,8 @@ Das Portal bleibt bis zur Einrichtung eines initialen Administrationskontos und 
 
 ## Status und Dokumentation
 
+Der erste Teil von [Issue #9](https://github.com/potofcoffee/aktenplan/issues/9) ist umgesetzt: eine quellenübergreifende Klassifikations- und Auftragsverwaltung mit Trockenlauf, Freigabe und Audit-Log. Die Funktion ist standardmäßig deaktiviert (`ABLAGE_ENABLED=false`); Einrichtung, Grenzen und die verlinkten Teil-Issues für Gmail, IMAP, Paperless und NAS stehen in [Ablage-Orchestrierung](docs/ablage-orchestrierung.md).
+
 Etiketten (63,5 × 38,1 mm) und Ordnerrücken (60 × 297 mm) lassen sich aus einer geschützten Detailansicht öffnen und direkt über den Browser drucken. Vor dem Druck den Dialog auf 100 % Skalierung stellen; die tatsächliche Ausgabe hängt vom Druckertreiber und Papier ab.
 
 Der zuletzt ausgeführte Vollcheck besteht mit 184 Unit-Tests. `./aktenplan e2e` besteht vier von fünf Browserprüfungen; auch der Playground wurde im Passkey-Lauf auf axe und mobile Darstellung geprüft. Der bestehende OAuth-Ende-zu-Ende-Lauf erreicht weiterhin den Callback nach dem Consent nicht. Externe ChatGPT-/Codex-Tests, ein echter GitHub-Push-Webhook und die produktive Reverse-Proxy-/HTTPS-Abnahme stehen ebenfalls aus. Details stehen in [CHANGELOG.md](CHANGELOG.md), [Implementierungsplan](docs/implementierung.md) und [Benutzung](docs/benutzung.md).

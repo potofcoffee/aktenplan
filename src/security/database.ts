@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { initializeOrchestrationSchema } from '../orchestration/store.js';
 
 export async function openDatabase(dataDirectory: string): Promise<Database.Database> {
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
@@ -94,5 +95,6 @@ export async function openDatabase(dataDirectory: string): Promise<Database.Data
   const syncJobColumns = database.pragma('table_info(sync_jobs)') as Array<{ name: string }>;
   if (!syncJobColumns.some(({ name }) => name === 'next_attempt_at'))
     database.exec('ALTER TABLE sync_jobs ADD COLUMN next_attempt_at TEXT');
+  initializeOrchestrationSchema(database);
   return database;
 }

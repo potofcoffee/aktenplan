@@ -19,6 +19,7 @@ import { createOAuthProvider } from './security/oauth-provider.js';
 import { registerOAuthInteractionRoutes } from './security/auth.js';
 import { registerLearningRoutes } from './learning/routes.js';
 import { LearningStore } from './learning/store.js';
+import { createOrchestration } from './orchestration/index.js';
 import { automaticKeywordChanges, publishLearningChange } from './learning/publisher.js';
 import { normalizeTerm } from './learning/normalize.js';
 import {
@@ -131,6 +132,9 @@ registerRoutes(app, database, config, currentPlan);
 registerClassifierRoutes(app, config, currentPlan, database);
 registerPlaygroundRoutes(app, database, config, currentPlan);
 registerLearningRoutes(app, database, config, currentPlan);
+const orchestration = createOrchestration(config, database, currentPlan);
+orchestration?.registerRoutes(app);
+const recoveredOrchestrationJobs = orchestration?.recover() ?? 0;
 registerOAuthInteractionRoutes(app, database, config, oauthProvider);
 registerMcpHttp(app, database, config, currentPlan, oauthProvider);
 
@@ -236,6 +240,11 @@ async function runSyncJob(): Promise<void> {
 await app.listen({ host: '0.0.0.0', port: config.APP_PORT });
 if (recoveredSyncJobs > 0)
   app.log.info({ count: recoveredSyncJobs }, 'Unterbrochene Synchronisationsaufträge vorgemerkt.');
+if (recoveredOrchestrationJobs > 0)
+  app.log.info(
+    { count: recoveredOrchestrationJobs },
+    'Unterbrochene Ablage-Aufträge wieder aufgenommen.',
+  );
 try {
   await repository.initialize();
   if (config.AKTENPLAN_SYNC_INTERVAL > 0)
@@ -250,6 +259,11 @@ try {
 setInterval(() => {
   void runSyncJob();
 }, 2_000).unref();
+
+if (orchestration)
+  setInterval(() => {
+    void orchestration.tick();
+  }, 2_000).unref();
 
 const stop = async (): Promise<void> => {
   database.close();

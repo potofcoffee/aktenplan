@@ -42,6 +42,11 @@ Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Sto
 | `CLASSIFIER_LEARNING_EDITORS`          | kommagetrennte Nutzer-IDs mit Schreibrecht zusätzlich zu Admins               | leer                               |
 | `CLASSIFIER_LEARNING_WRITE_KEY_FILE`   | eigener Deploy Key mit Schreibrecht nur für das Datenrepository               | `/run/secrets/learning_deploy_key` |
 | `CLASSIFIER_LEARNING_KNOWN_HOSTS_FILE` | verifizierte GitHub-Host-Schlüssel für den Schreibzugang                      | `/run/secrets/known_hosts`         |
+| `ABLAGE_ENABLED`                       | quellenübergreifende Ablage-Orchestrierung                                    | `false`                            |
+| `ABLAGE_STRATEGIE`                     | Klassifikation, Dateiablage, Paperless, beides oder manuelle Prüfung          | `nur-klassifizieren`               |
+| `ABLAGE_MAX_PARALLEL`                  | Höchstzahl gleichzeitig reservierter Aufträge                                 | `1`                                |
+| `ABLAGE_DATEI_QUELLE`                  | absoluter Eingangsordner für lokale Text-/E-Mail-Dateien                      | leer                               |
+| `ABLAGE_DATEI_ZIEL`                    | absoluter Zielordner für die hierarchische Dateiablage                        | leer                               |
 
 `APP_URL` bezeichnet die öffentliche Adresse, unter der Browser die Anwendung aufrufen. Für die Same-Origin-Prüfung der Formulare werden `APP_URL` und der `Origin`-Header auf Scheme, Host und Port normalisiert; ein abschließender Schrägstrich, ein Pfad oder ein expliziter Default-Port ist daher unschädlich. Zusätzlich ist in jeden Lernzentrum-Formular ein an Nutzer und `APP_SECRET` gebundener CSRF-Token enthalten, der greift, wenn Browser oder Proxy keine Herkunftsheader senden (etwa bei `Referrer-Policy: no-referrer`). Ohne gültige Herkunft und ohne gültigen Token weist die Anwendung Formularaktionen ab.
 
@@ -54,6 +59,20 @@ Das Datenrepository wird über SSH mit dem read-only Deploy Key abgerufen. Der H
 Der private Backup-Schlüssel muss für die Anwendungs-UID `999` lesbar sein, aber darf nicht im Repository oder im Backup-Archiv liegen. Die öffentliche Empfängerkennung darf in `.env` gespeichert werden. Die Laufzeitvalidierung in `src/config/env.ts` ist maßgeblich.
 
 Details zu Einrichtung, Rotation, Tests und Grenzen des optionalen Paperless-AI-Adapters stehen in [Paperless-AI-Klassifikation](../paperless-ai-klassifikation.md).
+
+## Ablage-Orchestrierung (Issue #9)
+
+Die Ablage-Orchestrierung ist standardmäßig deaktiviert. Bei Aktivierung wird derselbe `MISTRAL_API_KEY` wie für den Klassifikationsdienst verwendet; `CLASSIFIER_ENABLED` ist dafür nicht nötig. Ohne `ABLAGE_DATEI_QUELLE` und `ABLAGE_DATEI_ZIEL` bleiben Dateiablage-Aufträge im Status `pruefung`.
+
+```dotenv
+ABLAGE_ENABLED=true
+ABLAGE_STRATEGIE=nur-klassifizieren
+ABLAGE_MAX_PARALLEL=1
+ABLAGE_DATEI_QUELLE=/srv/eingang
+ABLAGE_DATEI_ZIEL=/srv/ablage
+```
+
+Die Verwaltung liegt unter `/auftraege` und ist ausschließlich angemeldeten Personen zugänglich. Aufträge sind standardmäßig Trockenläufe; Änderungen an Zielsystemen erfordern eine ausdrückliche Freigabe. Der Arbeiter läuft im Webcontainer, reservierte Aufträge werden nach einem Neustart fortgesetzt. Details, Grenzen und der Ausblick auf Gmail, IMAP, Paperless und NAS stehen in [Ablage-Orchestrierung](../ablage-orchestrierung.md) und [ADR 0008](../adr/0008-ablage-orchestrierung.md).
 
 ## Lernzentrum (Issue #8)
 

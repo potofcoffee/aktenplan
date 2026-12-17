@@ -10,6 +10,7 @@ import { once } from 'node:events';
 import type { FastifyInstance } from 'fastify';
 import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
+import { createOrchestrationTools } from '../orchestration/mcp.js';
 import { createAktenplanTools } from './tools.js';
 import type Database from 'better-sqlite3';
 import type Provider from 'oidc-provider';
@@ -191,6 +192,46 @@ export function registerMcpHttp(
         content: [{ type: 'text', text: JSON.stringify(tools.get_aktenplan_info()) }],
       }),
     );
+    if (config.ABLAGE_ENABLED) {
+      const auftraege = createOrchestrationTools(database);
+      server.registerTool(
+        'liste_auftraege',
+        {
+          description:
+            'Listet Ablage-Aufträge mit Status und Fortschritt; nur für autorisierte Clients.',
+          inputSchema: { limit: z.number().int().min(1).max(50).optional() },
+          annotations,
+        },
+        ({ limit }) => ({
+          content: [{ type: 'text', text: JSON.stringify(auftraege.liste_auftraege(limit)) }],
+        }),
+      );
+      server.registerTool(
+        'auftrag_details',
+        {
+          description: 'Liefert einen Auftrag, seine geplanten Aktionen und seinen Stand.',
+          inputSchema: { id: z.string().min(1).max(36) },
+          annotations,
+        },
+        ({ id }) => ({
+          content: [{ type: 'text', text: JSON.stringify(auftraege.auftrag_details(id)) }],
+        }),
+      );
+      server.registerTool(
+        'auftrag_protokoll',
+        {
+          description: 'Liefert das revisionssichere Protokoll eines Ablage-Auftrags.',
+          inputSchema: {
+            id: z.string().min(1).max(36),
+            limit: z.number().int().min(1).max(100).optional(),
+          },
+          annotations,
+        },
+        ({ id, limit }) => ({
+          content: [{ type: 'text', text: JSON.stringify(auftraege.auftrag_protokoll(id, limit)) }],
+        }),
+      );
+    }
     return server;
   });
   app.route({

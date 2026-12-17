@@ -1,4 +1,6 @@
+import path from 'node:path';
 import { z } from 'zod';
+import { FILING_STRATEGIES } from '../orchestration/types.js';
 
 /** Wandelt ein kompaktes Intervall (z. B. 24h) in Sekunden um; 0 bei ungültigem Wert. */
 export function learningIntervalSeconds(value: string): number {
@@ -62,8 +64,38 @@ const envSchema = z
     CLASSIFIER_LEARNING_EDITORS: z.string().default(''),
     CLASSIFIER_LEARNING_WRITE_KEY_FILE: z.string().default('/run/secrets/learning_deploy_key'),
     CLASSIFIER_LEARNING_KNOWN_HOSTS_FILE: z.string().default(''),
+    ABLAGE_ENABLED: z.stringbool().default(false),
+    ABLAGE_STRATEGIE: z.enum(FILING_STRATEGIES).default('nur-klassifizieren'),
+    ABLAGE_MAX_PARALLEL: z.coerce.number().int().min(1).max(8).default(1),
+    ABLAGE_DATEI_QUELLE: z.string().default(''),
+    ABLAGE_DATEI_ZIEL: z.string().default(''),
   })
   .superRefine((value, context) => {
+    for (const key of ['ABLAGE_DATEI_QUELLE', 'ABLAGE_DATEI_ZIEL'] as const) {
+      if (value[key] && !path.isAbsolute(value[key]))
+        context.addIssue({
+          code: 'custom',
+          path: [key],
+          message: `${key} muss ein absoluter Pfad sein.`,
+        });
+    }
+    if (value.ABLAGE_ENABLED) {
+      if (value.MISTRAL_API_KEY.length < 1)
+        context.addIssue({
+          code: 'custom',
+          path: ['MISTRAL_API_KEY'],
+          message: 'Für die Ablage-Orchestrierung muss MISTRAL_API_KEY gesetzt sein.',
+        });
+      if (
+        (value.ABLAGE_STRATEGIE === 'beides' || value.ABLAGE_STRATEGIE === 'nur-dateiablage') &&
+        (!value.ABLAGE_DATEI_QUELLE || !value.ABLAGE_DATEI_ZIEL)
+      )
+        context.addIssue({
+          code: 'custom',
+          path: ['ABLAGE_STRATEGIE'],
+          message: 'Für die Dateiablage müssen Quell- und Zielverzeichnis konfiguriert sein.',
+        });
+    }
     if (value.CLASSIFIER_LEARNING_AUTO_COMMIT && !value.CLASSIFIER_LEARNING_ENABLED)
       context.addIssue({
         code: 'custom',
