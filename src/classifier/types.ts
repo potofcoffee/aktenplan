@@ -225,7 +225,13 @@ export interface DateDiagnostics {
   /** Rollen-/Fundstellenkonflikte ohne Datumswerte oder Namen. */
   readonly roleConflicts: readonly string[];
   /** Fachliche Rolle des gewählten Datumswerts. */
-  readonly selectedRole: 'ausstellungsdatum' | 'abrechnungstag' | 'fehlt';
+  readonly selectedRole: 'ausstellungsdatum' | 'abrechnungstag' | 'abrechnungsmonat' | 'fehlt';
+  /** Erfolgreich angewandte Datumsregel aus dem Datenrepository (Issue #20). */
+  readonly ruleId: string | null;
+  /** Eindeutig belegter Abrechnungsmonat im Format JJJJ-MM. */
+  readonly billingMonth: string | null;
+  /** Herkunft des Archivdatums, etwa „Archivdatum aus Abrechnungsmonat“. */
+  readonly dateOrigin: string | null;
   /** Nachvollziehbare, datensparsame Begründung der Auswahl. */
   readonly selectionReason: string;
   /** Kategorien verworfener Datumskandidaten ohne Werte oder Namen. */

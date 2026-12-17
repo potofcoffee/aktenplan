@@ -19,6 +19,17 @@ export interface MetadataTag {
   readonly rule: string;
 }
 
+/** Strategie einer konfigurierten Datumsregel (Issue #20). */
+export type DateRuleStrategy = 'erster_tag_abrechnungsmonat';
+
+export interface DateRule {
+  readonly id: string;
+  readonly dokumenttyp: string;
+  readonly aktenzeichen: string;
+  readonly korrespondenten: readonly string[];
+  readonly strategie: DateRuleStrategy;
+}
+
 export interface MetadataSnapshot {
   readonly documentTypes: readonly MetadataDocumentType[];
   readonly fallbackType: string;
@@ -34,6 +45,8 @@ export interface MetadataSnapshot {
   readonly manualOrSystemTags: readonly string[];
   /** Synonym, das auf mehrere kanonische Typen passt – kontextabhängig zu behandeln. */
   readonly ambiguousSynonyms: ReadonlyMap<string, readonly string[]>;
+  /** Optionale, konfigurierte Datumsregeln aus `metadaten/datumsregeln.yaml`. */
+  readonly dateRules: readonly DateRule[];
 }
 
 export interface PlanSnapshot {

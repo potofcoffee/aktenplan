@@ -33,7 +33,7 @@ function iso(value: string | null | undefined): string | null {
   return value && validDate(value.trim()) ? value.trim() : null;
 }
 
-function monthOf(value: string | null | undefined): Month | null {
+export function monthOf(value: string | null | undefined): Month | null {
   if (!value) return null;
   const text = value.toLocaleLowerCase('de');
   let match = /^(\d{4})-(\d{2})$/u.exec(text);
@@ -264,6 +264,9 @@ export function resolveDocumentDate(
         ? 'ausstellungsdatum'
         : 'abrechnungstag'
       : 'fehlt',
+    ruleId: null,
+    billingMonth: null,
+    dateOrigin: null,
     selectionReason:
       chosen && occurrences.some((entry) => entry.issueRole)
         ? `${selectionReason} Rollenbeleg im OCR-Text.`

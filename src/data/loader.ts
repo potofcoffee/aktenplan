@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseDocument, type ParsedNode, isAlias, isMap, isSeq } from 'yaml';
 import { z } from 'zod';
-import type { MetadataSnapshot, NodeKind, PlanNode, PlanSnapshot } from './types.js';
+import type { DateRule, MetadataSnapshot, NodeKind, PlanNode, PlanSnapshot } from './types.js';
 
 const text = z.string().trim().min(1);
 const hintText = z.string().trim().min(1).max(2000);
@@ -93,6 +93,25 @@ const tagsSchema = z
   })
   .strict();
 
+const dateRulesSchema = z
+  .object({
+    schema_version: z.literal(1),
+    regeln: z
+      .array(
+        z
+          .object({
+            id: text,
+            dokumenttyp: text,
+            aktenzeichen: text,
+            korrespondenten: z.array(text).min(1),
+            bei_fehlendem_ausstellungsdatum: z.literal('erster_tag_abrechnungsmonat'),
+          })
+          .strict(),
+      )
+      .max(100),
+  })
+  .strict();
+
 const normalizeKey = (value: string): string =>
   value
     .normalize('NFKD')
@@ -100,6 +119,45 @@ const normalizeKey = (value: string): string =>
     .toLocaleLowerCase('de')
     .replace(/\s+/gu, ' ')
     .trim();
+
+/**
+ * Optionales Metadata-Verzeichnis mit Datumsregeln (Issue #20). Fehlt die Datei,
+ * gibt es keine Sonderregeln. Ist sie vorhanden aber ungültig, wirft die Funktion
+ * und der letzte gültige Snapshot bleibt aktiv.
+ */
+async function loadDateRules(
+  root: string,
+  onFile: (file: string, document: Record<string, unknown>) => void,
+): Promise<readonly DateRule[]> {
+  const file = 'metadaten/datumsregeln.yaml';
+  let source: string;
+  try {
+    source = await readFile(path.join(root, file), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return Object.freeze([]);
+    throw error;
+  }
+  const document = parseYaml(source, file);
+  onFile(file, document);
+  const parsed = dateRulesSchema.parse(document);
+  const ids = new Set<string>();
+  const rules: DateRule[] = [];
+  for (const rule of parsed.regeln) {
+    const key = normalizeKey(rule.id);
+    if (ids.has(key)) throw new Error(`${file}: doppelte Regel-ID: ${rule.id}`);
+    ids.add(key);
+    rules.push(
+      Object.freeze({
+        id: rule.id,
+        dokumenttyp: rule.dokumenttyp,
+        aktenzeichen: rule.aktenzeichen,
+        korrespondenten: Object.freeze([...rule.korrespondenten]),
+        strategie: 'erster_tag_abrechnungsmonat' as const,
+      }),
+    );
+  }
+  return Object.freeze(rules);
+}
 
 /** Lädt und validiert die fachlichen Metadatenverzeichnisse aus dem Datenrepository. */
 async function loadMetadata(
@@ -151,6 +209,7 @@ async function loadMetadata(
   }
   if (!tags.manuell_oder_system.includes(tags.acl.freigabe_tag))
     throw new Error(`${tagFile}: Freigabe-Tag ist nicht als manuell/system markiert.`);
+  const dateRules = await loadDateRules(root, onFile);
 
   return Object.freeze({
     documentTypes: Object.freeze(
@@ -172,6 +231,7 @@ async function loadMetadata(
     aclRules: Object.freeze({ ...tags.acl.regeln }),
     manualOrSystemTags: Object.freeze([...tags.manuell_oder_system]),
     ambiguousSynonyms,
+    dateRules,
   });
 }
 

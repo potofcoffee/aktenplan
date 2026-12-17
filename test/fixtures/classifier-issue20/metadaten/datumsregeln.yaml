@@ -1,0 +1,11 @@
+schema_version: 1
+regeln:
+  - id: elkw-gehaltsabrechnung
+    dokumenttyp: Gehaltsabrechnung
+    aktenzeichen: P64.4
+    korrespondenten:
+      - Evangelische Landeskirche in Württemberg
+      - Ev. Landeskirche in Württemberg
+      - Evangelischer Oberkirchenrat
+      - Evangelischer Oberkirchenrat Zentrale Gehaltsabrechnungsstelle
+    bei_fehlendem_ausstellungsdatum: erster_tag_abrechnungsmonat

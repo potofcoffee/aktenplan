@@ -2,7 +2,7 @@
 
 - Status: angenommen
 - Datum: 2026-12-17
-- Bezug: GitHub-Issue #18, Nachtest zu #15 und ADR 0006/0009
+- Bezug: GitHub-Issue #18, Nachtest zu #15 und ADR 0006/0009; ergänzt durch [ADR 0011](0011-archivdatum-aus-abrechnungsmonat.md) (Issue #20)
 
 ## Kontext
 
@@ -11,7 +11,7 @@ Im Nachtest zu V3.2.1 wurden von 30 Testdokumenten 17 gespeichert. Elf der dreiz
 ## Entscheidung
 
 1. Datumsangaben werden in Extraktion, Normalisierung und Validierung nach Rolle und OCR-Beleg bewertet. Unterschiedliche Rollen allein begründen keinen Konflikt; ein im OCR-Text mit Ausstellungsrolle belegtes Datum hat Vorrang vor neutralen und anderen Rollen. Ein tatsächlich genannter Kalendertag des Abrechnungszeitraums bleibt als zulässige Ableitung erhalten und wird in Diagnose und Warnungen kenntlich gemacht.
-2. Datumswerte werden kalendarisch geprüft. Ungültige Einzelwerte werden verworfen und weitere Belege geprüft; aus Monat und Jahr wird kein Tag erfunden. Geburts-, Druck-, Import-, Stammdaten-, Gültigkeits-, Frist-, Leistungs-, Vertrags- und technische Lieferdaten werden nie als Ausstellungsdatum übernommen. Zwei gleichrangige, ungeklärte Ausstellungsdaten bleiben ungelöst.
+2. Datumswerte werden kalendarisch geprüft. Ungültige Einzelwerte werden verworfen und weitere Belege geprüft; aus Monat und Jahr wird kein Tag erfunden. Die einzige Ausnahme ist eine ausdrücklich konfigurierte, fachlich eng begrenzte Datumsregel nach ADR 0011. Geburts-, Druck-, Import-, Stammdaten-, Gültigkeits-, Frist-, Leistungs-, Vertrags- und technische Lieferdaten werden nie als Ausstellungsdatum übernommen. Zwei gleichrangige, ungeklärte Ausstellungsdaten bleiben ungelöst.
 3. Ein fehlendes, ungültiges oder ungelöst widersprüchliches Datum beendet den Lauf nicht mehr. Kandidatensuche, zweite Modellstufe und alle übrigen Prüfungen laufen weiter. Bei sonst erfolgreicher Klassifikation antwortet der Dienst mit HTTP 200, intern unbekanntem Datum und im Paperless-AI-Profil ausdrücklich `document_date: ""`. Bei angeforderten Tags wird `Zuordnung prüfen` vergeben. Aktenzeichen, kanonischer Typ, Korrespondent, Personen-Tags und ACL-Regeln bleiben erhalten; `ACL-Freigabe` wird weiterhin nie erteilt. Ein vorhandenes Paperless-Datum (`created`) bleibt unverändert, weil der Adapter kein Datum erfindet und kein `created`-Feld sendet.
 4. Bei gesichertem Datum gilt weiterhin `<Aktenzeichen>_YYYYMMDD <optionale Personen> <Betreff>`. Ohne gesichertes Datum gilt `<Aktenzeichen> <optionale Personen> <Betreff>` ohne Unterstrich, Platzhalter oder erfundenes Datum. Beide Varianten werden auf Präfix, Längenlimit von 128 Zeichen und Übereinstimmung mit dem Aktenzeichenfeld geprüft.
 5. Das Paperless-AI-4.11.0-Profil erlaubt einen leeren `document_date`-Wert. Die Serialisierung schreibt ihn ausdrücklich als `""`, beachtet ein vorhandenes Enum und meldet ein Profil ohne zulässigen Leerwert als `classification_profile_date_unavailable` (HTTP 503). Es gibt keine globale Lockerung der Schemavalidierung.

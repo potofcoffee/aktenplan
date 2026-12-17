@@ -20,6 +20,7 @@ import {
 } from './persons.js';
 import { redactedFirmPlaceholder } from './ocr-evidence.js';
 import { resolveDocumentDate } from './dates.js';
+import { applyDateRules } from './date-rules.js';
 import { buildSubject } from './title.js';
 import { resolveDocumentType } from './metadata.js';
 import { deriveTags } from './tags.js';
@@ -244,7 +245,8 @@ async function classifyDocumentPipeline(
       `Dokumentdatum ${dateResolution.date ?? 'fehlt'} (${dateResolution.source}).`,
     );
   }
-  const dateUncertain = dateResolution.uncertain;
+  let dateUncertain = dateResolution.uncertain;
+  let documentDate = dateResolution.date ?? '';
   if (dateUncertain && trace) {
     trace.normalizationWarnings = [
       ...trace.normalizationWarnings,
@@ -649,6 +651,69 @@ async function classifyDocumentPipeline(
       ...entry,
       usedInSelection: entry.code === node.code,
     }));
+  // Konfigurierte Datumsregeln erst nach Aktenzeichen, kanonischem Typ und
+  // Aussteller auflösen und vor Titelbildung und Tag-Ableitung anwenden (Issue #20).
+  const ruleApplication = applyDateRules({
+    rules: plan.snapshot.metadata.dateRules,
+    facts,
+    code: node.code,
+    canonicalDocumentType: typeResolution.canonical,
+    issuer: correspondence.issuer,
+    aliases: options.aliases,
+    ocr: input.content,
+    conflicts: dateResolution.conflicts,
+  });
+  if (ruleApplication) {
+    documentDate = ruleApplication.date;
+    dateUncertain = false;
+    facts = {
+      ...facts,
+      issueDate: documentDate,
+      issueDateSource: 'abgeleitet:abrechnungsmonat',
+    };
+    if (trace) {
+      const dateReason = dateResolution.rejectionReason;
+      if (dateReason) {
+        trace.selection!.rejectionReasons = trace.selection!.rejectionReasons.filter(
+          (reason) => reason !== dateReason,
+        );
+        trace.normalizationWarnings = trace.normalizationWarnings.filter(
+          (warning) => warning !== dateReason,
+        );
+        for (const conflict of dateResolution.diagnostics.roleConflicts)
+          trace.selection!.rejectionReasons = trace.selection!.rejectionReasons.filter(
+            (reason) => reason !== conflict,
+          );
+      }
+      trace.dates = {
+        ...(trace.dates ?? dateResolution.diagnostics),
+        selectedDate: documentDate,
+        source: 'abgeleitet:abrechnungsmonat',
+        selectedRole: 'abrechnungsmonat',
+        ocrEvidence: 'abrechnungszeitraum',
+        selectionReason: `Archivdatum aus Abrechnungsmonat nach Regel ${ruleApplication.ruleId}.`,
+        reviewRequired: false,
+        reviewReason: null,
+        ruleId: ruleApplication.ruleId,
+        billingMonth: ruleApplication.billingMonth,
+        dateOrigin: ruleApplication.origin,
+      };
+      trace.normalizationWarnings = [
+        ...trace.normalizationWarnings,
+        `Archivdatum aus Abrechnungsmonat nach Regel ${ruleApplication.ruleId} abgeleitet.`,
+      ];
+      for (const [id, label] of [
+        ['date-valid', 'Dokumentdatum gültig'],
+        ['date-plausibility', 'Zeitliche Plausibilität'],
+      ] as const) {
+        const existing = trace.validation.find((item) => item.id === id);
+        if (existing) {
+          existing.passed = true;
+          existing.detail = `Archivdatum aus Abrechnungsmonat (Regel ${ruleApplication.ruleId}).`;
+        } else markRule(trace, id, label, true, 'Archivdatum aus Abrechnungsmonat abgeleitet.');
+      }
+    }
+  }
   const suspiciousFirm = redactedFirmPlaceholder(correspondence.correspondent);
   const tagProposal = deriveTags(
     facts,
@@ -714,12 +779,7 @@ async function classifyDocumentPipeline(
       ...cleanup.diagnostics,
       rule: `${cleanup.diagnostics.rule}; ${dateUncertain ? 'datumsfreie Titelvariante ohne erfundenes Datum' : 'Titelvariante mit gesichertem Datum'}`,
     };
-  const title = titleFor(
-    node.code,
-    dateUncertain ? '' : (dateResolution.date ?? ''),
-    titleLabel,
-    cleanup.subject,
-  );
+  const title = titleFor(node.code, dateUncertain ? '' : documentDate, titleLabel, cleanup.subject);
   if (!title) {
     markRule(
       trace,
@@ -740,7 +800,7 @@ async function classifyDocumentPipeline(
     kind: 'classified',
     code: node.code,
     title,
-    documentDate: dateResolution.date ?? '',
+    documentDate,
     correspondent: correspondence.correspondent,
     documentType: typeResolution.canonical,
     language: facts.language,
@@ -757,7 +817,7 @@ async function classifyDocumentPipeline(
     customFields: [{ field_name: 'Aktenzeichen', value: node.code }],
     events: actionableEvents(facts, input.today),
     facts,
-    issueDateSource: dateUncertain ? 'fehlt' : dateResolution.source,
+    issueDateSource: dateUncertain ? 'fehlt' : (facts.issueDateSource ?? dateResolution.source),
     dateUncertain,
     dateReviewReason: dateUncertain ? dateResolution.rejectionReason : null,
     correspondentRole: correspondence.role,

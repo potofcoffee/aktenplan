@@ -60,6 +60,25 @@ Wurzel: version (String), stichwoerter (Mapping nichtleerer Begriff -> nichtleer
 
 Ergänzend zum Aktenplan werden `metadaten/dokumenttypen.yaml` und `metadaten/tags.yaml` aus demselben Git-Snapshot geladen. Beide nutzen `schema_version: 1` und JSON-kompatibles YAML. `dokumenttypen.yaml` enthält 32 kanonische `dokumenttypen` mit `name` und `synonyme` sowie `regeln` (keine Neuanlage durch die KI, Auffangtyp `Sonstiges`, Prüfung bei Unsicherheit). `tags.yaml` enthält die sechs fachübergreifenden `tags`, `personentags`, `acl` mit genau acht erlaubten ACL-Tags und `ACL-Freigabe` als manuellem Tag sowie `manuell_oder_system`. Führende Quelle ist das Datenrepository; die Anwendung hartcodiert keine Typ- oder Tag-Liste. Unbekannte Schema-Versionen und doppelte kanonische Namen werden abgelehnt; mehrdeutige Synonyme bleiben kontextabhängig und werden nicht automatisch zugeordnet. Bei Fehlern bleibt der letzte gültige Snapshot aktiv. Details in [ADR 0006](adr/0006-klassifikator-v31.md).
 
+## Optionale Datumsregeln (Issue #20)
+
+Ergänzend kann `metadaten/datumsregeln.yaml` im selben Snapshot liegen. Die Datei ist optional; ohne sie gibt es keine Sonderregeln und das Verhalten aus V3.2.2 bleibt unverändert. Bei vorhandener, aber ungültiger Datei wird der letzte gültige Snapshot aktiv gehalten.
+
+```yaml
+schema_version: 1
+regeln:
+  - id: elkw-gehaltsabrechnung
+    dokumenttyp: Gehaltsabrechnung
+    aktenzeichen: P64.4
+    korrespondenten:
+      - Evangelische Landeskirche in Württemberg
+      - Ev. Landeskirche in Württemberg
+      - Evangelischer Oberkirchenrat
+    bei_fehlendem_ausstellungsdatum: erster_tag_abrechnungsmonat
+```
+
+Verbindlich sind `schema_version: 1`, eindeutige `id` (normalisiert auf Doppelte geprüft), nichtleere Kriterien, mindestens ein Korrespondent und die einzige erlaubte Strategie `erster_tag_abrechnungsmonat`. Unbekannte Felder, unbekannte Strategien und Schemaabweichungen werden abgelehnt; höchstens 100 Regeln. Die Strategie setzt ausschließlich bei fehlendem Ausstellungsdatum und genau einem im OCR-Text belegten Abrechnungsmonat mit Jahr den Monatsersten. Korrespondenten werden als normalisierte vollständige Namen oder konfigurierte Aliase abgeglichen, nicht als Textfundstelle. Details und Aktivierung im privaten Datenrepository unter [Paperless-AI-Klassifikation](paperless-ai-klassifikation.md#v323--archivdatum-aus-abrechnungsmonat-issue-20) und [ADR 0011](adr/0011-archivdatum-aus-abrechnungsmonat.md).
+
 ## Normalisiertes internes Modell (kein YAML-Format)
 
 Ein Knoten enthält code, title, kind (group/subject/subsubject/file), prefix, parentCode (null für Hauptgruppen), keywords und classificationHint (String oder null). Der Hinweis wird im Suchindex mitgeführt, in der Positionsansicht, in JSON-/Markdown-Exporten, im KI-Kompaktexport und in den Kandidateninformationen der zweiten Modellstufe ausgegeben. Bestehende YAML-Dateien ohne Hinweis bleiben unverändert gültig; classificationHint ist dann null. Kinder und Vorfahren werden aus Elternbeziehungen abgeleitet. Der Arbeitsspeicher-Snapshot führt zusätzlich die normalisierten Stichwortziele und die originalgetreue Schreibweise jedes Stichworts. Index und API werden aus demselben unveränderlichen Snapshot erzeugt. Git-Commit als Snapshot-Metadatum führen.

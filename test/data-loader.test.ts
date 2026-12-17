@@ -204,3 +204,45 @@ describe('Datenvertrag', () => {
     expect(first?.node.code).toBe('A11');
   });
 });
+
+const validRules = [
+  'schema_version: 1',
+  'regeln:',
+  '  - id: elkw-gehaltsabrechnung',
+  '    dokumenttyp: Gehaltsabrechnung',
+  '    aktenzeichen: P64.4',
+  '    korrespondenten: [Evangelische Landeskirche in Württemberg]',
+  '    bei_fehlendem_ausstellungsdatum: erster_tag_abrechnungsmonat',
+].join('\n');
+
+describe('Optionale Datumsregeln (Issue #20)', () => {
+  it('lädt keine Sonderregeln, wenn die Datei fehlt', async () => {
+    const snapshot = await loadSnapshot(fixture);
+    expect(snapshot.metadata.dateRules).toEqual([]);
+  });
+
+  it('lädt eine gültige Regel typisiert und unveränderlich', async () => {
+    const root = await copyFixture();
+    await writeFile(path.join(root, 'metadaten/datumsregeln.yaml'), validRules);
+    const snapshot = await loadSnapshot(root);
+    expect(snapshot.metadata.dateRules).toHaveLength(1);
+    expect(snapshot.metadata.dateRules[0]?.id).toBe('elkw-gehaltsabrechnung');
+    expect(snapshot.metadata.dateRules[0]?.strategie).toBe('erster_tag_abrechnungsmonat');
+    expect(Object.isFrozen(snapshot.metadata.dateRules[0])).toBe(true);
+    expect(snapshot.sourceFiles.some((file) => file.path === 'metadaten/datumsregeln.yaml')).toBe(
+      true,
+    );
+  });
+
+  it('lehnt doppelte IDs, unbekannte Strategien und falsche Schema-Versionen ab', async () => {
+    const root = await copyFixture();
+    const file = path.join(root, 'metadaten/datumsregeln.yaml');
+    const secondRule = validRules.split('\n').slice(2).join('\n');
+    await writeFile(file, `${validRules}\n${secondRule}`);
+    await expect(loadSnapshot(root)).rejects.toThrow('doppelte Regel-ID');
+    await writeFile(file, validRules.replace('erster_tag_abrechnungsmonat', 'irgendwas'));
+    await expect(loadSnapshot(root)).rejects.toThrow();
+    await writeFile(file, validRules.replace('schema_version: 1', 'schema_version: 2'));
+    await expect(loadSnapshot(root)).rejects.toThrow();
+  });
+});

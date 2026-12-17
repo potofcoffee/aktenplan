@@ -217,6 +217,7 @@ export function sanitizeDiagnosticTrace(
           validThrough: maskedDate(trace.dates.validThrough),
           deliveryDate: maskedDate(trace.dates.deliveryDate),
           selectedDate: maskedDate(trace.dates.selectedDate),
+          billingMonth: maskedDate(trace.dates.billingMonth),
           otherDates: maskedDates(trace.dates.otherDates),
           conflicts: trace.dates.conflicts.map(masked),
           roleConflicts: trace.dates.roleConflicts.map(masked),

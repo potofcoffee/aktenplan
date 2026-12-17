@@ -190,6 +190,44 @@ Der produktive Nachtest aus Issue #15 wurde nicht gegen echte Dokumente wiederho
 
 Zusätzlich bleiben die sieben Fälle der Akzeptanztabelle als synthetische Regressionen erhalten: Domainrechnung mit abweichendem Leistungsende, Lizenz mit „Date of issue"/„Valid through", Rundschreiben mit Einführungstermin und Frist, Bescheid mit späterem Versicherungsbeginn, ELStAM-Lieferdatum, Monat/Jahr beziehungsweise ungültiger Tag beziehungsweise zwei gleichrangige Ausstellungsdaten sowie fehlendes Datum mit unklarem Hauptanliegen (weiterhin HTTP 422).
 
+## V3.2.3 – Archivdatum aus Abrechnungsmonat (Issue #20)
+
+Monatliche ELKW-Gehaltsmitteilungen enthalten häufig nur den Abrechnungsmonat. V3.2.3 erlaubt dafür eine ausdrücklich konfigurierte, eng begrenzte Ausnahme von der Regel „aus Monat und Jahr wird kein Tag erfunden". Details: [ADR 0011](adr/0011-archivdatum-aus-abrechnungsmonat.md).
+
+- **Aktivierung im privaten Datenrepository:** Datei `metadaten/datumsregeln.yaml` im selben, weiterhin read-only eingebundenen Snapshot anlegen und committen. Beispiel für `potofcoffee/privater-aktenplan`:
+
+  ```yaml
+  schema_version: 1
+  regeln:
+    - id: elkw-gehaltsabrechnung
+      dokumenttyp: Gehaltsabrechnung
+      aktenzeichen: P64.4
+      korrespondenten:
+        - Evangelische Landeskirche in Württemberg
+        - Ev. Landeskirche in Württemberg
+        - Evangelischer Oberkirchenrat
+        - Evangelischer Oberkirchenrat Zentrale Gehaltsabrechnungsstelle
+      bei_fehlendem_ausstellungsdatum: erster_tag_abrechnungsmonat
+  ```
+
+  Die Datei ist optional; ohne sie gilt weiterhin V3.2.2. Die Datei wird wie alle anderen YAML-Dateien strikt validiert: eindeutige `id`, bekannte Strategie, keine unbekannten Felder. Bei einer fehlerhaften Datei bleibt der letzte gültige Snapshot aktiv. Es werden keine Geheimnisse oder privaten Einzelakten in die Regeldatei geschrieben.
+
+- **Anwendungsgrenzen:** Die Regel greift erst nach Auflösung von Aktenzeichen, kanonischem Typ und Aussteller und nur wenn alle drei Kriterien zutreffen. Aussteller werden mit normierten vollständigen Namen oder konfigurierten Aliasen abgeglichen; eine bloße Erwähnung im Fließtext genügt nicht. Abgeleitet wird ausschließlich bei fehlendem Ausstellungsdatum und genau einem eindeutig belegten Abrechnungsmonat mit Jahr. Der Monat muss im OCR-Text in Abrechnungskontext stehen; ELStAM-, Gültigkeits-, Geburts- und technische Lieferdaten zählen nicht. Ein belegtes Ausstellungsdatum hat Vorrang; Konflikte, mehrere Monate und konkurrierende Regeln behalten das V3.2.2-Verhalten.
+- **Ergebnis:** `documentDate` und Titelpräfix erhalten denselben Monatsersten, zum Beispiel `2024-10-01` und `P64.4_20241001`. Das explizite Ausstellungsdatum in der Diagnose bleibt leer. Die erfolgreiche Ableitung allein erzeugt kein `Zuordnung prüfen`; alle anderen Prüfgründe und ACL-Regeln bleiben erhalten. Der Playground zeigt Regel-ID, Abrechnungsmonat und die Herkunft „Archivdatum aus Abrechnungsmonat". Es gibt keine zusätzlichen Modellaufrufe.
+
+### Synthetische Abnahme
+
+| Fall (synthetisch)                                                                         | Erwartung                                             |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| Gehaltsmitteilung Oktober 2024, ELStAM-Lieferdatum 06.12.2023                              | `2024-10-01`, `P64.4_20241001`                        |
+| Gehaltsmitteilungen Juni/Juli 2026 ohne Ausstellungsdatum                                  | `2026-06-01` beziehungsweise `2026-07-01`             |
+| Juli 2026, ausdrücklich ausgestellt am 25.06.2026                                          | `2026-06-25`, explizites Datum gewinnt                |
+| Rundschreiben, Lohnsteuerbescheinigung, anderer Arbeitgeber oder abweichendes Aktenzeichen | Keine Sonderregel                                     |
+| Zwei unklare Monate, fehlendes Jahr oder widersprüchliche Ausstellungsdaten                | V3.2.2: leeres Datum, datumsfreier Titel, Prüfhinweis |
+| Snapshot ohne Regeldatei                                                                   | V3.2.2-Verhalten                                      |
+
+Paperless-AI-Antwort und Playground werden gemeinsam getestet; es werden ausschließlich synthetische Daten verwendet.
+
 ## Verbleibende Einschränkungen
 
 1. Lokale simulierte Modellantworten belegen weder einen Live-Modellzugang noch die tatsächliche Klassifikationsgüte.
