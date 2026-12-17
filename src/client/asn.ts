@@ -17,8 +17,8 @@ function formular(): HTMLFormElement | null {
   return document.querySelector<HTMLFormElement>('[data-asn-form]');
 }
 
-function feld(name: Feld): HTMLInputElement | null {
-  return document.querySelector<HTMLInputElement>(`[name="${name}"]`);
+function feld(name: Feld): HTMLInputElement | HTMLSelectElement | null {
+  return document.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
 }
 
 function status(text: string): void {
@@ -35,7 +35,7 @@ function laden(): void {
     for (const [name, value] of Object.entries(gespeichert as Record<string, unknown>)) {
       if (!FELDER.includes(name as Feld) || typeof value !== 'string') continue;
       const input = feld(name as Feld);
-      if (input && !input.readOnly) input.value = value;
+      if (input && !('readOnly' in input && input.readOnly)) input.value = value;
     }
   } catch {
     // Ungültige lokale Werte werden verworfen; das Formular bleibt benutzbar.

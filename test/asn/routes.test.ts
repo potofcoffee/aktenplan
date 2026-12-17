@@ -78,6 +78,13 @@ describe('ASN-Oberfläche', () => {
     expect(authenticated.body).toContain('ASN-Etiketten');
     expect(authenticated.body).toContain('/asn.js');
     expect(authenticated.body).toContain('name="csrf"');
+    expect(authenticated.body).toContain(
+      '<select class="form-select" id="asn-modus" name="modus">',
+    );
+    expect(authenticated.body).toContain('<option value="druck"');
+    expect(authenticated.body).toContain('<option value="vorschau" selected');
+    expect(authenticated.body).toContain('<option value="kalibrierung"');
+    expect(authenticated.body).not.toContain('asn-modi');
   });
 
   it('erzeugt eine PDF-Antwort ohne Cache und mit Downloadname', async () => {
