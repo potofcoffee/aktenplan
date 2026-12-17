@@ -1,16 +1,16 @@
 # ADR 0007: Lernzentrum mit kontrollierter Git-Übernahme
 
 - Status: angenommen
-- Datum: 2026-12-16
+- Datum: 2026-12-17
 - Bezug: GitHub-Issue #8
 
 ## Kontext
 
-Vor der Klassifikation des Altbestands sollen sichere, fachlich belegte Verbesserungen aus künftigen Klassifikationen gesammelt werden. Das bestehende Paperless-AI-4.11-Vertragsformat enthält keine belastbare Herkunftsangabe, mit der ein externer Playgroundlauf von einer Produktivverarbeitung unterschieden werden kann. YAML im konfigurierten Datenrepository bleibt die alleinige Fachquelle. Der laufende Klassifikationsablauf darf höchstens zwei Modellaufrufe und denselben Paperless-Vertrag behalten.
+Vor der Klassifikation des Altbestands sollen sichere, fachlich belegte Verbesserungen aus künftigen Klassifikationen gesammelt werden. Paperless AI konfiguriert nur eine Basis-URL und ergänzt `/chat/completions` selbst. YAML im konfigurierten Datenrepository bleibt die alleinige Fachquelle. Der laufende Klassifikationsablauf darf höchstens zwei Modellaufrufe und denselben Paperless-Vertrag behalten.
 
 ## Entscheidung
 
-Der Lernsammler läuft nach erfolgreicher Klassifikation nebenläufigkeits- und restartfest in SQLite. Er speichert keine OCR-Texte oder Modellantworten. Eine getrennte, authentifizierte Route `/v1/learning/chat/completions` verwendet ein eigenes starkes Bearer-Token; der bestehende Endpunkt und der interne Playground zählen nie als produktive Belege. Ein serverseitiger HMAC über normalisierten Dokumenttext dedupliziert Wiederholungen und Importe; eine syntaktisch geprüfte Dokument-ID wird ergänzend gespeichert, wenn Paperless sie liefert. Herkunft ohne separates Quell-Token zählt nicht zur Automatik.
+Der Lernsammler läuft nach erfolgreicher Klassifikation nebenläufigkeits- und restartfest in SQLite. Er speichert keine OCR-Texte oder Modellantworten. Die normale, mit `CLASSIFIER_TOKEN` authentifizierte Route sammelt bei `CLASSIFIER_LEARNING_ENABLED=true`; ein zweiter API-Schlüssel und Sonderpfad sind nicht erforderlich. Der interne Playground und reine Verbindungsproben zählen nicht. Gültige externe Dokumentklassifikationen, auch aus einem Paperless-AI-Test oder Playground, werden bei aktivem Flag gesammelt. Ein serverseitiger HMAC über normalisierten Dokumenttext dedupliziert Wiederholungen und Importe; eine syntaktisch geprüfte Dokument-ID wird ergänzend gespeichert, wenn Paperless sie liefert.
 
 Das Lernzentrum ist serverseitig durch Passkey-Sitzung, Admin- oder explizite Bearbeiterfreigabe sowie Same-Origin-Prüfung geschützt. Es zeigt Filter, unabhängige qualifizierte Belegzahl, Konflikte, Zielpfad, Freigabekriterien, Commitstatus und Vorschau. Vorschläge lassen sich bearbeiten, öffnen, ablehnen, dauerhaft ignorieren, Konflikte auflösen sowie einzeln oder gesammelt freigeben. Automatische Einzelstichwörter können durch einen prüfenden Gegencommit zurückgenommen werden; dieser erhält fremde Änderungen und sperrt die erneute automatische Aufnahme.
 
@@ -20,13 +20,13 @@ Automatik ist separat konfiguriert und standardmäßig aus. Zulässig sind nur n
 
 ## Betrachtete Ansätze
 
-1. Einen frei konfigurierbaren Herkunftsheader am bestehenden Endpunkt verwenden. Das wäre einfach, ist aber für externe Paperless-AI-Clients nicht verlässlich und könnte Testläufe als produktiv markieren.
+1. Einen frei konfigurierbaren Herkunftsheader am bestehenden Endpunkt verwenden. Paperless AI setzt keinen solchen Header zuverlässig.
 2. Herkunft aus Nachrichtentext oder Modellantwort ableiten. Das vermischt nicht vertrauenswürdige Dokumentdaten mit Betriebsrichtlinien und ist manipulierbar.
-3. Einen getrennten authentifizierten Produktivendpunkt mit eigenem Token verwenden. Dieser Weg bleibt kompatibel zum bestehenden Vertrag und ist deterministisch; er wurde gewählt.
+3. Die bestehende authentifizierte Route bei gesetztem Lernflag sammeln lassen. Das passt zur Basis-URL-Konfiguration und wurde gewählt; externe Dokumenttests können dabei ebenfalls Vorschläge erzeugen.
 
 ## Folgen und Grenzen
 
-- Die Lernfunktion und Git-Automatik bleiben im Bestand aus; Einführung erfordert bewusste Konfiguration von HMAC-, Quell- und optionalen Schreibzugangsdaten.
+- Die Lernfunktion und Git-Automatik bleiben standardmäßig aus; Einführung erfordert bewusste Konfiguration des HMAC- und optionalen Schreibzugangs. Der bestehende `CLASSIFIER_TOKEN` bleibt der einzige Dienstschlüssel.
 - Dokumentlinks werden nicht angeboten, solange keine Paperless-Dokumentberechtigung durchsetzbar ist.
 - Der HMAC-Schlüssel ist dauerhaft zu sichern. Rotation kann die Deduplizierung bereits erfasster Dokumente unterbrechen.
 - Die Erkennung persönlicher und generischer Begriffe ist deterministisch und vorsichtig, ersetzt aber keine redaktionelle Prüfung.
@@ -35,4 +35,4 @@ Automatik ist separat konfiguriert und standardmäßig aus. Zulässig sind nur n
 
 ## Prüfkriterien
 
-`./aktenplan check` prüft Format, Lint, Typen, Tests und Build. Synthetische Tests decken Deduplizierung, Quellenklassifikation, Konflikte, Ausschluss ungeeigneter Begriffe, YAML-Erhalt, geschützte Aktionen und Sammelfreigabe ab. Der Betriebscheck muss vor Pilotbeginn die getrennten Paperless-AI-Konfigurationen, den GitHub-Webhook und die aktive Snapshotanzeige verifizieren.
+`./aktenplan check` prüft Format, Lint, Typen, Tests und Build. Synthetische Tests decken Deduplizierung, Sammlung am normalen Endpunkt mit dem bestehenden Dienstschlüssel, Konflikte, Ausschluss ungeeigneter Begriffe, YAML-Erhalt, geschützte Aktionen und Sammelfreigabe ab. Der Betriebscheck verifiziert den bestehenden Dienstschlüssel, das Lernflag, den GitHub-Webhook und die aktive Snapshotanzeige.

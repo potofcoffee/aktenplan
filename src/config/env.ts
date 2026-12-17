@@ -59,7 +59,6 @@ const envSchema = z
       .regex(/^\d+[smhd]$/u)
       .default('24h'),
     CLASSIFIER_LEARNING_HMAC_SECRET: z.string().default(''),
-    CLASSIFIER_LEARNING_SOURCE_TOKEN: z.string().default(''),
     CLASSIFIER_LEARNING_EDITORS: z.string().default(''),
     CLASSIFIER_LEARNING_WRITE_KEY_FILE: z.string().default('/run/secrets/learning_deploy_key'),
     CLASSIFIER_LEARNING_KNOWN_HOSTS_FILE: z.string().default(''),
@@ -86,13 +85,6 @@ const envSchema = z
         path: ['CLASSIFIER_LEARNING_HMAC_SECRET'],
         message:
           'Für das Lernzentrum ist ein separater CLASSIFIER_LEARNING_HMAC_SECRET mit mindestens 32 Zeichen erforderlich.',
-      });
-    if (value.CLASSIFIER_LEARNING_ENABLED && value.CLASSIFIER_LEARNING_SOURCE_TOKEN.length < 32)
-      context.addIssue({
-        code: 'custom',
-        path: ['CLASSIFIER_LEARNING_SOURCE_TOKEN'],
-        message:
-          'Für getrennte Produktiv- und Testaufrufe ist ein eigener Quell-Token mit mindestens 32 Zeichen erforderlich.',
       });
     if (value.CLASSIFIER_LEARNING_AUTO_COMMIT && value.CLASSIFIER_LEARNING_MIN_EVIDENCE < 3)
       context.addIssue({

@@ -39,7 +39,6 @@ Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Sto
 | `CLASSIFIER_LEARNING_MIN_EVIDENCE`     | Mindestzahl unabhängiger produktiver Dokumente für die Automatik              | `3`                                |
 | `CLASSIFIER_LEARNING_COMMIT_INTERVAL`  | Mindestabstand zwischen automatischen Sammelcommits                           | `24h`                              |
 | `CLASSIFIER_LEARNING_HMAC_SECRET`      | separates dauerhaftes Geheimnis zur Dokument-Deduplizierung                   | leer                               |
-| `CLASSIFIER_LEARNING_SOURCE_TOKEN`     | separates Token zur Kennzeichnung produktiver Paperless-Aufrufe               | leer                               |
 | `CLASSIFIER_LEARNING_EDITORS`          | kommagetrennte Nutzer-IDs mit Schreibrecht zusätzlich zu Admins               | leer                               |
 | `CLASSIFIER_LEARNING_WRITE_KEY_FILE`   | eigener Deploy Key mit Schreibrecht nur für das Datenrepository               | `/run/secrets/learning_deploy_key` |
 | `CLASSIFIER_LEARNING_KNOWN_HOSTS_FILE` | verifizierte GitHub-Host-Schlüssel für den Schreibzugang                      | `/run/secrets/known_hosts`         |
@@ -56,7 +55,7 @@ Details zu Einrichtung, Rotation, Tests und Grenzen des optionalen Paperless-AI-
 
 ## Lernzentrum (Issue #8)
 
-Das Lernzentrum ist standardmäßig deaktiviert. Für einen isolierten Pilotbetrieb müssen der Klassifikator, ein separater HMAC-Schlüssel (mindestens 32 Zeichen) und ein separater Produktiv-Quell-Token (mindestens 32 Zeichen) konfiguriert werden. Produktive Paperless-Aufrufe verwenden ausschließlich den Endpunkt `/v1/learning/chat/completions` mit dem Quell-Token als Bearer-Token. Der reguläre Endpunkt `/v1/chat/completions` bleibt für Playground- und Testkonfigurationen reserviert; dessen Aufrufe zählen nie als produktive Belege. Beide Endpunkte liefern denselben Paperless-AI-Vertrag. Der interne Playground speichert keine Belege.
+Das Lernzentrum ist standardmäßig deaktiviert. Bei Aktivierung sammelt der normale Paperless-AI-Endpunkt `/v1/chat/completions` mit dem bestehenden `CLASSIFIER_TOKEN`; ein zweiter Pfad oder API-Schlüssel ist nicht erforderlich. Paperless AI ergänzt `chat/completions` selbst an die Basis-URL. Daher bleibt dort `https://aktenplan.christoph-fischer.de/v1` als Basis-URL eingetragen und es wird der vorhandene Klassifikator-Dienstschlüssel verwendet.
 
 ```dotenv
 CLASSIFIER_LEARNING_ENABLED=true
@@ -64,12 +63,11 @@ CLASSIFIER_LEARNING_AUTO_COMMIT=false
 CLASSIFIER_LEARNING_MIN_EVIDENCE=3
 CLASSIFIER_LEARNING_COMMIT_INTERVAL=24h
 CLASSIFIER_LEARNING_HMAC_SECRET=<separates zufälliges Geheimnis mit mindestens 32 Zeichen>
-CLASSIFIER_LEARNING_SOURCE_TOKEN=<separates starkes Bearer-Token für den Produktiv-Endpunkt>
 ```
 
 Im ersten Schritt bleibt `CLASSIFIER_LEARNING_AUTO_COMMIT=false`. Admins sehen Vorschläge unter `/lernzentrum`; weitere Bearbeiter können mit ihren internen Nutzer-IDs in `CLASSIFIER_LEARNING_EDITORS` eingetragen werden. Die App speichert weder OCR noch Modellantworten, sondern nur geprüfte Begriffe, Ziel-AZ, Snapshot-SHA, Herkunftskategorien und einen HMAC-Deduplizierungsschlüssel. Passende produktive Quell-IDs werden zusätzlich gespeichert; Dokumentlinks werden mangels durchsetzbarer Paperless-Dokumentberechtigung nicht angezeigt.
 
-Die Paperless-AI-Instanz für Tests muss den normalen Endpunkt und das normale Dienst-Token verwenden. Nur die produktive Paperless-AI-Instanz erhält den Quell-Token und den `/v1/learning/chat/completions`-Endpunkt. Bei nicht vertrauenswürdigem oder fehlendem Token bleiben Vorschläge sichtbar, zählen aber nicht als produktive Belege. `GET /v1/models` akzeptiert beide konfigurierten Token, damit Paperless-AI-Verbindungstests funktionieren; dessen reine Modellabfrage erzeugt keinen Beleg.
+Jede gültige Dokumentklassifikation, die Paperless AI über diesen Endpunkt sendet, kann bei aktiviertem Lernzentrum Vorschläge und Belege erzeugen. Das umfasst auch externe Paperless-AI-Test- oder Playgroundläufe mit einem Dokument. Der reine Verbindungstest `Reply with "OK"`, `GET /v1/models` und der interne Aktenplan-Playground erzeugen keine dauerhaften Belege. Für externe Tests, die keine Vorschläge erzeugen sollen, muss das Lernflag vorübergehend deaktiviert werden.
 
 Ein leerer Schreibschlüssel lässt weiterhin Vorschau und Vorschlagssammlung zu. Für manuelle Freigaben ist ein eigener, minimal berechtigter SSH-Deploy-Key für `potofcoffee/privater-aktenplan` erforderlich. Er darf ausschließlich dort Schreibzugriff erhalten und wird als `secrets/learning_deploy_key` mit Modus `0640` und passender `AKTENPLAN_SECRET_GID` bereitgestellt. Der bestehende Leseschlüssel bleibt schreibgeschützt. GitHub-Host-Schlüssel werden nicht zur Laufzeit ermittelt.
 

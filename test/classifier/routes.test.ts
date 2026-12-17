@@ -5,6 +5,7 @@ import { loadSnapshot } from '../../src/data/loader.js';
 import { createPlanService, type PlanService } from '../../src/data/index.js';
 import { registerClassifierRoutes } from '../../src/classifier/routes.js';
 import type { AppConfig } from '../../src/config/env.js';
+import * as learningCollector from '../../src/learning/collector.js';
 import { paperlessAi411Schema } from '../fixtures/classifier/paperless-ai-v4.11-schema.js';
 
 const token = 'synthetic-classifier-token-with-32-characters';
@@ -14,6 +15,7 @@ beforeAll(async () => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const appConfig = (enabled: boolean, overrides: Record<string, unknown> = {}): AppConfig =>
@@ -170,44 +172,39 @@ describe('OpenAI-kompatible Klassifikationsrouten', () => {
     await app.close();
   });
 
-  it('trennt das Produktivtoken vom normalen Klassifikationsendpunkt', async () => {
-    const sourceToken = 'synthetic-learning-source-token-with-32-chars';
+  it('lernt mit demselben Dienstschlüssel auf der normalen Route und entfernt den Sonderpfad', async () => {
     stubMistral();
+    const collect = vi.spyOn(learningCollector, 'collectLearning').mockImplementation(() => {});
     const app = Fastify({ logger: false });
     registerClassifierRoutes(
       app,
       appConfig(true, {
-        CLASSIFIER_LEARNING_SOURCE_TOKEN: sourceToken,
+        CLASSIFIER_LEARNING_ENABLED: true,
+        CLASSIFIER_LEARNING_HMAC_SECRET: 'synthetic-learning-hmac-secret-with-32-chars',
       }),
       () => plan,
+      {} as Parameters<typeof registerClassifierRoutes>[3],
     );
-    const testTokenAtProductiveRoute = await app.inject({
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      headers: authorization(),
+      payload: chatBody,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(collect).toHaveBeenCalledOnce();
+    expect(collect.mock.calls[0]?.[1].CLASSIFIER_LEARNING_ENABLED).toBe(true);
+
+    const oldLearningRoute = await app.inject({
       method: 'POST',
       url: '/v1/learning/chat/completions',
       headers: authorization(),
       payload: chatBody,
     });
-    expect(testTokenAtProductiveRoute.statusCode).toBe(401);
-    const productTokenAtTestRoute = await app.inject({
-      method: 'POST',
-      url: '/v1/chat/completions',
-      headers: authorization(sourceToken),
-      payload: chatBody,
-    });
-    expect(productTokenAtTestRoute.statusCode).toBe(401);
-    const modelList = await app.inject({ url: '/v1/models', headers: authorization(sourceToken) });
-    expect(modelList.statusCode).toBe(200);
-    const connectionTest = await app.inject({
-      method: 'POST',
-      url: '/v1/learning/chat/completions',
-      headers: authorization(sourceToken),
-      payload: {
-        model: 'aktenplan-classifier',
-        max_tokens: 16,
-        messages: [{ role: 'user', content: 'Reply with "OK".' }],
-      },
-    });
-    expect(connectionTest.statusCode).toBe(200);
+    expect(oldLearningRoute.statusCode).toBe(404);
+    expect(collect).toHaveBeenCalledOnce();
     await app.close();
   });
 

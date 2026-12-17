@@ -1,4 +1,3 @@
-import { timingSafeEqual } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
@@ -8,13 +7,6 @@ import { documentFingerprints, learningSecret } from './normalize.js';
 import { buildLearningProposals } from './proposals.js';
 import { LearningStore } from './store.js';
 import type { LearningOrigin } from './types.js';
-
-function safeEqual(value: string | undefined, expected: string): boolean {
-  if (!value || !expected) return false;
-  const actual = Buffer.from(value);
-  const wanted = Buffer.from(expected);
-  return actual.length === wanted.length && timingSafeEqual(actual, wanted);
-}
 
 function repositoryId(config: AppConfig): string {
   return (config.AKTENPLAN_REPOSITORY_ID || config.AKTENPLAN_REPOSITORY).toLocaleLowerCase('en');
@@ -31,25 +23,17 @@ export function collectLearning(
   input: PaperlessDocumentInput,
   result: Parameters<typeof buildLearningProposals>[0]['result'],
   trace: Parameters<typeof buildLearningProposals>[0]['trace'],
-  headers: {
-    readonly source?: string | undefined;
-    readonly documentId?: string | undefined;
-  },
+  metadata: { readonly documentId?: string | undefined },
 ): void {
   if (!config.CLASSIFIER_LEARNING_ENABLED) return;
   const repoId = repositoryId(config);
   if (!repoId) return;
   try {
-    const origin: LearningOrigin = safeEqual(
-      headers.source,
-      config.CLASSIFIER_LEARNING_SOURCE_TOKEN,
-    )
-      ? 'produktiv'
-      : 'unbekannt';
+    const origin: LearningOrigin = 'produktiv';
     const secret = learningSecret(config.CLASSIFIER_LEARNING_HMAC_SECRET);
     const sourceId =
-      headers.documentId && /^[A-Za-z0-9._:-]{1,120}$/u.test(headers.documentId)
-        ? headers.documentId
+      metadata.documentId && /^[A-Za-z0-9._:-]{1,120}$/u.test(metadata.documentId)
+        ? metadata.documentId
         : null;
     const fingerprints = documentFingerprints(input.content, sourceId, secret);
     const store = new LearningStore(database, repoId);

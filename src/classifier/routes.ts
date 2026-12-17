@@ -162,10 +162,7 @@ export function registerClassifierRoutes(
     '/v1/models',
     { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      if (
-        !authorized(request.headers.authorization, config.CLASSIFIER_TOKEN) &&
-        !authorized(request.headers.authorization, config.CLASSIFIER_LEARNING_SOURCE_TOKEN)
-      )
+      if (!authorized(request.headers.authorization, config.CLASSIFIER_TOKEN))
         return reply
           .code(401)
           .header('WWW-Authenticate', 'Bearer')
@@ -185,11 +182,7 @@ export function registerClassifierRoutes(
     request: FastifyRequest<{ Body: ChatRequest }>,
     reply: FastifyReply,
   ): Promise<FastifyReply> => {
-    const learningEndpoint = request.routeOptions.url === '/v1/learning/chat/completions';
-    const expectedToken = learningEndpoint
-      ? config.CLASSIFIER_LEARNING_SOURCE_TOKEN
-      : config.CLASSIFIER_TOKEN;
-    if (!authorized(request.headers.authorization, expectedToken))
+    if (!authorized(request.headers.authorization, config.CLASSIFIER_TOKEN))
       return reply
         .code(401)
         .header('WWW-Authenticate', 'Bearer')
@@ -306,7 +299,7 @@ export function registerClassifierRoutes(
         controller.signal,
         trace,
       );
-      if (database)
+      if (database && config.CLASSIFIER_LEARNING_ENABLED)
         collectLearning(
           // Learning storage is deliberately best effort and isolated from the response.
           database,
@@ -316,7 +309,6 @@ export function registerClassifierRoutes(
           result,
           trace,
           {
-            source: learningEndpoint ? config.CLASSIFIER_LEARNING_SOURCE_TOKEN : undefined,
             documentId:
               typeof request.headers['x-paperless-document-id'] === 'string'
                 ? request.headers['x-paperless-document-id']
@@ -411,7 +403,6 @@ export function registerClassifierRoutes(
     }
   };
   app.post<{ Body: ChatRequest }>('/v1/chat/completions', chatOptions, handleChat);
-  app.post<{ Body: ChatRequest }>('/v1/learning/chat/completions', chatOptions, handleChat);
 }
 
 function completion(
