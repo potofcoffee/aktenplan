@@ -6,15 +6,27 @@ export interface OriginHeaders {
   readonly 'sec-fetch-site'?: string | undefined;
 }
 
-/** Prüft Origin direkt; Browserformular-POSTs ohne Origin benötigen einen gleichursprünglichen Referer. */
-export function isSameOrigin(headers: OriginHeaders, expectedOrigin: string): boolean {
-  if (headers.origin !== undefined) return headers.origin === expectedOrigin;
-  if (headers.referer === undefined) return headers['sec-fetch-site'] === 'same-origin';
+/** Normalisiert eine URL auf Scheme, Host und Port; ungültige Werte ergeben null. */
+function normalizedOrigin(value: string): string | null {
   try {
-    return new URL(headers.referer).origin === new URL(expectedOrigin).origin;
+    return new URL(value).origin;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * Prüft die Herkunft über Scheme, Host und Port. APP_URL darf dabei einen
+ * abschließenden Schrägstrich, einen Pfad oder einen Default-Port enthalten;
+ * der Browser-Origin enthält ausschließlich Scheme, Host und Port.
+ * Browserformular-POSTs ohne Origin benötigen einen gleichursprünglichen Referer.
+ */
+export function isSameOrigin(headers: OriginHeaders, expectedOrigin: string): boolean {
+  const expected = normalizedOrigin(expectedOrigin);
+  if (expected === null) return false;
+  if (headers.origin !== undefined) return normalizedOrigin(headers.origin) === expected;
+  if (headers.referer === undefined) return headers['sec-fetch-site'] === 'same-origin';
+  return normalizedOrigin(headers.referer) === expected;
 }
 
 export function createInteractionCsrfToken(uid: string, userId: string, secret: string): string {

@@ -43,6 +43,8 @@ Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Sto
 | `CLASSIFIER_LEARNING_WRITE_KEY_FILE`   | eigener Deploy Key mit Schreibrecht nur für das Datenrepository               | `/run/secrets/learning_deploy_key` |
 | `CLASSIFIER_LEARNING_KNOWN_HOSTS_FILE` | verifizierte GitHub-Host-Schlüssel für den Schreibzugang                      | `/run/secrets/known_hosts`         |
 
+`APP_URL` bezeichnet die öffentliche Adresse, unter der Browser die Anwendung aufrufen. Für die Same-Origin-Prüfung der Formulare werden `APP_URL` und der `Origin`-Header auf Scheme, Host und Port normalisiert; ein abschließender Schrägstrich, ein Pfad oder ein expliziter Default-Port ist daher unschädlich. Scheme, Hostname oder Port müssen jedoch mit der Browseradresse übereinstimmen, sonst weist die Anwendung Formularaktionen ab.
+
 `CLASSIFIER_PERSONS` enthält ausschließlich die geschützten Identitäten der Anwendung, zum Beispiel `{"id":"christoph","tag":"Person-Christoph","display":"Fischer, Christoph","names":["Christoph Fischer"],"aclTag":"ACL-Christoph"}`. Namensvarianten ohne Akzente, Doppelnamen und OCR-Schreibweisen gehören in `names`; Benutzer- und Gruppenrechte werden daraus nicht abgeleitet. `ACL-Freigabe` wird vom Klassifikator nie gesetzt. Die Identitäten gehören nicht in das Datenrepository.
 
 Der private Deploy Key muss für die Anwendungs-UID `999` lesbar sein. Bei lokalen Bind-Mounts stellt Compose dies über die ergänzende Gruppe `AKTENPLAN_SECRET_GID` her; setze sie auf die Hostgruppe, der die Secret-Datei gehört, und verwende für den privaten Schlüssel Gruppen-Leserecht (`0640`). Der öffentliche `known_hosts`-Inhalt darf `0644` haben.

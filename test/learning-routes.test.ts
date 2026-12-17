@@ -100,6 +100,88 @@ describe('Lernzentrum: geschützte Sammelfreigabe', () => {
     }
   });
 
+  it('akzeptiert Browserformulare auch bei APP_URL mit abschließendem Schrägstrich', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'aktenplan-learning-origin-'));
+    directories.push(directory);
+    const database = await openDatabase(directory);
+    const app = Fastify({ logger: false });
+    const now = new Date().toISOString();
+    const token = 'c'.repeat(43);
+    database
+      .prepare('INSERT INTO users(id, display_name, is_admin, created_at) VALUES (?, ?, 1, ?)')
+      .run('editor', 'Fachredaktion', now);
+    database
+      .prepare('INSERT INTO sessions(id_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+      .run(
+        createHash('sha256').update(token).digest('hex'),
+        'editor',
+        new Date(Date.now() + 60_000).toISOString(),
+        now,
+      );
+    const config = {
+      NODE_ENV: 'test',
+      APP_URL: 'https://aktenplan.example/',
+      CLASSIFIER_LEARNING_ENABLED: true,
+      CLASSIFIER_LEARNING_EDITORS: '',
+      AKTENPLAN_REPOSITORY_ID: 'synthetic/repository',
+      AKTENPLAN_REPOSITORY: '',
+    } as AppConfig;
+    try {
+      await app.register(cookie);
+      await app.register(formbody);
+      registerLearningRoutes(app, database, config, () => null);
+      await app.ready();
+      const store = new LearningStore(database, 'synthetic/repository');
+      const id = store.recordProposals([
+        {
+          kind: 'stichwort',
+          term: 'stromtarif',
+          normalized: 'stromtarif',
+          targetCode: 'P31',
+          parentCode: null,
+          sources: ['synthetic'],
+          rationale: 'Im Dokument belegt.',
+          byModel: false,
+          inDocument: true,
+          independent: true,
+        },
+      ])[0]!;
+      const response = await app.inject({
+        method: 'POST',
+        url: '/lernzentrum/aktion',
+        headers: {
+          origin: 'https://aktenplan.example',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        cookies: { aktenplan_session: token },
+        payload: new URLSearchParams([
+          ['id', id],
+          ['aktion', 'ablehnen'],
+        ]).toString(),
+      });
+      expect(response.statusCode).toBe(303);
+      expect(store.get(id)?.status).toBe('abgelehnt');
+      const crossSite = await app.inject({
+        method: 'POST',
+        url: '/lernzentrum/aktion',
+        headers: {
+          origin: 'https://angreifer.example',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        cookies: { aktenplan_session: token },
+        payload: new URLSearchParams([
+          ['id', id],
+          ['aktion', 'wiedereroeffnen'],
+        ]).toString(),
+      });
+      expect(crossSite.statusCode).toBe(403);
+      expect(store.get(id)?.status).toBe('abgelehnt');
+    } finally {
+      await app.close();
+      database.close();
+    }
+  });
+
   it('verweigert anonyme Sammelaktionen', async () => {
     const directory = await mkdtemp(path.join(tmpdir(), 'aktenplan-learning-auth-'));
     directories.push(directory);

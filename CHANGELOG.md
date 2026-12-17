@@ -4,6 +4,7 @@ Alle relevanten Änderungen werden hier auf Deutsch dokumentiert.
 
 ## Unveröffentlicht
 
+- Same-Origin-Prüfung korrigiert: `APP_URL` wird jetzt wie der Browser-`Origin` auf Scheme, Host und Port normalisiert. Ein abschließender Schrägstrich, ein Pfad oder ein expliziter Default-Port in `APP_URL` lässt die Formularbuttons des Lernzentrums nicht mehr mit „Ungültige Herkunft der Anfrage" scheitern. Fremde Origins, `null` und mehrere Origin-Werte bleiben abgewiesen; neue Regressionstests für Origin und Lernzentrum-Routen.
 - Oberfläche überarbeitet: Alle angemeldeten Ansichten nutzen jetzt ein gemeinsames Layout mit linker Sidebar, seitenbezogenen Aktionen in der Topbar und Benutzermenü oben rechts. Das Lernzentrum steht dort projektabhängig bereit und fehlt nicht mehr in der Navigation; der Klassifikations-Playground und KI-Exporte sind ebenfalls verlinkt. Der Dark-Mode-Umschalter wurde entfernt. Anmeldung, Einladung und Freigabe verwenden eine reduzierte Hülle; Druckstylesheet und Print-Ausblendung sind an das neue Layout angepasst. Neue Layout-Tests und aktualisierte Benutzungsdokumentation.
 
 - Paperless-AI-Lernzentrum korrigiert: Die Paperless-AI-Basis-URL ergänzt `/chat/completions` selbst, daher lernt bei `CLASSIFIER_LEARNING_ENABLED=true` die normale Route mit dem vorhandenen `CLASSIFIER_TOKEN`. Separaten Lernpfad und Quell-Token entfernt. Gültige externe Dokumenttests können dabei ebenfalls Vorschläge erzeugen; reine Verbindungstests und der interne Playground bleiben ohne Speicherung.

@@ -32,6 +32,28 @@ describe('Same-Origin-Schutz', () => {
     expect(isSameOrigin({ 'sec-fetch-site': 'cross-site' }, expectedOrigin)).toBe(false);
     expect(isSameOrigin({ referer: 'ungültig' }, expectedOrigin)).toBe(false);
   });
+
+  it('normalisiert APP_URL mit Schrägstrich, Pfad oder Default-Port', () => {
+    expect(isSameOrigin({ origin: expectedOrigin }, `${expectedOrigin}/`)).toBe(true);
+    expect(isSameOrigin({ origin: expectedOrigin }, `${expectedOrigin}/app`)).toBe(true);
+    expect(isSameOrigin({ origin: 'https://aktenplan.test' }, 'https://aktenplan.test:443')).toBe(
+      true,
+    );
+    expect(isSameOrigin({ origin: expectedOrigin }, 'https://AKTENPLAN.TEST:8443')).toBe(true);
+  });
+
+  it('normalisiert den Origin-Header und lehnt mehrere oder null-Origins ab', () => {
+    expect(isSameOrigin({ origin: 'https://AKTENPLAN.TEST:8443' }, expectedOrigin)).toBe(true);
+    expect(isSameOrigin({ origin: 'null' }, expectedOrigin)).toBe(false);
+    expect(
+      isSameOrigin({ origin: `${expectedOrigin}, https://fremd.example` }, expectedOrigin),
+    ).toBe(false);
+  });
+
+  it('lehnt eine ungültig konfigurierte erwartete Origin ab', () => {
+    expect(isSameOrigin({ origin: expectedOrigin }, 'ungültig')).toBe(false);
+    expect(isSameOrigin({ 'sec-fetch-site': 'same-origin' }, 'ungültig')).toBe(false);
+  });
 });
 
 describe('OAuth-Interaktionsschutz', () => {
