@@ -229,7 +229,11 @@ export class LearningStore {
       params.push(`%${filters.az}%`, `%${filters.az}%`);
     }
     const rows = this.database
-      .prepare(`${SELECT} WHERE ${clauses.join(' AND ')} ORDER BY s.created_at DESC, s.id`)
+      .prepare(
+        `${SELECT} WHERE ${clauses.join(' AND ')}
+         ORDER BY CASE WHEN s.status IN ('offen', 'konflikt') THEN 0 ELSE 1 END,
+                  s.created_at DESC, s.id`,
+      )
       .all(...params) as SuggestionRecord[];
     const mapped = rows.map(mapRow);
     if (filters.haeufigkeit === '3+') return mapped.filter((row) => row.qualifiedObservations >= 3);

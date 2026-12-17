@@ -10,7 +10,7 @@ import {
   normalizeTerm,
 } from '../src/learning/normalize.js';
 import { LearningStore } from '../src/learning/store.js';
-import type { Observation } from '../src/learning/types.js';
+import type { LearningProposal, Observation } from '../src/learning/types.js';
 import { automaticKeywordChanges } from '../src/learning/publisher.js';
 import { buildLearningProposals } from '../src/learning/proposals.js';
 import type { PlanSnapshot } from '../src/data/types.js';
@@ -228,6 +228,46 @@ describe('Lernzentrum: Belege', () => {
       ).toBe(false);
       expect(store.get(id!)?.observations).toBe(1);
       expect(store.get(id!)?.qualifiedObservations).toBe(1);
+    } finally {
+      database.close();
+    }
+  });
+});
+
+describe('Lernzentrum: Listenreihenfolge', () => {
+  it('zeigt offene Vorschläge vor entschiedenen und innerhalb der Gruppen die neuesten zuerst', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'aktenplan-learning-order-'));
+    directories.push(directory);
+    const database = await openDatabase(directory);
+    try {
+      const store = new LearningStore(database, 'synthetic/repository');
+      const make = (term: string): LearningProposal => ({
+        kind: 'stichwort',
+        term,
+        normalized: term,
+        targetCode: 'P31',
+        parentCode: null,
+        sources: ['synthetic'],
+        rationale: 'Im Dokument belegt.',
+        byModel: false,
+        inDocument: true,
+        independent: true,
+      });
+      const [oldOpen] = store.recordProposals([make('alter-offener')]);
+      const [decided] = store.recordProposals([make('entschieden')]);
+      store.recordProposals([make('neuer-offener')]);
+      const [conflict] = store.recordProposals([make('konflikt')]);
+      database
+        .prepare('UPDATE learning_suggestions SET created_at=? WHERE id=?')
+        .run('2020-01-01T00:00:00.000Z', oldOpen!);
+      database
+        .prepare('UPDATE learning_suggestions SET status=?, created_at=? WHERE id=?')
+        .run('angenommen', '2030-01-01T00:00:00.000Z', decided!);
+      database
+        .prepare('UPDATE learning_suggestions SET status=?, created_at=? WHERE id=?')
+        .run('konflikt', '2021-01-01T00:00:00.000Z', conflict!);
+      const terms = store.list().map((row) => row.termLabel);
+      expect(terms).toEqual(['neuer-offener', 'konflikt', 'alter-offener', 'entschieden']);
     } finally {
       database.close();
     }

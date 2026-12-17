@@ -262,6 +262,20 @@ describe('Lernzentrum: geschützte Sammelfreigabe', () => {
         payload: { ids: [id], csrf: 'falsch' },
       });
       expect(invalid.statusCode).toBe(403);
+      const ajax = await app.inject({
+        method: 'POST',
+        url: '/lernzentrum/aktion',
+        headers: { accept: 'application/json' },
+        cookies: { aktenplan_session: token },
+        payload: { id, aktion: 'wiedereroeffnen', csrf },
+      });
+      expect(ajax.statusCode).toBe(200);
+      expect(ajax.json()).toEqual({ ok: true, id, aktion: 'wiedereroeffnen' });
+      expect(ajax.headers['location']).toBeUndefined();
+      expect(store.get(id)?.status).toBe('offen');
+      expect(page.body).toContain('data-learning-list');
+      expect(page.body).toContain('data-learning-status');
+      expect(page.body).toContain('data-stat="beobachtungen"');
     } finally {
       await app.close();
       database.close();

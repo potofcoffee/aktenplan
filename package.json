@@ -7,7 +7,7 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "build": "mkdir -p public && cp node_modules/bootstrap/dist/css/bootstrap.min.css public/bootstrap.min.css && esbuild src/client/passkey.ts --bundle --platform=browser --target=es2022 --outfile=public/passkey.js && esbuild src/client/classifier-playground.ts --bundle --platform=browser --target=es2022 --outfile=public/classifier-playground.js && tsc -p tsconfig.json",
+    "build": "mkdir -p public && cp node_modules/bootstrap/dist/css/bootstrap.min.css public/bootstrap.min.css && esbuild src/client/passkey.ts --bundle --platform=browser --target=es2022 --outfile=public/passkey.js && esbuild src/client/classifier-playground.ts --bundle --platform=browser --target=es2022 --outfile=public/classifier-playground.js && esbuild src/client/learning.ts --bundle --platform=browser --target=es2022 --outfile=public/learning.js && tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "dev": "tsx watch src/server.ts",
     "test": "vitest run",

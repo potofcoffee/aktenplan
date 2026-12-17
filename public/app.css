@@ -317,6 +317,11 @@ body {
   margin-bottom: 1.25rem;
 }
 
+.app-learning-status {
+  margin-bottom: 0.5rem;
+  min-height: 1.5rem;
+}
+
 .app-learning-summary {
   align-items: center;
   cursor: pointer;
