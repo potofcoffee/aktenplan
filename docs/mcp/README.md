@@ -16,7 +16,9 @@ OAuth verwendet Authorization Code mit PKCE (`S256`) und den Scope `aktenplan.re
 - `suggest_aktenzeichen`: Vorschläge ausschließlich aus dem aktiven Datenbestand.
 - `get_aktenplan_info`: Datenstand, Commit und Umfang.
 
-Bei aktivierter Ablage-Orchestrierung (`ABLAGE_ENABLED=true`) kommen drei ebenfalls lesende Werkzeuge hinzu: `liste_auftraege` (Statusübersicht), `auftrag_details` (Auftrag und geplante Aktionen) und `auftrag_protokoll` (Audit-Log). Sie geben keine Inhalte, Namen oder Zugangsdaten zurück. Aufträge lassen sich ausschließlich über die passkey-geschützte Oberfläche `/auftraege` verändern; schreibende MCP-Werkzeuge sind bewusst zurückgestellt.
+Bei aktivierter Ablage-Orchestrierung (`ABLAGE_ENABLED=true`) kommen drei ebenfalls lesende Werkzeuge hinzu: `liste_auftraege` (Statusübersicht), `auftrag_details` (Auftrag, Fortschritt, Kosten und geplante Aktionen) und `auftrag_protokoll` (Audit-Log). Sie geben keine Inhalte, Namen oder Zugangsdaten zurück.
+
+Bei zusätzlicher Aktivierung von `ABLAGE_MCP_SCHREIBEN=true` steht der zweite Endpunkt `/mcp/verwaltung` mit dem eigenen Scope `aktenplan.verwalten` bereit. Er bietet `auftrag_anlegen`, `auftrag_pausieren`, `auftrag_fortsetzen` und `auftrag_abbrechen`. Der Scope muss ausdrücklich erteilt werden; ein Token mit nur `aktenplan.read` erhält keinen Zugriff auf den Schreibendpunkt. Auch dort ist der Trockenlauf voreingestellt und eine Freigabe für Zielsystemänderungen setzt Administratorrecht voraus. Die Identität stammt aus dem OAuth-Token, nicht aus Werkzeugparametern.
 
 Die Werkzeuge lesen denselben atomar aktivierten Snapshot wie die Weboberfläche und Exporte. Es gibt keinen anonymen MCP-Zugriff.
 

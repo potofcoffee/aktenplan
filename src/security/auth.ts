@@ -16,6 +16,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../config/env.js';
 import type Provider from 'oidc-provider';
+import { MCP_RESOURCE_SCOPES } from './oauth-provider.js';
 import { createInteractionCsrfToken, isSameOrigin, verifyInteractionCsrfToken } from './origin.js';
 import { renderAuthLayout, renderLayout } from '../ui/layout.js';
 
@@ -702,21 +703,36 @@ export function registerOAuthInteractionRoutes(
       if (!grant) return reply.code(400).send('OAuth-Freigabe konnte nicht geladen werden.');
       if (missingOidcScopes.length > 0) grant.addOIDCScope(missingOidcScopes.join(' '));
       if (missingOidcClaims.length > 0) grant.addOIDCClaims(missingOidcClaims);
+      const grantedScopes = new Set<string>();
       for (const [requestedResource, rawScopes] of Object.entries(missingResources)) {
         if (
           requestedResource !== selectedResource ||
           !Array.isArray(rawScopes) ||
-          rawScopes.some((scope: unknown) => scope !== 'aktenplan.read')
+          rawScopes.some(
+            (scope: unknown) =>
+              typeof scope !== 'string' ||
+              !MCP_RESOURCE_SCOPES.includes(scope as (typeof MCP_RESOURCE_SCOPES)[number]),
+          )
         )
           return reply.code(400).send('Ungültiger Umfang der OAuth-Freigabe.');
         grant.addResourceScope(requestedResource, rawScopes as string[]);
+        for (const scope of rawScopes as string[]) grantedScopes.add(scope);
       }
       const grantId = await grant.save();
+      const existingScopes = database
+        .prepare('SELECT scopes FROM oauth_grants WHERE id=? AND user_id=?')
+        .get(grantId, user.id) as { scopes: string } | undefined;
+      const persistedScopes = [
+        ...new Set([
+          ...(existingScopes?.scopes.split(/\s+/u).filter(Boolean) ?? []),
+          ...grantedScopes,
+        ]),
+      ].join(' ');
       database
         .prepare(
           'INSERT OR REPLACE INTO oauth_grants(id, user_id, client_id, scopes, resource, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL)',
         )
-        .run(grantId, user.id, clientId, 'aktenplan.read', selectedResource, now());
+        .run(grantId, user.id, clientId, persistedScopes, selectedResource, now());
       reply.hijack();
       await provider.interactionFinished(
         request.raw,

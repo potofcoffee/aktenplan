@@ -79,6 +79,8 @@ export interface ClassificationProposal {
   readonly snapshotCommit: string | null;
   readonly reason: string | null;
   readonly errorCode: string | null;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
 }
 
 export type FilingAction =
@@ -92,7 +94,36 @@ export type FilingAction =
       readonly type: 'file.file';
       readonly path: readonly string[];
       readonly objectId: string;
+    }
+  | {
+      readonly type: 'gmail.label';
+      readonly messageId: string;
+      readonly labelNames: readonly string[];
+    }
+  | {
+      readonly type: 'imap.move';
+      readonly objectId: string;
+      readonly path: readonly string[];
+      readonly uidvalidity: string | null;
+    }
+  | {
+      readonly type: 'paperless.import';
+      readonly objectId: string;
+      readonly attachmentId: string;
+      readonly hash: string;
+      readonly code: string;
+      readonly path: readonly string[];
     };
+
+export interface Attachment {
+  readonly name: string;
+  readonly bytes: Uint8Array;
+  readonly mimeType: string;
+}
+
+export interface AttachmentProvider {
+  fetch(reference: SourceReference, attachmentId: string): Promise<Attachment | null>;
+}
 
 export interface ActionPlan {
   readonly actions: readonly FilingAction[];
@@ -125,6 +156,10 @@ export interface Job {
   readonly lastError: string | null;
   readonly classificationCode: string | null;
   readonly reviewReason: string | null;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly costEuro: number;
+  readonly progress: string;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly finishedAt: string | null;

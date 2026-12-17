@@ -13,10 +13,13 @@ import {
   TargetRegistry,
 } from './adapters.js';
 import { classifyInformationObject } from './classification.js';
+import { GmailOAuth, GmailQuelle, GmailZiel, type GmailConfig } from './gmail.js';
+import { ImapQuelle, ImapZiel, type ImapConfig } from './imap.js';
+import { PaperlessZiel } from './paperless.js';
 import { registerOrchestrationRoutes } from './routes.js';
-import { recoverOrchestrationJobs } from './store.js';
+import { hasHash, markHash, recoverOrchestrationJobs } from './store.js';
 import type { InformationObject } from './types.js';
-import { tick, type JobResult, type WorkerDependencies } from './worker.js';
+import { enqueueFromSources, tick, type JobResult, type WorkerDependencies } from './worker.js';
 
 export interface Orchestration {
   readonly manualSource: ManuelleQuelle;
@@ -25,6 +28,8 @@ export interface Orchestration {
   registerRoutes(app: FastifyInstance): void;
   recover(): number;
   tick(maxJobs?: number): Promise<JobResult[]>;
+  enqueue(): Promise<number>;
+  readonly gmailOAuth: GmailOAuth | null;
   classify(
     object: InformationObject,
     signal: AbortSignal,
@@ -81,37 +86,107 @@ export function createOrchestration(
   const sources = new SourceRegistry();
   sources.register('manuell', manualSource);
   if (config.ABLAGE_DATEI_QUELLE)
-    sources.register('datei', new DateiQuelle(config.ABLAGE_DATEI_QUELLE));
+    sources.register(
+      'datei',
+      new DateiQuelle(
+        config.ABLAGE_DATEI_QUELLE,
+        config.ABLAGE_DATEI_QUEUELLKENNUNG,
+        config.ABLAGE_PDF_TEXT,
+      ),
+    );
+  const gmailConfig: GmailConfig = {
+    clientId: config.ABLAGE_GMAIL_CLIENT_ID,
+    clientSecret: config.ABLAGE_GMAIL_CLIENT_SECRET,
+    redirectUri: config.ABLAGE_GMAIL_REDIRECT_URI,
+    sourceId: config.ABLAGE_GMAIL_QUELLEKENNUNG,
+    labels: config.ABLAGE_GMAIL_LABELS.split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
+    statusLabels: config.ABLAGE_PAPERLESS_STATUS_LABELS.split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
+    archivedOnly: config.ABLAGE_GMAIL_MODUS === 'archiviert',
+  };
   const targets = new TargetRegistry();
+  const gmailOAuth =
+    gmailConfig.clientId && config.ABLAGE_CREDENTIAL_SECRET
+      ? new GmailOAuth(database, config.ABLAGE_CREDENTIAL_SECRET, gmailConfig)
+      : null;
+  if (gmailOAuth) {
+    const gmail = new GmailQuelle(database, config.ABLAGE_CREDENTIAL_SECRET, gmailConfig);
+    sources.register('gmail', gmail);
+    targets.register(new GmailZiel(() => gmail.accessToken()));
+  }
+  const imapConfig: ImapConfig = {
+    host: config.ABLAGE_IMAP_HOST,
+    port: config.ABLAGE_IMAP_PORT,
+    user: config.ABLAGE_IMAP_USER,
+    password: config.ABLAGE_IMAP_PASSWORD,
+    sourceId: config.ABLAGE_IMAP_QUELLEKENNUNG,
+    archivOrdner: config.ABLAGE_IMAP_ARCHIV_ORDNER,
+    eingangOrdner: config.ABLAGE_IMAP_EINGANG_ORDNER,
+  };
+  if (
+    imapConfig.host &&
+    imapConfig.user &&
+    imapConfig.password &&
+    config.ABLAGE_CREDENTIAL_SECRET
+  ) {
+    sources.register('imap', new ImapQuelle(database, config.ABLAGE_CREDENTIAL_SECRET, imapConfig));
+    targets.register(new ImapZiel(database, config.ABLAGE_CREDENTIAL_SECRET, imapConfig));
+  }
   if (config.ABLAGE_DATEI_ZIEL)
     targets.register(new DateiZiel(config.ABLAGE_DATEI_QUELLE, config.ABLAGE_DATEI_ZIEL));
-  const model: ModelClient = new MistralClient(
-    config.MISTRAL_API_KEY,
-    config.CLASSIFIER_MODEL,
-    config.CLASSIFIER_TEMPERATURE ?? 0,
-  );
+  if (config.ABLAGE_PAPERLESS_URL && config.ABLAGE_PAPERLESS_TOKEN)
+    targets.register(
+      new PaperlessZiel(
+        config.ABLAGE_PAPERLESS_URL,
+        config.ABLAGE_PAPERLESS_TOKEN,
+        config.ABLAGE_PAPERLESS_STATUS_LABELS.split(',')
+          .map((value) => value.trim())
+          .filter(Boolean),
+        (url, init) => fetch(url, init),
+        (hash) => hasHash(database, hash),
+        (hash) => markHash(database, hash),
+      ),
+    );
   const options = classifierOptions(config);
   const dependencies: WorkerDependencies = {
     database,
     getPlan,
     sources,
     targets,
-    classify: (object, signal) =>
-      classifyInformationObject(
+    labelEmails: true,
+    importAttachments: Boolean(config.ABLAGE_PAPERLESS_URL),
+    maxInputTokens: config.ABLAGE_TOKENLIMIT_PRO_AUFTRAG,
+    costLimitEuro: config.ABLAGE_KOSTENLIMIT_EURO,
+    indexEnabled: config.ABLAGE_INDEX_ENABLED,
+    defaultStrategy: config.ABLAGE_STRATEGIE,
+    defaultDryRun: true,
+    classify: (object, signal) => {
+      const model: ModelClient = new MistralClient(
+        config.MISTRAL_API_KEY,
+        config.CLASSIFIER_MODEL,
+        config.CLASSIFIER_TEMPERATURE ?? 0,
+      );
+      return classifyInformationObject(
         object,
         { getPlan, model, classifierOptions: options },
         new Date().toISOString().slice(0, 10),
         signal,
-      ),
+      );
+    },
   };
   return {
     manualSource,
     sources,
     targets,
     registerRoutes: (app) =>
-      registerOrchestrationRoutes(app, database, config, getPlan, manualSource),
+      registerOrchestrationRoutes(app, database, config, getPlan, manualSource, gmailOAuth),
     recover: () => recoverOrchestrationJobs(database),
+    gmailOAuth,
     tick: (maxJobs = config.ABLAGE_MAX_PARALLEL) => tick(dependencies, maxJobs),
+    enqueue: () => enqueueFromSources(dependencies, config.ABLAGE_BATCH_GROESSE),
     classify: dependencies.classify,
   };
 }

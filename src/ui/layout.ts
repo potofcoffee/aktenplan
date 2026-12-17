@@ -10,6 +10,7 @@ export type NavKey =
   | 'playground'
   | 'lernzentrum'
   | 'auftraege'
+  | 'aktenansicht'
   | 'konto'
   | 'druck';
 
@@ -19,6 +20,7 @@ type LayoutConfig = Pick<
   | 'CLASSIFIER_LEARNING_ENABLED'
   | 'CLASSIFIER_LEARNING_EDITORS'
   | 'ABLAGE_ENABLED'
+  | 'ABLAGE_INDEX_ENABLED'
 >;
 
 export interface LayoutOptions {
@@ -55,6 +57,7 @@ const ICONS = {
   lernzentrum:
     '<path d="m3 9 9-5 9 5-9 5-9-5Z"></path><path d="M7 11.5V16c0 1.5 2.3 3 5 3s5-1.5 5-3v-4.5"></path>',
   auftraege: '<path d="M4 6h16M4 12h16M4 18h10"></path><path d="m16 16 2 2 3-3"></path>',
+  aktenansicht: '<path d="M5 4h14v16H5z"></path><path d="M8 8h8M8 12h8M8 16h5"></path>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"></path>',
   schliessen: '<path d="m6 6 12 12M18 6 6 18"></path>',
   benutzer:
@@ -77,12 +80,20 @@ const CONTEXT: Record<NavKey, string> = {
   playground: 'Klassifikations-Playground',
   lernzentrum: 'Lernzentrum',
   auftraege: 'Ablage-Aufträge',
+  aktenansicht: 'Aktenansicht',
   konto: 'Konto',
   druck: 'Druckansicht',
 };
 
 type LinkKey =
-  'suche' | 'aktenplan' | 'stichwoerter' | 'exporte' | 'playground' | 'lernzentrum' | 'auftraege';
+  | 'suche'
+  | 'aktenplan'
+  | 'stichwoerter'
+  | 'exporte'
+  | 'playground'
+  | 'lernzentrum'
+  | 'auftraege'
+  | 'aktenansicht';
 
 interface NavItem {
   readonly key: LinkKey;
@@ -101,6 +112,7 @@ const TOOL_LINKS: readonly NavItem[] = [
   { key: 'playground', label: 'Klassifikations-Playground', href: '/klassifikations-playground' },
   { key: 'lernzentrum', label: 'Lernzentrum', href: '/lernzentrum' },
   { key: 'auftraege', label: 'Ablage-Aufträge', href: '/auftraege' },
+  { key: 'aktenansicht', label: 'Aktenansicht', href: '/aktenansicht' },
 ];
 
 export function canUseLearningCenter(config: LayoutConfig, user: UserSession): boolean {
@@ -131,7 +143,9 @@ function sidebar(options: LayoutOptions, active: NavKey): string {
     (item) =>
       (item.key !== 'playground' || options.config.CLASSIFIER_ENABLED) &&
       (item.key !== 'lernzentrum' || canUseLearningCenter(options.config, options.user)) &&
-      (item.key !== 'auftraege' || options.config.ABLAGE_ENABLED),
+      (item.key !== 'auftraege' || options.config.ABLAGE_ENABLED) &&
+      (item.key !== 'aktenansicht' ||
+        (options.config.ABLAGE_ENABLED && options.config.ABLAGE_INDEX_ENABLED)),
   );
   return `<aside class="app-sidebar" id="app-sidebar" data-sidebar><div class="app-sidebar-header"><a class="app-brand" href="/"><span class="app-brand-mark" aria-hidden="true">A</span><span>Aktenplan</span></a><button class="btn btn-sm app-sidebar-close" type="button" data-sidebar-close aria-label="Navigation schließen">${icon('schliessen', 'app-icon')}</button></div><nav class="app-nav" aria-label="Hauptnavigation"><p class="app-nav-label">Aktenplan</p>${PLAN_LINKS.map((item) => navLink(item, active)).join('')}${tools.length ? '<p class="app-nav-label">Werkzeuge</p>' + tools.map((item) => navLink(item, active)).join('') : ''}</nav><p class="app-sidebar-footer">Geschützter Aktenplan<br>Nur für berechtigte Personen</p></aside>`;
 }

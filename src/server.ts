@@ -260,10 +260,15 @@ setInterval(() => {
   void runSyncJob();
 }, 2_000).unref();
 
-if (orchestration)
+if (orchestration) {
   setInterval(() => {
     void orchestration.tick();
   }, 2_000).unref();
+  if (config.ABLAGE_SCHEDULER_INTERVALL > 0)
+    setInterval(() => {
+      void orchestration.enqueue();
+    }, config.ABLAGE_SCHEDULER_INTERVALL * 1000).unref();
+}
 
 const stop = async (): Promise<void> => {
   database.close();

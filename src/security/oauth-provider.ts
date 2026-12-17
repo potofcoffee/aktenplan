@@ -7,6 +7,8 @@ import type Database from 'better-sqlite3';
 import type { AppConfig } from '../config/env.js';
 import { SqliteOidcAdapter } from './oidc-adapter.js';
 
+export const MCP_RESOURCE_SCOPES = ['aktenplan.read', 'aktenplan.verwalten'] as const;
+
 async function loadSigningKey(dataDirectory: string): Promise<Record<string, unknown>> {
   const keyPath = path.join(dataDirectory, 'oauth-signing-key.json');
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
@@ -62,7 +64,11 @@ export async function createOAuthProvider(
         defaultResource: () => resource,
         getResourceServerInfo: (_ctx, indicator): ResourceServer => {
           if (indicator !== resource) throw new errors.InvalidTarget();
-          return { scope: 'aktenplan.read', audience: resource, accessTokenTTL: 3600 };
+          return {
+            scope: MCP_RESOURCE_SCOPES.join(' '),
+            audience: resource,
+            accessTokenTTL: 3600,
+          };
         },
       },
       clientCredentials: { enabled: false },

@@ -57,7 +57,7 @@ async function setup(): Promise<TestSetup> {
   await app.register(cookie);
   await app.register(formbody);
   const manual = new ManuelleQuelle();
-  registerOrchestrationRoutes(app, database, config, () => fakePlan(), manual);
+  registerOrchestrationRoutes(app, database, config, () => fakePlan(), manual, null);
   await app.ready();
   return { app, database, token, config, manual };
 }

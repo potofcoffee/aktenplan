@@ -10,7 +10,7 @@ const base = (overrides: Partial<PlanningContext> = {}): PlanningContext => ({
   dryRun: true,
   approvedBy: null,
   plan: fakePlan(),
-  targets: { paperless: false, datei: false },
+  targets: { paperless: false, datei: false, gmail: false, imap: false },
   ...overrides,
 });
 
@@ -33,7 +33,7 @@ describe('Aktionsplanung', () => {
       base({
         strategy: 'nur-dateiablage',
         dryRun: false,
-        targets: { paperless: false, datei: true },
+        targets: { paperless: false, datei: true, gmail: false, imap: false },
       }),
     );
     expect(result.actions).toEqual([
@@ -45,7 +45,7 @@ describe('Aktionsplanung', () => {
         ...base(),
         strategy: 'nur-dateiablage',
         dryRun: false,
-        targets: { paperless: false, datei: true },
+        targets: { paperless: false, datei: true, gmail: false, imap: false },
         approvedBy: 'user-1',
       }).executionBlocked,
     ).toBeNull();
@@ -56,7 +56,7 @@ describe('Aktionsplanung', () => {
       base({
         strategy: 'beides',
         approvedBy: 'user-1',
-        targets: { paperless: true, datei: true },
+        targets: { paperless: true, datei: true, gmail: false, imap: false },
       }),
     );
     expect(result.actions.map((action) => action.type)).toEqual(['paperless.assign', 'file.file']);
@@ -78,7 +78,7 @@ describe('Aktionsplanung', () => {
       base({
         proposal: classifiedProposal('P2'),
         strategy: 'nur-dateiablage',
-        targets: { paperless: false, datei: true },
+        targets: { paperless: false, datei: true, gmail: false, imap: false },
       }),
     );
     expect(result.reviewRequired).toBe(true);

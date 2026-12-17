@@ -24,6 +24,10 @@ interface JobRow {
   last_error: string | null;
   classification_code: string | null;
   review_reason: string | null;
+  prompt_tokens: number;
+  completion_tokens: number;
+  kosten_euro: number;
+  fortschritt: string;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -58,6 +62,10 @@ function toJob(row: JobRow): Job {
     lastError: row.last_error,
     classificationCode: row.classification_code,
     reviewReason: row.review_reason,
+    promptTokens: row.prompt_tokens,
+    completionTokens: row.completion_tokens,
+    costEuro: row.kosten_euro,
+    progress: row.fortschritt,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     finishedAt: row.finished_at,
@@ -114,7 +122,63 @@ export function initializeOrchestrationSchema(database: Database.Database): void
       detail TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS orchestration_audit_job ON orchestration_audit(job_id, at);
+    CREATE TABLE IF NOT EXISTS orchestration_usage (
+      job_id TEXT NOT NULL REFERENCES orchestration_jobs(id) ON DELETE CASCADE,
+      at TEXT NOT NULL,
+      prompt_tokens INTEGER NOT NULL DEFAULT 0,
+      completion_tokens INTEGER NOT NULL DEFAULT 0,
+      kosten_euro REAL NOT NULL DEFAULT 0,
+      PRIMARY KEY(job_id, at)
+    );
+    CREATE TABLE IF NOT EXISTS orchestration_credentials (
+      id TEXT PRIMARY KEY,
+      wert TEXT NOT NULL,
+      aktualisiert_am TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS orchestration_mail_state (
+      id TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL,
+      nachricht_id TEXT NOT NULL,
+      uid TEXT,
+      uidvalidity TEXT,
+      zustand TEXT NOT NULL,
+      aktenzeichen TEXT,
+      aktualisiert_am TEXT NOT NULL,
+      UNIQUE(source_id, nachricht_id)
+    );
+    CREATE INDEX IF NOT EXISTS orchestration_mail_state_source
+      ON orchestration_mail_state(source_id, zustand);
+    CREATE TABLE IF NOT EXISTS orchestration_index (
+      id TEXT PRIMARY KEY,
+      source_kind TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      object_id TEXT NOT NULL,
+      code TEXT NOT NULL,
+      titel TEXT NOT NULL,
+      datum TEXT,
+      acl_tag TEXT,
+      eingeschraenkt INTEGER NOT NULL DEFAULT 0,
+      link TEXT NOT NULL DEFAULT '',
+      hash TEXT NOT NULL DEFAULT '',
+      aktualisiert_am TEXT NOT NULL,
+      UNIQUE(source_kind, source_id, object_id)
+    );
+    CREATE INDEX IF NOT EXISTS orchestration_index_code ON orchestration_index(code);
+    CREATE TABLE IF NOT EXISTS orchestration_imports (
+      hash TEXT PRIMARY KEY,
+      at TEXT NOT NULL
+    );
   `);
+  const jobColumns = database.pragma('table_info(orchestration_jobs)') as Array<{ name: string }>;
+  const jobColumnSql: Record<string, string> = {
+    prompt_tokens: 'INTEGER NOT NULL DEFAULT 0',
+    completion_tokens: 'INTEGER NOT NULL DEFAULT 0',
+    kosten_euro: 'REAL NOT NULL DEFAULT 0',
+    fortschritt: "TEXT NOT NULL DEFAULT ''",
+  };
+  for (const [column, definition] of Object.entries(jobColumnSql))
+    if (!jobColumns.some(({ name }) => name === column))
+      database.exec(`ALTER TABLE orchestration_jobs ADD COLUMN ${column} ${definition}`);
 }
 
 export function recordAudit(
@@ -250,6 +314,12 @@ export function saveCheckpoint(database: Database.Database, id: string, checkpoi
   database
     .prepare('UPDATE orchestration_jobs SET checkpoint=?, updated_at=? WHERE id=? AND status=?')
     .run(checkpoint, new Date().toISOString(), id, 'laufend');
+}
+
+export function setProgress(database: Database.Database, id: string, progress: string): void {
+  database
+    .prepare('UPDATE orchestration_jobs SET fortschritt=?, updated_at=? WHERE id=? AND status=?')
+    .run(progress.slice(0, 120), new Date().toISOString(), id, 'laufend');
 }
 
 export function finishJob(
@@ -397,7 +467,16 @@ export function saveActions(
       'INSERT INTO orchestration_actions(job_id, seq, type, target, payload, status) VALUES (?, ?, ?, ?, ?, ?)',
     );
     actions.forEach((action, index) => {
-      const target = action.type === 'paperless.assign' ? action.code : action.path.join('/');
+      const target =
+        action.type === 'paperless.assign'
+          ? action.code
+          : action.type === 'file.file'
+            ? action.path.join('/')
+            : action.type === 'gmail.label'
+              ? action.labelNames.join('/')
+              : action.type === 'imap.move'
+                ? action.path.join('/')
+                : action.hash.slice(0, 16);
       insert.run(jobId, index, action.type, target, JSON.stringify(action), 'geplant');
     });
   })();
@@ -473,4 +552,218 @@ export function jobCounts(database: Database.Database): Readonly<Record<JobStatu
 export function countAllJobs(database: Database.Database): number {
   return (database.prepare('SELECT count(*) AS count FROM orchestration_jobs').get() as CountRow)
     .count;
+}
+
+/** Kosten und Tokenverbrauch eines Laufs; Schätzwerte, keine Rechnungsdaten. */
+export function recordUsage(
+  database: Database.Database,
+  jobId: string,
+  usage: {
+    readonly promptTokens: number;
+    readonly completionTokens: number;
+    readonly costEuro: number;
+  },
+): void {
+  const at = new Date().toISOString();
+  database
+    .prepare(
+      `INSERT OR REPLACE INTO orchestration_usage(job_id, at, prompt_tokens, completion_tokens, kosten_euro)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(jobId, at, usage.promptTokens, usage.completionTokens, usage.costEuro);
+  database
+    .prepare(
+      `UPDATE orchestration_jobs SET prompt_tokens=?, completion_tokens=?, kosten_euro=?, updated_at=?
+       WHERE id=?`,
+    )
+    .run(usage.promptTokens, usage.completionTokens, usage.costEuro, at, jobId);
+}
+
+export function dailyCost(database: Database.Database): number {
+  const since = new Date();
+  since.setUTCHours(0, 0, 0, 0);
+  const row = database
+    .prepare('SELECT coalesce(sum(kosten_euro), 0) AS summe FROM orchestration_usage WHERE at >= ?')
+    .get(since.toISOString()) as { summe: number };
+  return row.summe;
+}
+
+export function storeCredential(database: Database.Database, id: string, value: string): void {
+  database
+    .prepare(
+      `INSERT INTO orchestration_credentials(id, wert, aktualisiert_am) VALUES (?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET wert=excluded.wert, aktualisiert_am=excluded.aktualisiert_am`,
+    )
+    .run(id, value, new Date().toISOString());
+}
+
+export function loadCredential(database: Database.Database, id: string): string | null {
+  const row = database.prepare('SELECT wert FROM orchestration_credentials WHERE id=?').get(id) as
+    { wert: string } | undefined;
+  return row?.wert ?? null;
+}
+
+export function deleteCredential(database: Database.Database, id: string): void {
+  database.prepare('DELETE FROM orchestration_credentials WHERE id=?').run(id);
+}
+
+export interface MailState {
+  readonly sourceId: string;
+  readonly messageId: string;
+  readonly uid: string | null;
+  readonly uidvalidity: string | null;
+  readonly zustand: string;
+  readonly aktenzeichen: string | null;
+}
+
+export function loadMailState(
+  database: Database.Database,
+  sourceId: string,
+  messageId: string,
+): MailState | null {
+  const row = database
+    .prepare(
+      `SELECT source_id, nachricht_id, uid, uidvalidity, zustand, aktenzeichen
+       FROM orchestration_mail_state WHERE source_id=? AND nachricht_id=?`,
+    )
+    .get(sourceId, messageId) as
+    | {
+        source_id: string;
+        nachricht_id: string;
+        uid: string | null;
+        uidvalidity: string | null;
+        zustand: string;
+        aktenzeichen: string | null;
+      }
+    | undefined;
+  return row
+    ? {
+        sourceId: row.source_id,
+        messageId: row.nachricht_id,
+        uid: row.uid,
+        uidvalidity: row.uidvalidity,
+        zustand: row.zustand,
+        aktenzeichen: row.aktenzeichen,
+      }
+    : null;
+}
+
+export function saveMailState(database: Database.Database, state: MailState): void {
+  database
+    .prepare(
+      `INSERT INTO orchestration_mail_state(id, source_id, nachricht_id, uid, uidvalidity, zustand, aktenzeichen, aktualisiert_am)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(source_id, nachricht_id) DO UPDATE SET
+         uid=excluded.uid, uidvalidity=excluded.uidvalidity, zustand=excluded.zustand,
+         aktenzeichen=excluded.aktenzeichen, aktualisiert_am=excluded.aktualisiert_am`,
+    )
+    .run(
+      randomUUID(),
+      state.sourceId,
+      state.messageId,
+      state.uid,
+      state.uidvalidity,
+      state.zustand,
+      state.aktenzeichen,
+      new Date().toISOString(),
+    );
+}
+
+export interface IndexEntry {
+  readonly sourceKind: string;
+  readonly sourceId: string;
+  readonly objectId: string;
+  readonly code: string;
+  readonly titel: string;
+  readonly datum: string | null;
+  readonly aclTag: string | null;
+  readonly restricted: boolean;
+  readonly link: string;
+  readonly hash: string;
+}
+
+export function saveIndexEntry(database: Database.Database, entry: IndexEntry): void {
+  database
+    .prepare(
+      `INSERT INTO orchestration_index(id, source_kind, source_id, object_id, code, titel, datum,
+        acl_tag, eingeschraenkt, link, hash, aktualisiert_am)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(source_kind, source_id, object_id) DO UPDATE SET
+         code=excluded.code, titel=excluded.titel, datum=excluded.datum, acl_tag=excluded.acl_tag,
+         eingeschraenkt=excluded.eingeschraenkt, link=excluded.link, hash=excluded.hash,
+         aktualisiert_am=excluded.aktualisiert_am`,
+    )
+    .run(
+      randomUUID(),
+      entry.sourceKind,
+      entry.sourceId,
+      entry.objectId,
+      entry.code,
+      entry.titel,
+      entry.datum,
+      entry.aclTag,
+      entry.restricted ? 1 : 0,
+      entry.link,
+      entry.hash,
+      new Date().toISOString(),
+    );
+}
+
+export function listIndex(
+  database: Database.Database,
+  options: { readonly code?: string; readonly includeRestricted: boolean; readonly limit?: number },
+): readonly IndexEntry[] {
+  const clauses: string[] = [];
+  const values: unknown[] = [];
+  if (options.code) {
+    clauses.push('code=?');
+    values.push(options.code);
+  }
+  if (!options.includeRestricted) clauses.push('eingeschraenkt=0');
+  values.push(Math.min(200, Math.max(1, options.limit ?? 100)));
+  const rows = database
+    .prepare(
+      `SELECT source_kind, source_id, object_id, code, titel, datum, acl_tag, eingeschraenkt, link, hash
+       FROM orchestration_index ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
+       ORDER BY aktualisiert_am DESC LIMIT ?`,
+    )
+    .all(...values) as Array<{
+    source_kind: string;
+    source_id: string;
+    object_id: string;
+    code: string;
+    titel: string;
+    datum: string | null;
+    acl_tag: string | null;
+    eingeschraenkt: number;
+    link: string;
+    hash: string;
+  }>;
+  return rows.map((row) => ({
+    sourceKind: row.source_kind,
+    sourceId: row.source_id,
+    objectId: row.object_id,
+    code: row.code,
+    titel: row.titel,
+    datum: row.datum,
+    aclTag: row.acl_tag,
+    restricted: row.eingeschraenkt === 1,
+    link: row.link,
+    hash: row.hash,
+  }));
+}
+
+export function hasHash(database: Database.Database, hash: string): boolean {
+  return (
+    database.prepare('SELECT 1 FROM orchestration_imports WHERE hash=? LIMIT 1').get(hash) !==
+      undefined ||
+    database.prepare('SELECT 1 FROM orchestration_index WHERE hash=? LIMIT 1').get(hash) !==
+      undefined
+  );
+}
+
+export function markHash(database: Database.Database, hash: string): void {
+  database
+    .prepare('INSERT OR IGNORE INTO orchestration_imports(hash, at) VALUES (?, ?)')
+    .run(hash, new Date().toISOString());
 }

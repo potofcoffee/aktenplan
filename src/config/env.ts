@@ -69,6 +69,31 @@ const envSchema = z
     ABLAGE_MAX_PARALLEL: z.coerce.number().int().min(1).max(8).default(1),
     ABLAGE_DATEI_QUELLE: z.string().default(''),
     ABLAGE_DATEI_ZIEL: z.string().default(''),
+    ABLAGE_DATEI_QUEUELLKENNUNG: z.string().max(64).default('lokal'),
+    ABLAGE_BATCH_GROESSE: z.coerce.number().int().min(1).max(100).default(10),
+    ABLAGE_TOKENLIMIT_PRO_AUFTRAG: z.coerce.number().int().min(0).max(200_000).default(0),
+    ABLAGE_KOSTENLIMIT_EURO: z.coerce.number().min(0).max(1000).default(0),
+    ABLAGE_SCHEDULER_INTERVALL: z.coerce.number().int().min(0).max(86_400).default(0),
+    ABLAGE_MCP_SCHREIBEN: z.stringbool().default(false),
+    ABLAGE_CREDENTIAL_SECRET: z.string().default(''),
+    ABLAGE_PAPERLESS_URL: z.string().default(''),
+    ABLAGE_PAPERLESS_TOKEN: z.string().default(''),
+    ABLAGE_PAPERLESS_STATUS_LABELS: z.string().default(''),
+    ABLAGE_GMAIL_CLIENT_ID: z.string().default(''),
+    ABLAGE_GMAIL_CLIENT_SECRET: z.string().default(''),
+    ABLAGE_GMAIL_REDIRECT_URI: z.string().default(''),
+    ABLAGE_GMAIL_LABELS: z.string().default(''),
+    ABLAGE_GMAIL_MODUS: z.enum(['archiviert', 'labels']).default('archiviert'),
+    ABLAGE_GMAIL_QUELLEKENNUNG: z.string().max(64).default('gmail'),
+    ABLAGE_IMAP_HOST: z.string().default(''),
+    ABLAGE_IMAP_QUELLEKENNUNG: z.string().max(64).default('imap'),
+    ABLAGE_IMAP_PORT: z.coerce.number().int().min(1).max(65535).default(993),
+    ABLAGE_IMAP_USER: z.string().default(''),
+    ABLAGE_IMAP_PASSWORD: z.string().default(''),
+    ABLAGE_IMAP_ARCHIV_ORDNER: z.string().default('Archiv'),
+    ABLAGE_IMAP_EINGANG_ORDNER: z.string().default('INBOX'),
+    ABLAGE_PDF_TEXT: z.stringbool().default(true),
+    ABLAGE_INDEX_ENABLED: z.stringbool().default(false),
   })
   .superRefine((value, context) => {
     for (const key of ['ABLAGE_DATEI_QUELLE', 'ABLAGE_DATEI_ZIEL'] as const) {
@@ -79,6 +104,55 @@ const envSchema = z
           message: `${key} muss ein absoluter Pfad sein.`,
         });
     }
+    if (value.ABLAGE_PAPERLESS_URL) {
+      let parsed: URL | null = null;
+      try {
+        parsed = new URL(value.ABLAGE_PAPERLESS_URL);
+      } catch {
+        parsed = null;
+      }
+      if (!parsed || (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost'))
+        context.addIssue({
+          code: 'custom',
+          path: ['ABLAGE_PAPERLESS_URL'],
+          message: 'ABLAGE_PAPERLESS_URL muss HTTPS oder http://localhost verwenden.',
+        });
+    }
+    const needsSecrets =
+      Boolean(value.ABLAGE_PAPERLESS_URL) ||
+      Boolean(value.ABLAGE_GMAIL_CLIENT_ID) ||
+      Boolean(value.ABLAGE_IMAP_HOST);
+    if (needsSecrets && value.ABLAGE_CREDENTIAL_SECRET.length < 32)
+      context.addIssue({
+        code: 'custom',
+        path: ['ABLAGE_CREDENTIAL_SECRET'],
+        message:
+          'Für externe Quellen und Ziele ist ein Geheimnis mit mindestens 32 Zeichen erforderlich.',
+      });
+    if (
+      value.ABLAGE_GMAIL_CLIENT_ID &&
+      (!value.ABLAGE_GMAIL_CLIENT_SECRET ||
+        !value.ABLAGE_GMAIL_REDIRECT_URI ||
+        !value.ABLAGE_CREDENTIAL_SECRET)
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['ABLAGE_GMAIL_CLIENT_ID'],
+        message:
+          'Für Gmail werden Client-Secret, Redirect-URI und ABLAGE_CREDENTIAL_SECRET benötigt.',
+      });
+    if (value.ABLAGE_GMAIL_MODUS === 'labels' && !value.ABLAGE_GMAIL_LABELS)
+      context.addIssue({
+        code: 'custom',
+        path: ['ABLAGE_GMAIL_LABELS'],
+        message: 'Im Labelmodus muss mindestens ein Eingangslabel konfiguriert sein.',
+      });
+    if (value.ABLAGE_SCHEDULER_INTERVALL > 0 && value.ABLAGE_SCHEDULER_INTERVALL < 60)
+      context.addIssue({
+        code: 'custom',
+        path: ['ABLAGE_SCHEDULER_INTERVALL'],
+        message: 'Der Ablage-Scheduler läuft mindestens alle 60 Sekunden.',
+      });
     if (value.ABLAGE_ENABLED) {
       if (value.MISTRAL_API_KEY.length < 1)
         context.addIssue({

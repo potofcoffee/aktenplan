@@ -1,5 +1,5 @@
 import type { PlanService } from '../data/index.js';
-import { requiresManualReview, validateAktenzeichen } from './aktenzeichen.js';
+import { requiresManualReview, safeSegment, validateAktenzeichen } from './aktenzeichen.js';
 import type {
   ActionPlan,
   ClassificationProposal,
@@ -15,7 +15,14 @@ export interface PlanningContext {
   readonly dryRun: boolean;
   readonly approvedBy: string | null;
   readonly plan: PlanService | null;
-  readonly targets: { readonly paperless: boolean; readonly datei: boolean };
+  readonly targets: {
+    readonly paperless: boolean;
+    readonly datei: boolean;
+    readonly gmail: boolean;
+    readonly imap: boolean;
+  };
+  readonly label?: boolean | undefined;
+  readonly importAttachments?: boolean | undefined;
 }
 
 function blocked(
@@ -131,15 +138,83 @@ export function planActions(context: PlanningContext): ActionPlan {
 
   const path = checked.value.path.map((entry) => entry.code);
   const actions: FilingAction[] = [];
-  if (wantsPaperless)
+  const isMail = context.object.profile === 'email' || context.object.profile === 'anhang';
+  if (wantsPaperless) {
+    const attachmentId = context.object.metadata['attachmentId'];
+    const hash = context.object.metadata['hash'];
+    if (isMail && context.importAttachments && attachmentId && hash)
+      actions.push({
+        type: 'paperless.import',
+        objectId: context.object.reference.objectId,
+        attachmentId,
+        hash,
+        code: checked.value.code,
+        path,
+      });
+    else if (isMail)
+      return blocked({
+        dryRun,
+        approvedBy,
+        reviewRequired: true,
+        executionBlocked: null,
+        warnings: [
+          'Für E-Mails ist ohne bestätigten Anhangsimport keine Paperless-Ablage möglich.',
+        ],
+        code: checked.value.code,
+        folderPath: checked.value.folderPath,
+      });
+    else
+      actions.push({
+        type: 'paperless.assign',
+        code: checked.value.code,
+        path,
+        documentDate: proposal.documentDate,
+      });
+  }
+  if (
+    context.label &&
+    (context.object.profile === 'email' || context.object.profile === 'anhang')
+  ) {
+    if (!context.targets.gmail)
+      return blocked({
+        dryRun,
+        approvedBy,
+        reviewRequired: true,
+        executionBlocked: null,
+        warnings: ['Für hierarchische E-Mail-Labels ist kein Gmail-Ziel konfiguriert.'],
+        code: checked.value.code,
+        folderPath: checked.value.folderPath,
+      });
     actions.push({
-      type: 'paperless.assign',
-      code: checked.value.code,
-      path,
-      documentDate: proposal.documentDate,
+      type: 'gmail.label',
+      messageId: context.object.reference.objectId,
+      labelNames: checked.value.path.map(
+        (entry) => `${entry.code} - ${safeSegment(entry.title) || entry.code}`,
+      ),
     });
-  if (wantsDatei)
-    actions.push({ type: 'file.file', path, objectId: context.object.reference.objectId });
+  }
+  if (wantsDatei) {
+    if (context.object.reference.kind === 'imap') {
+      if (!context.targets.imap)
+        return blocked({
+          dryRun,
+          approvedBy,
+          reviewRequired: true,
+          executionBlocked: null,
+          warnings: ['Für die IMAP-Ablage ist kein Ziel konfiguriert.'],
+          code: checked.value.code,
+          folderPath: checked.value.folderPath,
+        });
+      actions.push({
+        type: 'imap.move',
+        objectId: context.object.reference.objectId,
+        path,
+        uidvalidity: context.object.metadata['uidvalidity'] ?? null,
+      });
+    } else {
+      actions.push({ type: 'file.file', path, objectId: context.object.reference.objectId });
+    }
+  }
   return {
     actions,
     dryRun,

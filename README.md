@@ -20,7 +20,7 @@ Das Portal bleibt bis zur Einrichtung eines initialen Administrationskontos und 
 
 ## Status und Dokumentation
 
-Der erste Teil von [Issue #9](https://github.com/potofcoffee/aktenplan/issues/9) ist umgesetzt: eine quellenübergreifende Klassifikations- und Auftragsverwaltung mit Trockenlauf, Freigabe und Audit-Log. Die Funktion ist standardmäßig deaktiviert (`ABLAGE_ENABLED=false`); Einrichtung, Grenzen und die verlinkten Teil-Issues für Gmail, IMAP, Paperless und NAS stehen in [Ablage-Orchestrierung](docs/ablage-orchestrierung.md).
+[Issue #9](https://github.com/potofcoffee/aktenplan/issues/9) ist umgesetzt: eine quellenübergreifende Klassifikations- und Auftragsverwaltung mit Trockenlauf, Freigabe, Audit-Log, Kostenlimits und Scheduler sowie Adapter für Gmail, IMAP, Paperless und Dateiablagen. Die Funktion ist standardmäßig deaktiviert (`ABLAGE_ENABLED=false`); Einrichtung, Grenzen und Sicherheitshinweise stehen in [Ablage-Orchestrierung](docs/ablage-orchestrierung.md).
 
 Etiketten (63,5 × 38,1 mm) und Ordnerrücken (60 × 297 mm) lassen sich aus einer geschützten Detailansicht öffnen und direkt über den Browser drucken. Vor dem Druck den Dialog auf 100 % Skalierung stellen; die tatsächliche Ausgabe hängt vom Druckertreiber und Papier ab.
 

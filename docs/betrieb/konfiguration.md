@@ -47,6 +47,31 @@ Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Sto
 | `ABLAGE_MAX_PARALLEL`                  | Höchstzahl gleichzeitig reservierter Aufträge                                 | `1`                                |
 | `ABLAGE_DATEI_QUELLE`                  | absoluter Eingangsordner für lokale Text-/E-Mail-Dateien                      | leer                               |
 | `ABLAGE_DATEI_ZIEL`                    | absoluter Zielordner für die hierarchische Dateiablage                        | leer                               |
+| `ABLAGE_DATEI_QUEUELLKENNUNG`          | Kennung der lokalen Dateiquelle                                               | `lokal`                            |
+| `ABLAGE_BATCH_GROESSE`                 | Höchstzahl neu gemeldeter Objekte pro Schedulerlauf                           | `10`                               |
+| `ABLAGE_TOKENLIMIT_PRO_AUFTRAG`        | geschätztes Eingabe-Tokenlimit; `0` deaktiviert                               | `0`                                |
+| `ABLAGE_KOSTENLIMIT_EURO`              | Tagesbudget für KI-Kosten; `0` deaktiviert                                    | `0`                                |
+| `ABLAGE_SCHEDULER_INTERVALL`           | Sekunden zwischen Eingangsprüfungen; `0` deaktiviert                          | `0`                                |
+| `ABLAGE_MCP_SCHREIBEN`                 | schreibende MCP-Werkzeuge mit eigenem Scope                                   | `false`                            |
+| `ABLAGE_CREDENTIAL_SECRET`             | Geheimnis (>= 32 Zeichen) für verschlüsselte Zugangsdaten                     | leer                               |
+| `ABLAGE_PAPERLESS_URL`                 | HTTPS-Basis-URL der Paperless-Instanz                                         | leer                               |
+| `ABLAGE_PAPERLESS_TOKEN`               | minimal berechtigter Paperless-API-Token                                      | leer                               |
+| `ABLAGE_PAPERLESS_STATUS_LABELS`       | kommagetrennte Statuslabels, die eine Neubearbeitung sperren                  | leer                               |
+| `ABLAGE_GMAIL_CLIENT_ID`               | Google-OAuth-Client-ID                                                        | leer                               |
+| `ABLAGE_GMAIL_CLIENT_SECRET`           | Google-OAuth-Client-Secret                                                    | leer                               |
+| `ABLAGE_GMAIL_REDIRECT_URI`            | exakte Redirect-URI des OAuth-Callbacks                                       | leer                               |
+| `ABLAGE_GMAIL_LABELS`                  | Eingangslabels im Labelmodus                                                  | leer                               |
+| `ABLAGE_GMAIL_MODUS`                   | `archiviert` (ohne INBOX) oder `labels`                                       | `archiviert`                       |
+| `ABLAGE_GMAIL_QUELLEKENNUNG`           | Kennung des Gmail-Postfachs                                                   | `gmail`                            |
+| `ABLAGE_IMAP_HOST`                     | IMAP-Host mit TLS                                                             | leer                               |
+| `ABLAGE_IMAP_PORT`                     | IMAP-Port                                                                     | `993`                              |
+| `ABLAGE_IMAP_USER`                     | IMAP-Benutzername                                                             | leer                               |
+| `ABLAGE_IMAP_PASSWORD`                 | IMAP-Passwort oder App-Passwort                                               | leer                               |
+| `ABLAGE_IMAP_ARCHIV_ORDNER`            | Ordner für die kontinuierliche Archivpflege                                   | `Archiv`                           |
+| `ABLAGE_IMAP_EINGANG_ORDNER`           | Eingangsordner                                                                | `INBOX`                            |
+| `ABLAGE_IMAP_QUELLEKENNUNG`            | Kennung des IMAP-Postfachs                                                    | `imap`                             |
+| `ABLAGE_PDF_TEXT`                      | Textextraktion aus PDF-Dateien                                                | `true`                             |
+| `ABLAGE_INDEX_ENABLED`                 | quellenübergreifende Aktenansicht                                             | `false`                            |
 
 `APP_URL` bezeichnet die öffentliche Adresse, unter der Browser die Anwendung aufrufen. Für die Same-Origin-Prüfung der Formulare werden `APP_URL` und der `Origin`-Header auf Scheme, Host und Port normalisiert; ein abschließender Schrägstrich, ein Pfad oder ein expliziter Default-Port ist daher unschädlich. Zusätzlich ist in jeden Lernzentrum-Formular ein an Nutzer und `APP_SECRET` gebundener CSRF-Token enthalten, der greift, wenn Browser oder Proxy keine Herkunftsheader senden (etwa bei `Referrer-Policy: no-referrer`). Ohne gültige Herkunft und ohne gültigen Token weist die Anwendung Formularaktionen ab.
 
@@ -70,7 +95,33 @@ ABLAGE_STRATEGIE=nur-klassifizieren
 ABLAGE_MAX_PARALLEL=1
 ABLAGE_DATEI_QUELLE=/srv/eingang
 ABLAGE_DATEI_ZIEL=/srv/ablage
+ABLAGE_DATEI_QUEUELLKENNUNG=lokal
 ```
+
+Für externe Quellen und Ziele ist zusätzlich `ABLAGE_CREDENTIAL_SECRET` mit mindestens 32 Zeichen erforderlich. Zugangsdaten werden mit AES-256-GCM und einem aus diesem Geheimnis abgeleiteten Schlüssel verschlüsselt in SQLite gespeichert; sie erscheinen weder in Logs noch in Aufträgen oder Exporten.
+
+Gmail wird über Google OAuth mit PKCE verbunden. Nur Administratoren dürfen unter `/auftraege` ein Postfach verbinden oder trennen. Der Modus `archiviert` untersucht archivierte Nachrichten ohne INBOX und schließt Spam, Papierkorb und Entwürfe aus; der Modus `labels` prüft ausdrücklich benannte Eingangslabels. Nachrichten werden nie gelöscht und nie aus der INBOX entfernt.
+
+```dotenv
+ABLAGE_GMAIL_CLIENT_ID=<Google OAuth Client ID>
+ABLAGE_GMAIL_CLIENT_SECRET=<Client Secret>
+ABLAGE_GMAIL_REDIRECT_URI=https://aktenplan.example/oauth/gmail/callback
+ABLAGE_GMAIL_MODUS=archiviert
+ABLAGE_CREDENTIAL_SECRET=<separates zufälliges Geheimnis mit mindestens 32 Zeichen>
+```
+
+Paperless wird über die REST-API angebunden; Originale und Archivversionen bleiben ausschließlich in Paperless. Bestehende Statuslabels können eine erneute Bearbeitung sperren. IMAP nutzt TLS und eine verschlüsselt gespeicherte Anmeldung; Ordner werden aus dem Aktenplan abgeleitet und UIDVALIDITY-Wechsel führen zur Prüfung statt zum Verschieben.
+
+```dotenv
+ABLAGE_PAPERLESS_URL=https://paperless.example
+ABLAGE_PAPERLESS_TOKEN=<minimal berechtigter API-Token>
+ABLAGE_PAPERLESS_STATUS_LABELS=erledigt,zu prüfen
+ABLAGE_IMAP_HOST=imap.example
+ABLAGE_IMAP_USER=person@example.de
+ABLAGE_IMAP_PASSWORD=<App-Passwort>
+```
+
+Kostenlimits, Tokenlimit, Batchgröße und Scheduler werden über `ABLAGE_KOSTENLIMIT_EURO`, `ABLAGE_TOKENLIMIT_PRO_AUFTRAG`, `ABLAGE_BATCH_GROESSE` und `ABLAGE_SCHEDULER_INTERVALL` gesteuert. Schreibende MCP-Werkzeuge erfordern `ABLAGE_MCP_SCHREIBEN=true` und den OAuth-Scope `aktenplan.verwalten`; der Lese-Scope `aktenplan.read` bleibt unverändert. Details in [Ablage-Orchestrierung](../ablage-orchestrierung.md).
 
 Die Verwaltung liegt unter `/auftraege` und ist ausschließlich angemeldeten Personen zugänglich. Aufträge sind standardmäßig Trockenläufe; Änderungen an Zielsystemen erfordern eine ausdrückliche, auf Administratoren beschränkte Freigabe. Der Arbeiter läuft im Webcontainer, reservierte Aufträge werden nach einem Neustart fortgesetzt. Details, Grenzen und der Ausblick auf Gmail, IMAP, Paperless und NAS stehen in [Ablage-Orchestrierung](../ablage-orchestrierung.md) und [ADR 0008](../adr/0008-ablage-orchestrierung.md).
 

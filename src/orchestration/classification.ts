@@ -28,6 +28,8 @@ function proposal(
     snapshotCommit: partial.snapshotCommit ?? null,
     reason: partial.reason ?? null,
     errorCode: partial.errorCode ?? null,
+    promptTokens: partial.promptTokens ?? 0,
+    completionTokens: partial.completionTokens ?? 0,
   };
 }
 
@@ -63,11 +65,14 @@ export async function classifyInformationObject(
       options.classifierOptions,
       signal,
     );
+    const usage = options.model.usage();
     if (result.kind === 'review')
       return proposal({
         status: 'review',
         reason: result.message,
         snapshotCommit: plan.snapshot.commit,
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
       });
     if (result.kind === 'technical_error')
       return proposal({
@@ -75,6 +80,8 @@ export async function classifyInformationObject(
         reason: result.message,
         errorCode: result.code,
         snapshotCommit: plan.snapshot.commit,
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
       });
     const checked = validateAktenzeichen(result.code, plan);
     if (!checked.ok)
@@ -82,6 +89,8 @@ export async function classifyInformationObject(
         status: 'review',
         reason: checked.reason,
         snapshotCommit: plan.snapshot.commit,
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
       });
     return proposal({
       status: 'classified',
@@ -95,6 +104,8 @@ export async function classifyInformationObject(
       correspondent: result.correspondent,
       aktenzeichen: checked.value,
       snapshotCommit: plan.snapshot.commit,
+      promptTokens: usage.promptTokens,
+      completionTokens: usage.completionTokens,
     });
   } catch (error) {
     if (signal.aborted)

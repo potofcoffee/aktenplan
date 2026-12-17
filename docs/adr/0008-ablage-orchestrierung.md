@@ -28,3 +28,11 @@ Die Funktion ist standardmäßig deaktiviert (`ABLAGE_ENABLED=false`). Ohne Konf
 ## Verifikation
 
 40 neue Unit-Tests prüfen Normalisierung, Snapshot-binding, Aktionsplanung, Speicher-Idempotenz und Wiederaufnahme, Arbeiterverhalten inklusive Abbruch und Fehlerbackoff, Pfadeindämmung und Dubletten der Dateiadapter sowie abgesicherte HTTP-Routen. `./aktenplan check` besteht vollständig.
+
+## Ergänzung: Meilensteine 2–6
+
+- **Limits und Scheduler.** Batchgröße, Parallelität, geschätztes Tokenlimit und Tagesbudget sind konfigurierbar. Der Scheduler meldet nur Objekte aus ausdrücklich konfigurierten Eingangsbereichen als `eingang`; Altbestände bleiben manuell. Verbrauch und geschätzte Kosten erscheinen in Auftrag, Oberfläche und MCP.
+- **Schreibende MCP-Werkzeuge.** Statt den Lese-Scope auszuweiten, gibt es einen eigenen Endpunkt `/mcp/verwaltung` mit dem Scope `aktenplan.verwalten`, der nur bei `ABLAGE_MCP_SCHREIBEN=true` registriert wird. Auch dort gilt Trockenlauf als Standard und Freigaben setzen Administratorrecht voraus. Der Consent speichert ausschließlich tatsächlich erteilte Resource-Scopes; bestehende Freigaben werden nicht stillschweigend erweitert.
+- **Externe Adapter.** Gmail nutzt OAuth mit PKCE, arbeitet nur in archivierten Bereichen oder benannten Labels, erzeugt hierarchische Labels aus dem Aktenplan und löscht nie. IMAP nutzt TLS, prüft UIDVALIDITY und verschiebt ausschließlich in abgeleitete Ordner. Paperless wird über die REST-API mit Speicherpfaden, Custom Fields und Verifikation angebunden; es gibt keine direkten Medienzugriffe. Die Dateiquelle unterstützt zusätzlich PDF-Textextraktion und gemountete NAS-Verzeichnisse.
+- **Zugangsdaten.** Verschlüsselung erfolgt mit AES-256-GCM und HKDF aus einem separaten Geheimnis, nicht mit einer selbst entworfenen Kryptografie. Die Aktenansicht zeigt quellenübergreifende Metadaten, sperrt eingeschränkte Einträge aber für Nicht-Administratoren.
+- **Verifikation.** 21 zusätzliche Unit-Tests prüfen Verschlüsselung und Manipulation, Paperless-Zuordnung und Dubletten, Gmail-OAuth/PKCE sowie Ausschlussregeln, IMAP-UIDVALIDITY, Freigabe- und Limitverhalten. `./aktenplan check` besteht mit 252 Tests vollständig.

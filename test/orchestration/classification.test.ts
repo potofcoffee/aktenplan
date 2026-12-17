@@ -15,7 +15,7 @@ vi.mock('../../src/classifier/pipeline.js', () => ({ classifyDocument: classifyM
 
 const options: ClassificationServiceOptions = {
   getPlan: () => fakePlan(),
-  model: {} as ModelClient,
+  model: { usage: () => ({ promptTokens: 10, completionTokens: 5 }) } as ModelClient,
   classifierOptions: { maxCandidates: 12 } as ClassifierOptions,
 };
 

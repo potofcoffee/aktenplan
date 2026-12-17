@@ -1,16 +1,31 @@
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readFile, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { PDFParse } from 'pdf-parse';
 import { safeSegment } from './aktenzeichen.js';
-import type { FilingAction, InformationObject, SourceKind, SourceReference } from './types.js';
+import type {
+  Attachment,
+  AttachmentProvider,
+  FilingAction,
+  InformationObject,
+  SourceKind,
+  SourceReference,
+} from './types.js';
 
 export interface SourceAdapter {
   fetch(reference: SourceReference): Promise<InformationObject | null>;
+  /** Optional: neue Objekte aus einem ausdrücklich konfigurierten Eingangsbereich melden. */
+  listPending?(limit: number): Promise<readonly SourceReference[]>;
+  fetchAttachment?(reference: SourceReference, attachmentId: string): Promise<Attachment | null>;
 }
 
 export interface TargetAdapter {
-  readonly kind: 'paperless' | 'datei';
-  apply(action: FilingAction, object: InformationObject): Promise<string>;
+  readonly kind: 'paperless' | 'datei' | 'gmail' | 'imap';
+  apply(
+    action: FilingAction,
+    object: InformationObject,
+    attachments?: AttachmentProvider,
+  ): Promise<string>;
 }
 
 const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.text', '.csv', '.eml']);
@@ -33,9 +48,13 @@ function sha256(file: string): Promise<string> {
 /** Liest Text-/E-Mail-Dateien aus einem ausdrücklich konfigurierten Eingangsordner. */
 export class DateiQuelle implements SourceAdapter {
   private readonly root: string;
+  private readonly sourceId: string;
+  private readonly pdfText: boolean;
 
-  public constructor(root: string) {
+  public constructor(root: string, sourceId = 'lokal', pdfText = true) {
     this.root = root;
+    this.sourceId = sourceId;
+    this.pdfText = pdfText;
   }
 
   public async fetch(reference: SourceReference): Promise<InformationObject | null> {
@@ -46,8 +65,20 @@ export class DateiQuelle implements SourceAdapter {
       const info = await stat(file);
       if (!info.isFile() || info.size > MAX_SOURCE_BYTES) return null;
       const extension = path.extname(file).toLowerCase();
-      if (!TEXT_EXTENSIONS.has(extension)) return null;
-      const content = await readFile(file, 'utf8');
+      const isPdf = extension === '.pdf' && this.pdfText;
+      if (!TEXT_EXTENSIONS.has(extension) && !isPdf) return null;
+      let content: string;
+      if (isPdf) {
+        const bytes = await readFile(file);
+        const parser = new PDFParse({ data: new Uint8Array(bytes) });
+        try {
+          content = (await parser.getText()).text.slice(0, MAX_SOURCE_BYTES);
+        } finally {
+          await parser.destroy();
+        }
+      } else {
+        content = await readFile(file, 'utf8');
+      }
       const subject = /^Subject:[ \t]*(.+)$/mu.exec(content)?.[1] ?? '';
       return {
         reference,
@@ -62,6 +93,31 @@ export class DateiQuelle implements SourceAdapter {
       };
     } catch {
       return null;
+    }
+  }
+
+  public async listPending(limit: number): Promise<readonly SourceReference[]> {
+    try {
+      const entries = await readdir(this.root, { withFileTypes: true });
+      const files = await Promise.all(
+        entries
+          .filter(
+            (entry) =>
+              entry.isFile() &&
+              (TEXT_EXTENSIONS.has(path.extname(entry.name).toLowerCase()) ||
+                (this.pdfText && path.extname(entry.name).toLowerCase() === '.pdf')),
+          )
+          .map(async (entry) => ({
+            name: entry.name,
+            mtime: (await stat(path.join(this.root, entry.name))).mtimeMs,
+          })),
+      );
+      return files
+        .sort((left, right) => left.mtime - right.mtime)
+        .slice(0, Math.max(1, limit))
+        .map((file) => ({ kind: 'datei' as const, sourceId: this.sourceId, objectId: file.name }));
+    } catch {
+      return [];
     }
   }
 }
@@ -148,6 +204,21 @@ export class SourceRegistry {
     const adapter = this.adapters.get(reference.kind);
     return adapter ? adapter.fetch(reference) : null;
   }
+
+  public async listPending(limit: number): Promise<readonly SourceReference[]> {
+    const references: SourceReference[] = [];
+    for (const adapter of this.adapters.values()) {
+      if (!adapter.listPending) continue;
+      references.push(...(await adapter.listPending(limit)));
+      if (references.length >= limit) break;
+    }
+    return references.slice(0, limit);
+  }
+
+  public attachment(kind: SourceKind): AttachmentProvider | null {
+    const adapter = this.adapters.get(kind);
+    return adapter && 'fetchAttachment' in adapter ? (adapter as AttachmentProvider) : null;
+  }
 }
 
 export class TargetRegistry {
@@ -161,10 +232,21 @@ export class TargetRegistry {
     return this.adapters.has(kind);
   }
 
-  public async apply(action: FilingAction, object: InformationObject): Promise<string> {
-    const kind = action.type === 'paperless.assign' ? 'paperless' : 'datei';
+  public async apply(
+    action: FilingAction,
+    object: InformationObject,
+    attachments?: AttachmentProvider,
+  ): Promise<string> {
+    const kind =
+      action.type === 'paperless.assign' || action.type === 'paperless.import'
+        ? 'paperless'
+        : action.type === 'gmail.label'
+          ? 'gmail'
+          : action.type === 'imap.move'
+            ? 'imap'
+            : 'datei';
     const adapter = this.adapters.get(kind);
     if (!adapter) throw new Error(`Für ${kind} ist kein Ziel konfiguriert.`);
-    return adapter.apply(action, object);
+    return adapter.apply(action, object, attachments);
   }
 }

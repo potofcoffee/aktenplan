@@ -59,5 +59,7 @@ export function classifiedProposal(code = 'P21.1'): ClassificationProposal {
     snapshotCommit: 'a'.repeat(40),
     reason: null,
     errorCode: null,
+    promptTokens: 100,
+    completionTokens: 50,
   };
 }

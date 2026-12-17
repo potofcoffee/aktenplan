@@ -15,6 +15,12 @@ import { createAktenplanTools } from './tools.js';
 import type Database from 'better-sqlite3';
 import type Provider from 'oidc-provider';
 import type { AuthInfo } from '@modelcontextprotocol/server';
+import { createOrchestrationWriteTools } from '../orchestration/mcp-write.js';
+import { FILING_STRATEGIES, INFORMATION_PROFILES, JOB_PURPOSES } from '../orchestration/types.js';
+import { MCP_RESOURCE_SCOPES } from '../security/oauth-provider.js';
+
+/** Ordered bounded map from access token to account for write-tool attribution. */
+const tokenAccounts = new Map<string, string>();
 
 /** Registriert die OAuth-Discovery-Dokumente und den zunächst fail-closed MCP-Endpunkt. */
 export function registerMcpHttp(
@@ -59,6 +65,9 @@ export function registerMcpHttp(
           OAuthErrorCode.InvalidToken,
           'OAuth-Freigabe oder Benutzerkonto widerrufen.',
         );
+      tokenAccounts.delete(token);
+      tokenAccounts.set(token, accessToken.accountId);
+      if (tokenAccounts.size > 1000) tokenAccounts.delete(tokenAccounts.keys().next().value ?? '');
       return {
         token,
         clientId: accessToken.client.clientId,
@@ -85,7 +94,7 @@ export function registerMcpHttp(
       grant_types_supported: ['authorization_code'],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
-      scopes_supported: ['aktenplan.read'],
+      scopes_supported: [...MCP_RESOURCE_SCOPES],
       client_id_metadata_document_supported: false,
     }),
   );
@@ -94,7 +103,21 @@ export function registerMcpHttp(
       resource,
       authorization_servers: [issuer],
       bearer_methods_supported: ['header'],
-      scopes_supported: ['aktenplan.read'],
+      scopes_supported: [...MCP_RESOURCE_SCOPES],
+    }),
+  );
+  const writeAuthenticate = requireBearerAuth({
+    verifier,
+    expectedResource: new URL(resource),
+    requiredScopes: ['aktenplan.verwalten'],
+    resourceMetadataUrl: `${issuer}/.well-known/oauth-protected-resource/mcp`,
+  });
+  app.get('/.well-known/oauth-protected-resource/mcp-verwaltung', async (_request, reply) =>
+    reply.header('Cache-Control', 'public, max-age=300').send({
+      resource: `${issuer}/mcp/verwaltung`,
+      authorization_servers: [issuer],
+      bearer_methods_supported: ['header'],
+      scopes_supported: ['aktenplan.verwalten'],
     }),
   );
   const handler = createMcpHandler(() => {
@@ -258,6 +281,106 @@ export function registerMcpHttp(
       }
       if (!getPlan()) return reply.code(503).send({ error: 'Datenbestand nicht verfügbar.' });
       const response = await handler.fetch(webRequest, { authInfo });
+      for (const [name, value] of response.headers) reply.header(name, value);
+      reply.hijack();
+      reply.raw.writeHead(response.status);
+      if (response.body) {
+        for await (const chunk of response.body) {
+          if (!reply.raw.write(Buffer.from(chunk))) await once(reply.raw, 'drain');
+        }
+      }
+      reply.raw.end();
+      return reply;
+    },
+  });
+  app.route({
+    method: ['GET', 'POST', 'DELETE'],
+    url: '/mcp/verwaltung',
+    handler: async (request, reply) => {
+      if (!config.ABLAGE_ENABLED || !config.ABLAGE_MCP_SCHREIBEN)
+        return reply.code(404).send({ error: 'Nicht gefunden' });
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(request.headers)) {
+        if (typeof value === 'string') headers.set(name, value);
+        else if (Array.isArray(value)) headers.set(name, value.join(', '));
+      }
+      const body = request.body === undefined ? undefined : JSON.stringify(request.body);
+      const webRequest = new Request(new URL(request.url, issuer), {
+        method: request.method,
+        headers,
+        ...(body === undefined || request.method === 'GET' || request.method === 'HEAD'
+          ? {}
+          : { body }),
+      });
+      const authInfo = await writeAuthenticate(webRequest);
+      if (authInfo instanceof Response) {
+        for (const [name, value] of authInfo.headers) reply.header(name, value);
+        return reply.code(authInfo.status).send(Buffer.from(await authInfo.arrayBuffer()));
+      }
+      const userId = tokenAccounts.get(authInfo.token);
+      if (!userId) return reply.code(401).send({ error: 'Benutzerkonto nicht ermittelt.' });
+      const tools = createOrchestrationWriteTools(database, userId);
+      const writeHandler = createMcpHandler(() => {
+        const server = new McpServer({ name: 'aktenplan-verwaltung', version: '0.1.0' });
+        const annotations = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
+        server.registerTool(
+          'auftrag_anlegen',
+          {
+            description:
+              'Legt einen Ablage-Auftrag an. Trockenlauf ist voreingestellt; Freigaben brauchen Administratorrecht.',
+            inputSchema: z.object({
+              quellart: z.enum(['paperless', 'gmail', 'imap', 'datei', 'manuell']),
+              quellkennung: z.string().min(1).max(64),
+              objektkennung: z.string().min(1).max(256),
+              profil: z.enum(INFORMATION_PROFILES),
+              zweck: z.enum(JOB_PURPOSES),
+              strategie: z.enum(FILING_STRATEGIES),
+              trockenlauf: z.boolean().optional(),
+              freigabe: z.boolean().optional(),
+            }),
+            annotations,
+          },
+          (input) => ({
+            content: [{ type: 'text', text: JSON.stringify(tools.auftrag_anlegen(input)) }],
+          }),
+        );
+        const idSchema = { id: z.string().min(1).max(36) };
+        server.registerTool(
+          'auftrag_pausieren',
+          {
+            description: 'Pausiert einen fälligen Ablage-Auftrag.',
+            inputSchema: idSchema,
+            annotations,
+          },
+          ({ id }) => ({
+            content: [{ type: 'text', text: JSON.stringify(tools.auftrag_pausieren(id)) }],
+          }),
+        );
+        server.registerTool(
+          'auftrag_fortsetzen',
+          {
+            description: 'Setzt einen pausierten Ablage-Auftrag fort.',
+            inputSchema: idSchema,
+            annotations,
+          },
+          ({ id }) => ({
+            content: [{ type: 'text', text: JSON.stringify(tools.auftrag_fortsetzen(id)) }],
+          }),
+        );
+        server.registerTool(
+          'auftrag_abbrechen',
+          {
+            description: 'Bricht einen Ablage-Auftrag ab.',
+            inputSchema: idSchema,
+            annotations,
+          },
+          ({ id }) => ({
+            content: [{ type: 'text', text: JSON.stringify(tools.auftrag_abbrechen(id)) }],
+          }),
+        );
+        return server;
+      });
+      const response = await writeHandler.fetch(webRequest, { authInfo });
       for (const [name, value] of response.headers) reply.header(name, value);
       reply.hijack();
       reply.raw.writeHead(response.status);
