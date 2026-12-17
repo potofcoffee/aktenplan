@@ -41,12 +41,11 @@ const gmail = (id: string): MailboxConfig => ({
   name: `Postfach ${id}`,
   aktiv: true,
   einstellungen: {
-    clientId: `client-${id}`,
-    clientSecret: `secret-${id}`,
-    redirectUri: 'https://aktenplan.example/oauth/gmail/callback',
     labels: ['Rechnungen'],
     statusLabels: ['Erledigt'],
     modus: 'archiviert',
+    intervallMinuten: 5,
+    batchGroesse: 10,
   },
 });
 const imap = (id: string): MailboxConfig => ({
@@ -61,6 +60,8 @@ const imap = (id: string): MailboxConfig => ({
     password: `pass-${id}`,
     archivOrdner: 'Archiv',
     eingangOrdner: 'INBOX',
+    intervallMinuten: 0,
+    batchGroesse: 10,
   },
 });
 
@@ -73,12 +74,13 @@ describe('Postfach-Konfiguration', () => {
       .prepare('SELECT konfiguration FROM orchestration_mailboxes WHERE id=?')
       .get('gmail-eins') as { konfiguration: string };
     expect(stored.konfiguration).not.toContain('secret-gmail-eins');
-    expect(loadCredential(database, 'gmail-client-secret:gmail-eins')).toBeTruthy();
+    expect(stored.konfiguration).toContain('"intervallMinuten":5');
+    expect(stored.konfiguration).toContain('"batchGroesse":10');
     const mailboxes = listMailboxes(database, secret);
     expect(mailboxes.map((entry) => entry.id)).toEqual(['gmail-eins', 'gmail-zwei', 'imap-eins']);
     const first = mailboxes[0];
     expect(first?.typ).toBe('gmail');
-    if (first?.typ === 'gmail') expect(first.einstellungen.clientSecret).toBe('secret-gmail-eins');
+    if (first?.typ === 'gmail') expect(first.einstellungen.intervallMinuten).toBe(5);
     const third = mailboxes[2];
     if (third?.typ === 'imap') expect(third.einstellungen.password).toBe('pass-imap-eins');
   });
@@ -89,6 +91,20 @@ describe('Postfach-Konfiguration', () => {
     saveMailbox(database, secret, { ...gmail('postfach'), name: 'Umbenannt' });
     expect(listMailboxes(database, secret)).toHaveLength(1);
     expect(getMailbox(database, secret, 'postfach')?.name).toBe('Umbenannt');
+    if (getMailbox(database, secret, 'postfach')?.typ === 'gmail')
+      expect(getMailbox(database, secret, 'postfach')?.einstellungen.intervallMinuten).toBe(5);
+    expect(() =>
+      saveMailbox(database, secret, {
+        ...gmail('ungueltig-intervall'),
+        einstellungen: { ...gmail('x').einstellungen, intervallMinuten: -1 },
+      }),
+    ).toThrow();
+    expect(() =>
+      saveMailbox(database, secret, {
+        ...gmail('ungueltig-batch'),
+        einstellungen: { ...gmail('x').einstellungen, batchGroesse: 0 },
+      }),
+    ).toThrow();
   });
 
   it('entfernt Konfiguration, Geheimnisse und Nachrichtenstatus beim Löschen', () => {

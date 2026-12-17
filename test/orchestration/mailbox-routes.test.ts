@@ -9,6 +9,7 @@ import type Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../src/config/env.js';
 import type { GmailOAuth } from '../../src/orchestration/gmail.js';
+import type { SourceReference } from '../../src/orchestration/types.js';
 import {
   defaultRedirectUri,
   registerMailboxRoutes,
@@ -34,7 +35,7 @@ interface Setup {
   readonly oauth: ReturnType<typeof vi.fn>;
 }
 
-async function setup(): Promise<Setup> {
+async function setup(pending: readonly SourceReference[] = []): Promise<Setup> {
   const directory = await mkdtemp(path.join(tmpdir(), 'aktenplan-mailbox-routes-'));
   directories.push(directory);
   const database = await openDatabase(directory);
@@ -82,6 +83,11 @@ async function setup(): Promise<Setup> {
     config,
     secret,
     oauth as unknown as (id: string) => GmailOAuth,
+    () => ({
+      listPending: (): Promise<readonly SourceReference[]> => Promise.resolve(pending),
+      fetch: (): Promise<null> => Promise.resolve(null),
+    }),
+    () => null,
   );
   await app.ready();
   return {
@@ -105,12 +111,11 @@ const gmailPayload = (config: AppConfig, id = 'postfach-eins'): URLSearchParams 
     id,
     typ: 'gmail',
     name: 'Evangelisches Postfach',
-    clientId: 'client-1',
-    clientSecret: 'geheimnis',
-    redirectUri: 'https://aktenplan.example/oauth/gmail/callback',
     labels: 'Rechnungen, Gehalt',
     statusLabels: 'Erledigt',
     modus: 'archiviert',
+    intervallMinuten: '5',
+    batchGroesse: '10',
     csrf: csrfFor(config, 'admin-1'),
   });
 
@@ -142,6 +147,10 @@ describe('Postfach-Verwaltung in der Oberfläche', () => {
     expect(initial.body).toContain('data-copy-redirect');
     expect(initial.body).toContain('https://aktenplan.example/oauth/gmail/callback');
     expect(initial.body).toContain('/mailboxes.js');
+    expect(initial.body).toContain('name="intervallMinuten"');
+    expect(initial.body).toContain('Prüfintervall in Minuten (0 = aus)');
+    expect(initial.body).toContain('name="batchGroesse"');
+    expect(initial.body).not.toContain('name="clientId"');
     expect(defaultRedirectUri(config)).toBe('https://aktenplan.example/oauth/gmail/callback');
     const created = await app.inject({
       method: 'POST',
@@ -169,6 +178,8 @@ describe('Postfach-Verwaltung in der Oberfläche', () => {
         password: 'geheim',
         archivOrdner: 'Archiv',
         eingangOrdner: 'INBOX',
+        intervallMinuten: '0',
+        batchGroesse: '10',
         csrf: csrfFor(config, 'admin-1'),
       }).toString(),
     });
@@ -197,6 +208,8 @@ describe('Postfach-Verwaltung in der Oberfläche', () => {
         password: 'geheim',
         archivOrdner: 'Archiv',
         eingangOrdner: 'INBOX',
+        intervallMinuten: '0',
+        batchGroesse: '10',
       }).toString(),
     });
     expect(response.statusCode).toBe(403);
@@ -239,6 +252,40 @@ describe('Postfach-Verwaltung in der Oberfläche', () => {
     });
     expect(removed.statusCode).toBe(303);
     expect(getMailbox(database, secret, 'postfach-eins')).toBeNull();
+    await app.close();
+  });
+
+  it('merkt eine Testnachricht als Trockenlauf-Auftrag vor', async () => {
+    const reference: SourceReference = {
+      kind: 'gmail',
+      sourceId: 'postfach-eins',
+      objectId: 'synthetische-nachricht',
+    };
+    const { app, config, adminToken, database } = await setup([reference]);
+    await app.inject({
+      method: 'POST',
+      url: '/postfaecher',
+      headers: { ...session(adminToken), 'content-type': 'application/x-www-form-urlencoded' },
+      payload: gmailPayload(config).toString(),
+    });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/postfaecher/postfach-eins/testen',
+      headers: { ...session(adminToken), 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ csrf: csrfFor(config, 'admin-1') }).toString(),
+    });
+    expect(response.statusCode).toBe(303);
+    expect(response.headers.location).toMatch(/^\/auftraege\//u);
+    const jobs = database.prepare('SELECT COUNT(*) AS n FROM orchestration_jobs').get() as {
+      n: number;
+    };
+    expect(jobs.n).toBe(1);
+    const job = database.prepare('SELECT dry_run, source_id FROM orchestration_jobs').get() as {
+      dry_run: number;
+      source_id: string;
+    };
+    expect(job.dry_run).toBe(1);
+    expect(job.source_id).toBe('postfach-eins');
     await app.close();
   });
 });

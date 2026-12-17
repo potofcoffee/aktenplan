@@ -11,15 +11,23 @@ export const MAILBOX_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}$/u;
 const mailboxIdSchema = z.string().regex(MAILBOX_ID_PATTERN);
 const nameSchema = z.string().trim().min(1).max(100);
 const labelSchema = z.array(z.string().trim().min(1).max(100)).max(20);
+const intervallSchema = z.number().int().min(0).max(1440);
+const batchSchema = z.number().int().min(1).max(100);
+
+/** OAuth-Client ist installationsweit und kommt aus der Umgebungskonfiguration. */
+export interface GmailOAuthConfig {
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly redirectUri: string;
+}
 
 export const gmailSettingsSchema = z
   .object({
-    clientId: z.string().trim().min(1).max(300),
-    clientSecret: z.string().max(300),
-    redirectUri: z.string().url().max(500),
     labels: labelSchema,
     statusLabels: labelSchema,
     modus: z.enum(['archiviert', 'labels']),
+    intervallMinuten: intervallSchema,
+    batchGroesse: batchSchema,
   })
   .strict();
 
@@ -31,6 +39,8 @@ export const imapSettingsSchema = z
     password: z.string().max(300),
     archivOrdner: z.string().trim().min(1).max(120),
     eingangOrdner: z.string().trim().min(1).max(120),
+    intervallMinuten: intervallSchema,
+    batchGroesse: batchSchema,
   })
   .strict();
 
@@ -92,14 +102,7 @@ function parseStored(
   const parsed = mailboxSchema.safeParse(raw);
   if (!parsed.success) return null;
   const mailbox = parsed.data;
-  if (mailbox.typ === 'gmail') {
-    const value = loadCredential(database, secretId(mailbox.id, 'gmail-client-secret'));
-    const decrypted = value ? decryptSecret(secret, value) : null;
-    return {
-      ...mailbox,
-      einstellungen: { ...mailbox.einstellungen, clientSecret: decrypted ?? '' },
-    };
-  }
+  if (mailbox.typ === 'gmail') return mailbox;
   const value = loadCredential(database, secretId(mailbox.id, 'imap-password'));
   const decrypted = value ? decryptSecret(secret, value) : null;
   return {
@@ -144,10 +147,7 @@ export function saveMailbox(
 ): void {
   const validated = mailboxSchema.parse(mailbox);
   const { einstellungen, ...rest } = validated;
-  const stored =
-    validated.typ === 'gmail'
-      ? { ...einstellungen, clientSecret: '' }
-      : { ...einstellungen, password: '' };
+  const stored = validated.typ === 'gmail' ? einstellungen : { ...einstellungen, password: '' };
   database
     .prepare(
       `INSERT INTO orchestration_mailboxes(id, typ, anzeige_name, aktiv, konfiguration, aktualisiert_am)
@@ -165,11 +165,7 @@ export function saveMailbox(
       new Date().toISOString(),
     );
   if (validated.typ === 'gmail') {
-    storeCredential(
-      database,
-      secretId(validated.id, 'gmail-client-secret'),
-      encryptSecret(secret, validated.einstellungen.clientSecret),
-    );
+    deleteCredential(database, secretId(validated.id, 'gmail-client-secret'));
   } else {
     storeCredential(
       database,
@@ -189,11 +185,14 @@ export function deleteMailbox(database: Database.Database, id: string): void {
   database.prepare('DELETE FROM orchestration_mail_state WHERE source_id=?').run(id);
 }
 
-export function gmailConfigOf(mailbox: MailboxConfig & { readonly typ: 'gmail' }): GmailConfig {
+export function gmailConfigOf(
+  mailbox: MailboxConfig & { readonly typ: 'gmail' },
+  oauth: GmailOAuthConfig,
+): GmailConfig {
   return {
-    clientId: mailbox.einstellungen.clientId,
-    clientSecret: mailbox.einstellungen.clientSecret,
-    redirectUri: mailbox.einstellungen.redirectUri,
+    clientId: oauth.clientId,
+    clientSecret: oauth.clientSecret,
+    redirectUri: oauth.redirectUri,
     sourceId: mailbox.id,
     labels: [...mailbox.einstellungen.labels],
     statusLabels: [...mailbox.einstellungen.statusLabels],
@@ -224,12 +223,14 @@ export function buildMailboxAdapters(
   database: Database.Database,
   secret: string,
   mailbox: MailboxConfig,
+  oauth: GmailOAuthConfig | null,
 ): MailboxAdapters {
   if (mailbox.typ === 'gmail') {
-    const config = gmailConfigOf(mailbox);
-    const oauth = new GmailOAuth(database, secret, config);
+    if (!oauth) throw new Error('Für Gmail ist noch kein OAuth-Client konfiguriert.');
+    const config = gmailConfigOf(mailbox, oauth);
+    const oauthManager = new GmailOAuth(database, secret, config);
     const source = new GmailQuelle(database, secret, config);
-    return { source, target: new GmailZiel(() => source.accessToken()), oauth };
+    return { source, target: new GmailZiel(() => source.accessToken()), oauth: oauthManager };
   }
   const config = imapConfigOf(mailbox);
   return {

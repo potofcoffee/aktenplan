@@ -19,6 +19,7 @@ import {
   buildMailboxAdapters,
   getMailbox,
   listMailboxes,
+  type GmailOAuthConfig,
   type MailboxConfig,
 } from './mailboxes.js';
 import { registerMailboxRoutes } from './mailbox-routes.js';
@@ -26,7 +27,13 @@ import { PaperlessZiel } from './paperless.js';
 import { registerOrchestrationRoutes } from './routes.js';
 import { hasHash, markHash, recoverOrchestrationJobs } from './store.js';
 import type { InformationObject } from './types.js';
-import { enqueueFromSources, tick, type JobResult, type WorkerDependencies } from './worker.js';
+import {
+  enqueueFromMailbox,
+  enqueueFromSources,
+  tick,
+  type JobResult,
+  type WorkerDependencies,
+} from './worker.js';
 
 export interface Orchestration {
   readonly manualSource: ManuelleQuelle;
@@ -36,6 +43,8 @@ export interface Orchestration {
   recover(): number;
   tick(maxJobs?: number): Promise<JobResult[]>;
   enqueue(): Promise<number>;
+  /** Prüft alle Postfächer mit aktivem, konfiguriertem Intervall. */
+  scanMailboxes(): Promise<number>;
   readonly gmailOAuth: GmailOAuth | null;
   readonly mailboxOAuth: (sourceId: string) => GmailOAuth | null;
   classify(
@@ -145,6 +154,14 @@ export function createOrchestration(
   }
 
   const secret = config.ABLAGE_CREDENTIAL_SECRET;
+  const oauthConfig = (): GmailOAuthConfig | null =>
+    config.ABLAGE_GMAIL_CLIENT_ID
+      ? {
+          clientId: config.ABLAGE_GMAIL_CLIENT_ID,
+          clientSecret: config.ABLAGE_GMAIL_CLIENT_SECRET,
+          redirectUri: config.ABLAGE_GMAIL_REDIRECT_URI,
+        }
+      : null;
   const activeMailboxes = (): readonly MailboxConfig[] =>
     listMailboxes(database, secret).filter((mailbox) => mailbox.aktiv);
   const mailboxFor = (kind: 'gmail' | 'imap', sourceId: string): MailboxConfig | null => {
@@ -154,21 +171,47 @@ export function createOrchestration(
   sources.setResolver(
     (kind, sourceId) => {
       if (kind !== 'gmail' && kind !== 'imap') return null;
+      if (kind === 'gmail' && !oauthConfig()) return null;
       const mailbox = mailboxFor(kind, sourceId);
-      return mailbox ? buildMailboxAdapters(database, secret, mailbox).source : null;
+      return mailbox ? buildMailboxAdapters(database, secret, mailbox, oauthConfig()).source : null;
     },
     () => activeMailboxes().map((mailbox) => ({ kind: mailbox.typ, sourceId: mailbox.id })),
   );
   targets.setResolver((kind, sourceId) => {
     if (kind !== 'gmail' && kind !== 'imap') return null;
     const mailbox = mailboxFor(kind, sourceId);
-    return mailbox ? buildMailboxAdapters(database, secret, mailbox).target : null;
+    return mailbox ? buildMailboxAdapters(database, secret, mailbox, oauthConfig()).target : null;
   });
   const mailboxOAuth = (sourceId: string): GmailOAuth | null => {
     const mailbox = mailboxFor('gmail', sourceId);
     return mailbox && mailbox.typ === 'gmail'
-      ? buildMailboxAdapters(database, secret, mailbox).oauth
+      ? buildMailboxAdapters(database, secret, mailbox, oauthConfig()).oauth
       : null;
+  };
+
+  const lastScan = new Map<string, number>();
+  const scanMailboxes = async (): Promise<number> => {
+    let created = 0;
+    for (const mailbox of activeMailboxes()) {
+      const einstellungen = mailbox.einstellungen;
+      if (einstellungen.intervallMinuten <= 0) continue;
+      if (mailbox.typ === 'gmail' && !oauthConfig()) continue;
+      const now = Date.now();
+      if (now - (lastScan.get(mailbox.id) ?? 0) < einstellungen.intervallMinuten * 60_000) continue;
+      lastScan.set(mailbox.id, now);
+      try {
+        const source = buildMailboxAdapters(database, secret, mailbox, oauthConfig()).source;
+        created += await enqueueFromMailbox(
+          dependencies,
+          source,
+          mailbox.id,
+          einstellungen.batchGroesse,
+        );
+      } catch {
+        lastScan.delete(mailbox.id);
+      }
+    }
+    return created;
   };
 
   if (config.ABLAGE_DATEI_ZIEL)
@@ -220,13 +263,27 @@ export function createOrchestration(
     targets,
     registerRoutes: (app): void => {
       registerOrchestrationRoutes(app, database, config, getPlan, manualSource, gmailOAuth);
-      registerMailboxRoutes(app, database, config, secret, mailboxOAuth);
+      registerMailboxRoutes(
+        app,
+        database,
+        config,
+        secret,
+        mailboxOAuth,
+        (sourceId) => {
+          const mailbox = getMailbox(database, secret, sourceId);
+          if (!mailbox?.aktiv) return null;
+          if (mailbox.typ === 'gmail' && !oauthConfig()) return null;
+          return buildMailboxAdapters(database, secret, mailbox, oauthConfig()).source;
+        },
+        getPlan,
+      );
     },
     recover: () => recoverOrchestrationJobs(database),
     gmailOAuth,
     mailboxOAuth,
     tick: (maxJobs = config.ABLAGE_MAX_PARALLEL) => tick(dependencies, maxJobs),
     enqueue: () => enqueueFromSources(dependencies, config.ABLAGE_BATCH_GROESSE),
+    scanMailboxes,
     classify: dependencies.classify,
   };
 }

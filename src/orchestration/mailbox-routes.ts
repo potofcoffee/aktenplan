@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import type { AppConfig } from '../config/env.js';
+import type { PlanService } from '../data/index.js';
 import { getUserSession, type UserSession } from '../security/auth.js';
 import {
   createInteractionCsrfToken,
@@ -11,6 +12,7 @@ import {
   verifyInteractionCsrfToken,
 } from '../security/origin.js';
 import { renderLayout } from '../ui/layout.js';
+import type { SourceAdapter } from './adapters.js';
 import type { GmailOAuth } from './gmail.js';
 import {
   deleteMailbox,
@@ -21,7 +23,7 @@ import {
   saveMailbox,
   type MailboxConfig,
 } from './mailboxes.js';
-import { recordAudit } from './store.js';
+import { createJob, recordAudit } from './store.js';
 
 const CSRF_CONTEXT = 'postfaecher';
 
@@ -44,15 +46,14 @@ const formBase = {
   id: idSchema,
   name: z.string().trim().min(1).max(100),
   aktiv: z.string().optional(),
+  intervallMinuten: z.coerce.number().int().min(0).max(1440),
+  batchGroesse: z.coerce.number().int().min(1).max(100),
   csrf: z.string().max(200).optional(),
 };
 const gmailFormSchema = z
   .object({
     ...formBase,
     typ: z.literal('gmail'),
-    clientId: z.string().trim().min(1).max(300),
-    clientSecret: z.string().max(300),
-    redirectUri: z.string().url().max(500),
     labels: z.string().max(2000),
     statusLabels: z.string().max(2000),
     modus: z.enum(['archiviert', 'labels']),
@@ -108,12 +109,14 @@ export function defaultRedirectUri(config: AppConfig): string {
   return `${config.APP_URL.replace(/\/+$/u, '')}/oauth/gmail/callback`;
 }
 
-function settingsForm(
-  mailbox: MailboxConfig | null,
-  token: string,
+function scanFelder(
   typ: 'gmail' | 'imap',
-  redirectUriDefault: string,
+  settings: { readonly intervallMinuten: number; readonly batchGroesse: number } | null,
 ): string {
+  return `<div class="col-md-4"><label class="form-label" for="${typ}-intervall">Prüfintervall in Minuten (0 = aus)</label><input class="form-control" id="${typ}-intervall" name="intervallMinuten" type="number" min="0" max="1440" step="1" required value="${settings?.intervallMinuten ?? 0}"><small class="form-text">0 deaktiviert das automatische Scannen für dieses Konto.</small></div><div class="col-md-4"><label class="form-label" for="${typ}-batch">Batch-Größe je Lauf</label><input class="form-control" id="${typ}-batch" name="batchGroesse" type="number" min="1" max="100" step="1" required value="${settings?.batchGroesse ?? 10}"><small class="form-text">Höchstzahl neuer Aufträge pro Prüflauf.</small></div>`;
+}
+
+function settingsForm(mailbox: MailboxConfig | null, token: string, typ: 'gmail' | 'imap'): string {
   const id = mailbox?.id ?? '';
   const name = mailbox?.name ?? '';
   const aktiv = mailbox === null || mailbox.aktiv;
@@ -121,10 +124,10 @@ function settingsForm(
   const common = `<div class="col-md-4"><label class="form-label" for="${typ}-id">Kennung</label><input class="form-control" id="${typ}-id" name="id" maxlength="64" pattern="[a-z0-9][a-z0-9-]{1,62}" required value="${escapeHtml(id)}" ${mailbox ? 'readonly' : ''}></div><div class="col-md-5"><label class="form-label" for="${typ}-name">Anzeigename</label><input class="form-control" id="${typ}-name" name="name" maxlength="100" required value="${escapeHtml(name)}"></div><div class="col-md-3 form-check align-self-end pb-2"><input class="form-check-input" type="checkbox" id="${typ}-aktiv" name="aktiv" value="1" ${aktiv ? 'checked' : ''}><label class="form-check-label" for="${typ}-aktiv">Aktiv</label></div>`;
   if (typ === 'gmail') {
     const settings = mailbox?.typ === 'gmail' ? mailbox.einstellungen : null;
-    return `${hidden}<div class="row g-3">${common}<div class="col-md-6"><label class="form-label" for="gmail-client-id">OAuth-Client-ID</label><input class="form-control" id="gmail-client-id" name="clientId" maxlength="300" required value="${escapeHtml(settings?.clientId ?? '')}"></div><div class="col-md-6"><label class="form-label" for="gmail-client-secret">OAuth-Client-Secret</label><input class="form-control" id="gmail-client-secret" name="clientSecret" type="password" maxlength="300" autocomplete="new-password" value=""><small class="form-text">Bei einer Änderung leer lassen, um das gespeicherte Geheimnis zu behalten.</small></div><div class="col-md-6"><label class="form-label" for="gmail-redirect">Redirect-URI</label><input class="form-control" id="gmail-redirect" name="redirectUri" type="url" maxlength="500" required value="${escapeHtml(settings?.redirectUri ?? redirectUriDefault)}"></div><div class="col-md-6"><label class="form-label" for="gmail-modus">Modus</label><select class="form-select" id="gmail-modus" name="modus"><option value="archiviert" ${settings?.modus !== 'labels' ? 'selected' : ''}>Archivierte Nachrichten</option><option value="labels" ${settings?.modus === 'labels' ? 'selected' : ''}>Eingangslabels</option></select></div><div class="col-md-6"><label class="form-label" for="gmail-labels">Eingangslabels (kommagetrennt)</label><input class="form-control" id="gmail-labels" name="labels" maxlength="2000" value="${escapeHtml((settings?.labels ?? []).join(', '))}"></div><div class="col-md-6"><label class="form-label" for="gmail-status">Statuslabels (kommagetrennt)</label><input class="form-control" id="gmail-status" name="statusLabels" maxlength="2000" value="${escapeHtml((settings?.statusLabels ?? []).join(', '))}"></div></div>`;
+    return `${hidden}<div class="row g-3">${common}<div class="col-md-6"><label class="form-label" for="gmail-modus">Eingangsbereich</label><select class="form-select" id="gmail-modus" name="modus"><option value="archiviert" ${settings?.modus !== 'labels' ? 'selected' : ''}>Archivierte Nachrichten (ohne Posteingang)</option><option value="labels" ${settings?.modus === 'labels' ? 'selected' : ''}>Bestimmte Eingangslabels</option></select></div><div class="col-md-6"><label class="form-label" for="gmail-labels">Eingangslabels (kommagetrennt, nur im Labelmodus)</label><input class="form-control" id="gmail-labels" name="labels" maxlength="2000" value="${escapeHtml((settings?.labels ?? []).join(', '))}"></div><div class="col-md-6"><label class="form-label" for="gmail-status">Statuslabels (kommagetrennt)</label><input class="form-control" id="gmail-status" name="statusLabels" maxlength="2000" value="${escapeHtml((settings?.statusLabels ?? []).join(', '))}"></div>${scanFelder('gmail', settings)}</div>`;
   }
   const settings = mailbox?.typ === 'imap' ? mailbox.einstellungen : null;
-  return `${hidden}<div class="row g-3">${common}<div class="col-md-6"><label class="form-label" for="imap-host">Host</label><input class="form-control" id="imap-host" name="host" maxlength="200" required value="${escapeHtml(settings?.host ?? '')}"></div><div class="col-md-3"><label class="form-label" for="imap-port">Port (TLS)</label><input class="form-control" id="imap-port" name="port" type="number" min="1" max="65535" required value="${settings?.port ?? 993}"></div><div class="col-md-3"><label class="form-label" for="imap-user">Benutzer</label><input class="form-control" id="imap-user" name="user" maxlength="200" required value="${escapeHtml(settings?.user ?? '')}"></div><div class="col-md-6"><label class="form-label" for="imap-password">Passwort</label><input class="form-control" id="imap-password" name="password" type="password" maxlength="300" autocomplete="new-password" value=""><small class="form-text">Bei einer Änderung leer lassen, um das gespeicherte Geheimnis zu behalten.</small></div><div class="col-md-3"><label class="form-label" for="imap-archiv">Archivordner</label><input class="form-control" id="imap-archiv" name="archivOrdner" maxlength="120" required value="${escapeHtml(settings?.archivOrdner ?? 'Archiv')}"></div><div class="col-md-3"><label class="form-label" for="imap-eingang">Eingangsordner</label><input class="form-control" id="imap-eingang" name="eingangOrdner" maxlength="120" required value="${escapeHtml(settings?.eingangOrdner ?? 'INBOX')}"></div></div>`;
+  return `${hidden}<div class="row g-3">${common}<div class="col-md-6"><label class="form-label" for="imap-host">Host</label><input class="form-control" id="imap-host" name="host" maxlength="200" required value="${escapeHtml(settings?.host ?? '')}"></div><div class="col-md-3"><label class="form-label" for="imap-port">Port (TLS)</label><input class="form-control" id="imap-port" name="port" type="number" min="1" max="65535" required value="${settings?.port ?? 993}"></div><div class="col-md-3"><label class="form-label" for="imap-user">Benutzer</label><input class="form-control" id="imap-user" name="user" maxlength="200" required value="${escapeHtml(settings?.user ?? '')}"></div><div class="col-md-6"><label class="form-label" for="imap-password">Passwort</label><input class="form-control" id="imap-password" name="password" type="password" maxlength="300" autocomplete="new-password" value=""><small class="form-text">Bei einer Änderung leer lassen, um das gespeicherte Geheimnis zu behalten.</small></div><div class="col-md-3"><label class="form-label" for="imap-archiv">Archivordner</label><input class="form-control" id="imap-archiv" name="archivOrdner" maxlength="120" required value="${escapeHtml(settings?.archivOrdner ?? 'Archiv')}"></div><div class="col-md-3"><label class="form-label" for="imap-eingang">Eingangsordner</label><input class="form-control" id="imap-eingang" name="eingangOrdner" maxlength="120" required value="${escapeHtml(settings?.eingangOrdner ?? 'INBOX')}"></div>${scanFelder('imap', settings)}</div>`;
 }
 
 function renderPage(
@@ -148,13 +151,13 @@ function renderPage(
             ? `<form method="post" action="/postfaecher/gmail/${encodeURIComponent(mailbox.id)}/trennen" class="d-inline"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-sm btn-outline-danger" type="submit">Freigabe trennen</button></form>`
             : `<a class="btn btn-sm btn-outline-primary" href="/postfaecher/gmail/${encodeURIComponent(mailbox.id)}/verbinden">Verbinden</a>`
           : '—';
-      return `<tr><td class="font-monospace">${escapeHtml(mailbox.id)}</td><td>${escapeHtml(mailbox.name)}</td><td>${escapeHtml(mailbox.typ)}</td><td>${mailbox.aktiv ? 'Aktiv' : 'Inaktiv'}</td><td>${connected === true ? 'Verbunden' : connected === false ? 'Nicht verbunden' : 'IMAP'}</td><td>${connection}</td><td><form method="post" action="/postfaecher/${encodeURIComponent(mailbox.id)}/loeschen" class="d-inline"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-sm btn-outline-danger" type="submit">Löschen</button></form></td></tr>`;
+      return `<tr><td class="font-monospace">${escapeHtml(mailbox.id)}</td><td>${escapeHtml(mailbox.name)}</td><td>${escapeHtml(mailbox.typ)}</td><td>${mailbox.aktiv ? 'Aktiv' : 'Inaktiv'}</td><td>${connected === true ? 'Verbunden' : connected === false ? 'Nicht verbunden' : 'IMAP'}</td><td>${connection} <form method="post" action="/postfaecher/${encodeURIComponent(mailbox.id)}/testen" class="d-inline mt-1"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-sm btn-outline-secondary" type="submit" title="Erste ausstehende Nachricht im Trockenlauf klassifizieren">Testnachricht</button></form></td><td><form method="post" action="/postfaecher/${encodeURIComponent(mailbox.id)}/loeschen" class="d-inline"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-sm btn-outline-danger" type="submit">Löschen</button></form></td></tr>`;
     })
     .join('');
   const redirectUri = defaultRedirectUri(config);
-  const gmailHilfe = `<details class="mb-3" data-gmail-hilfe><summary class="fw-semibold">Gmail Schritt für Schritt einrichten</summary><div class="pt-3"><ol><li>In der <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener noreferrer">Google Cloud Console</a> die <strong>Gmail API</strong> für ein Projekt aktivieren.</li><li>Unter <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Anmeldeinformationen</a> <strong>OAuth-Client-ID</strong> erstellen und als Anwendungstyp <strong>Webanwendung</strong> wählen.</li><li>Als <strong>autorisierte Weiterleitungs-URI</strong> genau diesen Wert eintragen: <code class="text-break" data-redirect-uri>${escapeHtml(redirectUri)}</code> <button class="btn btn-sm btn-outline-secondary" type="button" data-copy-redirect data-copy-value="${escapeHtml(redirectUri)}">Kopieren</button><span class="visually-hidden" role="status" aria-live="polite" data-copy-status></span></li><li>Die erzeugte <strong>Client-ID</strong> und das <strong>Client-Secret</strong> in das Formular „Gmail-Postfach anlegen" kopieren. Das Secret wird verschlüsselt gespeichert und nicht wieder angezeigt.</li><li>Nach dem Speichern auf <strong>Verbinden</strong> klicken und den Google-Freigabedialog bestätigen.</li></ol><p class="text-body-secondary mb-0">Die Zugangsdaten stammen aus deinem eigenen Google-Konto; sie können nicht von Aktenplan erzeugt werden. Der Zustimmungsbildschirm muss den Zugriff auf Gmail erlauben.</p></div></details>`;
+  const gmailHilfe = `<details class="mb-3" data-gmail-hilfe><summary class="fw-semibold">Gmail Schritt für Schritt einrichten</summary><div class="pt-3"><ol><li>In der <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener noreferrer">Google Cloud Console</a> die <strong>Gmail API</strong> für ein Projekt aktivieren.</li><li>Unter <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Anmeldeinformationen</a> <strong>OAuth-Client-ID</strong> erstellen und als Anwendungstyp <strong>Webanwendung</strong> wählen.</li><li>Als <strong>autorisierte Weiterleitungs-URI</strong> genau diesen Wert eintragen: <code class="text-break" data-redirect-uri>${escapeHtml(redirectUri)}</code> <button class="btn btn-sm btn-outline-secondary" type="button" data-copy-redirect data-copy-value="${escapeHtml(redirectUri)}">Kopieren</button><span class="visually-hidden" role="status" aria-live="polite" data-copy-status></span></li><li>Client-ID und Client-Secret <strong>einmalig in der .env</strong> des Servers eintragen: <code>ABLAGE_GMAIL_CLIENT_ID</code>, <code>ABLAGE_GMAIL_CLIENT_SECRET</code> und <code>ABLAGE_GMAIL_REDIRECT_URI</code> mit dem Wert oben. Danach den Dienst neu starten.</li><li>Das Postfach unten anlegen und anschließend auf <strong>Verbinden</strong> klicken und den Google-Freigabedialog bestätigen.</li></ol><p class="text-body-secondary mb-0">Die OAuth-Zugangsdaten gelten installationsweit für alle Gmail-Konten und werden nicht pro Konto erfasst. Aktuell: ${config.ABLAGE_GMAIL_CLIENT_ID ? '<span class="badge text-bg-success">OAuth-Client in der Umgebung konfiguriert</span>' : '<span class="badge text-bg-warning">OAuth-Client fehlt in der Umgebung</span>'}</p></div></details>`;
   const editor = (mailbox: MailboxConfig | null, typ: 'gmail' | 'imap'): string =>
-    `<details class="mb-2"><summary class="fw-semibold">${mailbox ? `${escapeHtml(mailbox.name)} bearbeiten` : typ === 'gmail' ? 'Gmail-Postfach anlegen' : 'IMAP-Postfach anlegen'}</summary><form method="post" action="/postfaecher" class="pt-3">${settingsForm(mailbox, token, typ, redirectUri)}<div class="col-12 mt-3"><button class="btn btn-primary" type="submit">Speichern</button></div></form></details>`;
+    `<details class="mb-2"><summary class="fw-semibold">${mailbox ? `${escapeHtml(mailbox.name)} bearbeiten` : typ === 'gmail' ? 'Gmail-Postfach anlegen' : 'IMAP-Postfach anlegen'}</summary><form method="post" action="/postfaecher" class="pt-3">${settingsForm(mailbox, token, typ)}<div class="col-12 mt-3"><button class="btn btn-primary" type="submit">Speichern</button></div></form></details>`;
   const legacyHint = legacyGmail
     ? '<p class="text-body-secondary">Ein Postfach aus der Umgebungskonfiguration bleibt als Rückfall aktiv. Neue Postfächer werden hier angelegt.</p>'
     : '';
@@ -174,6 +177,8 @@ export function registerMailboxRoutes(
   config: AppConfig,
   secret: string,
   oauth: (sourceId: string) => GmailOAuth | null,
+  sourceFor: (sourceId: string) => SourceAdapter | null,
+  getPlan: () => PlanService | null,
 ): void {
   app.get('/mailboxes.js', async (_request, reply) =>
     reply
@@ -188,7 +193,7 @@ export function registerMailboxRoutes(
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/html; charset=utf-8')
-      .send(renderPage(database, config, user, Boolean(config.ABLAGE_GMAIL_CLIENT_ID)));
+      .send(renderPage(database, config, user, Boolean(config.ABLAGE_GMAIL_LABELS)));
   });
 
   app.post('/postfaecher', async (request, reply) => {
@@ -203,19 +208,17 @@ export function registerMailboxRoutes(
     const aktiv = body.aktiv === '1' || body.aktiv === 'on';
     let mailbox: MailboxConfig;
     if (body.typ === 'gmail') {
-      const old = previous?.typ === 'gmail' ? previous.einstellungen.clientSecret : '';
       mailbox = {
         id: body.id,
         typ: 'gmail',
         name: body.name,
         aktiv,
         einstellungen: {
-          clientId: body.clientId,
-          clientSecret: body.clientSecret || old,
-          redirectUri: body.redirectUri,
           labels: commaList(body.labels),
           statusLabels: commaList(body.statusLabels),
           modus: body.modus,
+          intervallMinuten: body.intervallMinuten,
+          batchGroesse: body.batchGroesse,
         },
       };
     } else {
@@ -232,6 +235,8 @@ export function registerMailboxRoutes(
           password: body.password || old,
           archivOrdner: body.archivOrdner,
           eingangOrdner: body.eingangOrdner,
+          intervallMinuten: body.intervallMinuten,
+          batchGroesse: body.batchGroesse,
         },
       };
     }
@@ -261,6 +266,40 @@ export function registerMailboxRoutes(
       detail: parsed.data.id,
     });
     return reply.redirect('/postfaecher', 303);
+  });
+
+  app.post('/postfaecher/:id/testen', async (request, reply) => {
+    const user = requireAdmin(request, reply, database, config);
+    if (!user) return;
+    const parsed = idFormSchema.safeParse({
+      ...(request.params as object),
+      ...(request.body as object),
+    });
+    if (!parsed.success) return reply.code(400).send({ fehler: 'Ungültige Postfachkennung.' });
+    if (!allowed(request, parsed.data.csrf, user, config))
+      return reply.code(403).send({ fehler: 'Ungültige Herkunft der Anfrage.' });
+    const source = sourceFor(parsed.data.id);
+    if (!source?.listPending)
+      return reply.code(400).send({ fehler: 'Für dieses Postfach ist kein Testlauf möglich.' });
+    const references = await source.listPending(1);
+    const reference = references[0];
+    if (!reference) return reply.redirect('/postfaecher?test=leer', 303);
+    const result = createJob(database, {
+      reference,
+      purpose: 'eingang',
+      profile: 'email',
+      strategy: 'nur-klassifizieren',
+      dryRun: true,
+      approvedBy: null,
+      requestedBy: user.id,
+      snapshotCommit: getPlan()?.snapshot.commit ?? null,
+    });
+    recordAudit(database, {
+      actor: user.id,
+      event: 'testnachricht_vorgemerkt',
+      detail: `${parsed.data.id}:${reference.objectId}`,
+    });
+    return reply.redirect(`/auftraege/${encodeURIComponent(result.id)}`, 303);
   });
 
   app.get('/postfaecher/gmail/:id/verbinden', async (request, reply) => {

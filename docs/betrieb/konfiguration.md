@@ -53,13 +53,13 @@ Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Sto
 | `ABLAGE_BATCH_GROESSE`                 | Höchstzahl neu gemeldeter Objekte pro Schedulerlauf                           | `10`                               |
 | `ABLAGE_TOKENLIMIT_PRO_AUFTRAG`        | geschätztes Eingabe-Tokenlimit; `0` deaktiviert                               | `0`                                |
 | `ABLAGE_KOSTENLIMIT_EURO`              | Tagesbudget für KI-Kosten; `0` deaktiviert                                    | `0`                                |
-| `ABLAGE_SCHEDULER_INTERVALL`           | Sekunden zwischen Eingangsprüfungen; `0` deaktiviert                          | `0`                                |
+| `ABLAGE_SCHEDULER_INTERVALL`           | Sekunden zwischen Eingangsprüfungen der Dateiquelle; `0` deaktiviert          | `0`                                |
 | `ABLAGE_MCP_SCHREIBEN`                 | schreibende MCP-Werkzeuge mit eigenem Scope                                   | `false`                            |
 | `ABLAGE_CREDENTIAL_SECRET`             | Geheimnis (>= 32 Zeichen) für verschlüsselte Zugangsdaten                     | leer                               |
 | `ABLAGE_PAPERLESS_URL`                 | HTTPS-Basis-URL der Paperless-Instanz                                         | leer                               |
 | `ABLAGE_PAPERLESS_TOKEN`               | minimal berechtigter Paperless-API-Token                                      | leer                               |
 | `ABLAGE_PAPERLESS_STATUS_LABELS`       | kommagetrennte Statuslabels, die eine Neubearbeitung sperren                  | leer                               |
-| `ABLAGE_GMAIL_CLIENT_ID`               | Google-OAuth-Client-ID                                                        | leer                               |
+| `ABLAGE_GMAIL_CLIENT_ID`               | installationsweite Google-OAuth-Client-ID, nicht kontobezogen                 | leer                               |
 | `ABLAGE_GMAIL_CLIENT_SECRET`           | Google-OAuth-Client-Secret                                                    | leer                               |
 | `ABLAGE_GMAIL_REDIRECT_URI`            | exakte Redirect-URI des OAuth-Callbacks                                       | leer                               |
 | `ABLAGE_GMAIL_LABELS`                  | Eingangslabels im Labelmodus                                                  | leer                               |
@@ -123,7 +123,7 @@ ABLAGE_IMAP_USER=person@example.de
 ABLAGE_IMAP_PASSWORD=<App-Passwort>
 ```
 
-Kostenlimits, Tokenlimit, Batchgröße und Scheduler werden über `ABLAGE_KOSTENLIMIT_EURO`, `ABLAGE_TOKENLIMIT_PRO_AUFTRAG`, `ABLAGE_BATCH_GROESSE` und `ABLAGE_SCHEDULER_INTERVALL` gesteuert. Schreibende MCP-Werkzeuge erfordern `ABLAGE_MCP_SCHREIBEN=true` und den OAuth-Scope `aktenplan.verwalten`; der Lese-Scope `aktenplan.read` bleibt unverändert. Details in [Ablage-Orchestrierung](../ablage-orchestrierung.md).
+Kostenlimits, Tokenlimit, Batchgröße und Scheduler werden über `ABLAGE_KOSTENLIMIT_EURO`, `ABLAGE_TOKENLIMIT_PRO_AUFTRAG`, `ABLAGE_BATCH_GROESSE` und `ABLAGE_SCHEDULER_INTERVALL` gesteuert; letztere gelten nur für die Dateiquelle. Gmail- und IMAP-Konten haben ihr Prüfintervall in Minuten (`0` = aus) und ihre Batch-Größe direkt in `/postfaecher`. Die Google-OAuth-Werte `ABLAGE_GMAIL_CLIENT_ID`, `ABLAGE_GMAIL_CLIENT_SECRET` und `ABLAGE_GMAIL_REDIRECT_URI` werden einmalig pro Installation gesetzt und nach einer Änderung neu gestartet. Schreibende MCP-Werkzeuge erfordern `ABLAGE_MCP_SCHREIBEN=true` und den OAuth-Scope `aktenplan.verwalten`; der Lese-Scope `aktenplan.read` bleibt unverändert. Details in [Ablage-Orchestrierung](../ablage-orchestrierung.md).
 
 Die Verwaltung liegt unter `/auftraege` und ist ausschließlich angemeldeten Personen zugänglich. Aufträge sind standardmäßig Trockenläufe; Änderungen an Zielsystemen erfordern eine ausdrückliche, auf Administratoren beschränkte Freigabe. Der Arbeiter läuft im Webcontainer, reservierte Aufträge werden nach einem Neustart fortgesetzt. Details, Grenzen und der Ausblick auf Gmail, IMAP, Paperless und NAS stehen in [Ablage-Orchestrierung](../ablage-orchestrierung.md) und [ADR 0008](../adr/0008-ablage-orchestrierung.md).
 

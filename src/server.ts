@@ -266,6 +266,9 @@ if (orchestration) {
   setInterval(() => {
     void orchestration.tick();
   }, 2_000).unref();
+  setInterval(() => {
+    void orchestration.scanMailboxes();
+  }, 10_000).unref();
   if (config.ABLAGE_SCHEDULER_INTERVALL > 0)
     setInterval(() => {
       void orchestration.enqueue();

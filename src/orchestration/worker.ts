@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { PlanService } from '../data/index.js';
-import type { SourceRegistry, TargetRegistry } from './adapters.js';
+import type { SourceAdapter, SourceRegistry, TargetRegistry } from './adapters.js';
 import { planActions } from './planning.js';
 import {
   claimNextJob,
@@ -236,6 +236,33 @@ export async function enqueueFromSources(
       reference,
       purpose: 'eingang',
       profile: reference.kind === 'gmail' || reference.kind === 'imap' ? 'email' : 'datei',
+      strategy: dependencies.defaultStrategy ?? 'nur-klassifizieren',
+      dryRun: dependencies.defaultDryRun ?? true,
+      approvedBy: null,
+      requestedBy: 'scheduler',
+      snapshotCommit: dependencies.getPlan()?.snapshot.commit ?? null,
+    });
+    if (result.created) created += 1;
+  }
+  return created;
+}
+
+/** Meldet neue Nachrichten eines einzelnen Postfachs bis zur konfigurierten Batch-Größe. */
+export async function enqueueFromMailbox(
+  dependencies: WorkerDependencies,
+  source: SourceAdapter,
+  sourceId: string,
+  limit: number,
+): Promise<number> {
+  if (!source.listPending) return 0;
+  const references = await source.listPending(limit);
+  let created = 0;
+  for (const reference of references) {
+    if (reference.sourceId !== sourceId) continue;
+    const result = createJob(dependencies.database, {
+      reference,
+      purpose: 'eingang',
+      profile: 'email',
       strategy: dependencies.defaultStrategy ?? 'nur-klassifizieren',
       dryRun: dependencies.defaultDryRun ?? true,
       approvedBy: null,
