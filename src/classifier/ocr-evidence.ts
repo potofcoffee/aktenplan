@@ -117,21 +117,98 @@ export function ocrIllegible(ocr: string): boolean {
   return /\b(?:unleserlich|xxxx|xx xx|xx xx xxxx|\?\?)\b/iu.test(normalizeOcr(ocr));
 }
 
-/** Das Datum muss als vollständiges Datum oder als Monat/Jahr im OCR belegt sein. */
-export function dateOccursInOcr(ocr: string, isoDate: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(isoDate)) return false;
-  const normalized = normalizeOcr(ocr);
+const englishMonths: Readonly<Record<string, number>> = {
+  january: 1,
+  february: 2,
+  march: 3,
+  april: 4,
+  may: 5,
+  june: 6,
+  july: 7,
+  august: 8,
+  september: 9,
+  october: 10,
+  november: 11,
+  december: 12,
+};
+
+/** Normalisierte Fundstellenvarianten eines vollständigen Datumswerts. */
+function dateNeedles(isoDate: string): string[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(isoDate)) return [];
   const [year, month, day] = isoDate.split('-') as [string, string, string];
+  const monthNumber = Number(month);
+  const englishName = Object.entries(englishMonths).find(([, value]) => value === monthNumber)?.[0];
   const variants = [
     isoDate,
     `${day}.${month}.${year}`,
     `${Number(day)}.${Number(month)}.${year}`,
     `${day} ${month} ${year}`,
+    ...(englishName
+      ? [`${Number(day)} ${englishName} ${year}`, `${englishName} ${Number(day)} ${year}`]
+      : []),
   ];
-  return variants.some((variant) => {
-    const key = normalizeOcr(variant);
-    return key.length > 0 && normalized.includes(key);
-  });
+  return [...new Set(variants.map((variant) => normalizeOcr(variant)).filter(Boolean))].sort(
+    (left, right) => right.length - left.length,
+  );
+}
+
+/** Das Datum muss als vollständiges Datum im OCR belegt sein. */
+export function dateOccursInOcr(ocr: string, isoDate: string): boolean {
+  const normalized = normalizeOcr(ocr);
+  return dateNeedles(isoDate).some((needle) => normalized.includes(needle));
+}
+
+export interface DateOccurrence {
+  readonly index: number;
+  /** Unmittelbar vorangestellte Rolle spricht für ein Ausstellungsdatum. */
+  readonly issueRole: boolean;
+  /** Unmittelbar vorangestellte Rolle schließt ein Ausstellungsdatum aus. */
+  readonly excludedRole: boolean;
+}
+
+const issueRolePattern =
+  /\b(?:ausgestellt|ausstellungsdatum|dokumentdatum|datum vom|rechnungsdatum|rechnung vom|bescheiddatum|bescheid vom|briefdatum|schreiben vom|date of issue|issue date|issued on|issued)\b/iu;
+const excludedRolePattern =
+  /\b(?:geboren|geburtsdatum|formularstand|stand vom|druckdatum|gedruckt am|importdatum|importiert am|stammdatum|stammdaten|gescannt|scandatum|scannt am|frist|gültig bis|gueltig bis|valid through|valid until|lieferdatum|geliefert am|elstam|übermittelt am|einführung|einführungstermin|leistungsende|vertragsbeginn|vertragsende|versicherungsbeginn)\b/iu;
+
+/** Alle OCR-Fundstellen eines Datumswerts samt kategorialer Rolle. */
+export function dateOccurrencesInOcr(ocr: string, isoDate: string): readonly DateOccurrence[] {
+  const normalized = normalizeOcr(ocr);
+  const occurrences: DateOccurrence[] = [];
+  for (const needle of dateNeedles(isoDate)) {
+    let from = 0;
+    for (;;) {
+      const index = normalized.indexOf(needle, from);
+      if (index < 0) break;
+      const prefix = normalized.slice(Math.max(0, index - 30), index);
+      occurrences.push({
+        index,
+        issueRole: issueRolePattern.test(prefix),
+        excludedRole: excludedRolePattern.test(prefix),
+      });
+      from = index + needle.length;
+    }
+  }
+  return occurrences.sort((left, right) => left.index - right.index);
+}
+
+/**
+ * Bewertet die Rollen aller Fundstellen. Ein belegtes Ausstellungsdatum hat Vorrang;
+ * unterschiedliche Rollen anderer Daten begründen allein noch keinen Konflikt.
+ */
+export function dateRoleInOcr(
+  ocr: string,
+  isoDate: string,
+): 'belegt' | 'ausgeschlossen' | 'unbelegt' {
+  const occurrences = dateOccurrencesInOcr(ocr, isoDate);
+  if (!occurrences.length) return 'unbelegt';
+  if (occurrences.some((entry) => entry.issueRole)) return 'belegt';
+  return occurrences.some((entry) => !entry.excludedRole) ? 'belegt' : 'ausgeschlossen';
+}
+
+/** Ein Datum mit ausdrücklicher Ausstellungsrolle genießt Vorrang vor Neutralfunden. */
+export function hasIssueDateRoleInOcr(ocr: string, isoDate: string): boolean {
+  return dateOccurrencesInOcr(ocr, isoDate).some((entry) => entry.issueRole);
 }
 
 /** Rollen, die kein Ausstellungsdatum sind, selbst wenn das Datum im Text steht. */
@@ -148,17 +225,5 @@ export function redactedFirmPlaceholder(value: string | null | undefined): boole
 }
 
 export function excludedDateRole(ocr: string, isoDate: string): boolean {
-  const normalized = normalizeOcr(ocr);
-  const [year, month, day] = isoDate.split('-') as [string, string, string];
-  const needles = [isoDate, `${day}.${month}.${year}`, `${Number(day)}.${Number(month)}.${year}`];
-  const index = needles
-    .map((needle) => normalized.indexOf(normalizeOcr(needle)))
-    .find((value) => value >= 0);
-  if (index === undefined) return false;
-  // Nur die unmittelbar vorangestellte Rollenbezeichnung zählt; ein anderes
-  // Datum mit Geburts- oder Formularrolle im Umfeld ist kein Rollenkonflikt.
-  const prefix = normalized.slice(Math.max(0, index - 20), index);
-  return /\b(?:geboren|geburtsdatum|formularstand|stand vom|druckdatum|importdatum|stammdatum|scannt am|gescannt)\b/iu.test(
-    prefix,
-  );
+  return dateRoleInOcr(ocr, isoDate) === 'ausgeschlossen';
 }

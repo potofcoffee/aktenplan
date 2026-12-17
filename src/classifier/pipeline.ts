@@ -54,7 +54,7 @@ function review(message: string): ClassificationResult {
 }
 
 /** Ergänzt datensparsame Ablehnungsgründe, ohne das Ergebnis zu verändern. */
-function recordRejection(trace: ClassificationTrace, reason: string): void {
+function recordRejection(trace: ClassificationTrace | undefined, reason: string): void {
   if (!trace?.selection || !reason) return;
   if (!trace.selection.rejectionReasons.includes(reason))
     trace.selection.rejectionReasons = [...trace.selection.rejectionReasons, reason];
@@ -213,8 +213,14 @@ async function classifyDocumentPipeline(
     trace.search.sensitiveTermsRemoved = factValidation.sensitiveTermsRemoved;
   }
   const dateResolution = resolveDocumentDate(facts, input.today, input.content);
+  const discardedDateCandidates = [...dateResolution.diagnostics.discardedCandidates];
+  if (
+    factValidation.discarded.some((entry) => entry.includes('Ausstellungsdatum ungültig')) &&
+    !discardedDateCandidates.some((entry) => entry.includes('ungültiger Kalendertag'))
+  )
+    discardedDateCandidates.push('Explizites Ausstellungsdatum: ungültiger Kalendertag');
   if (trace) {
-    trace.dates = dateResolution.diagnostics;
+    trace.dates = { ...dateResolution.diagnostics, discardedCandidates: discardedDateCandidates };
     if (dateResolution.source === 'abgeleitet:abrechnungszeitraum')
       trace.normalizationWarnings = [
         ...trace.normalizationWarnings,
@@ -238,36 +244,22 @@ async function classifyDocumentPipeline(
       `Dokumentdatum ${dateResolution.date ?? 'fehlt'} (${dateResolution.source}).`,
     );
   }
-  if (
-    factValidation.discarded.some((entry) => entry.includes('Ausstellungsdatum ungültig')) &&
-    !dateResolution.diagnostics.explicitIssueDate
-  ) {
-    markRule(
-      trace,
-      'date-valid',
-      'Dokumentdatum gültig',
-      false,
-      'Übermitteltes Ausstellungsdatum ist ungültig.',
-    );
-    return finishReview(
-      trace,
-      review('Das übermittelte Ausstellungsdatum ist ungültig.'),
-      totalStarted,
-      'Ausstellungsdatum ungültig',
-    );
+  const dateUncertain = dateResolution.uncertain;
+  if (dateUncertain && trace) {
+    trace.normalizationWarnings = [
+      ...trace.normalizationWarnings,
+      dateResolution.rejectionReason ?? 'Dokumentdatum nicht gesichert; Prüfung erforderlich.',
+    ];
   }
-  if (dateResolution.severe) {
-    return finishReview(
-      trace,
-      review(
-        dateResolution.incomplete
-          ? 'Für den Abrechnungszeitraum ist nur Monat und Jahr bekannt; ein Dokumentdatum würde erfunden.'
-          : 'Die Datumsangaben widersprechen sich erheblich und sind nicht geklärt.',
-      ),
-      totalStarted,
-      dateResolution.rejectionReason ?? 'Datumsprüfung',
-    );
-  }
+  markRule(
+    trace,
+    'date-valid',
+    'Dokumentdatum gültig',
+    !dateUncertain,
+    dateUncertain
+      ? (dateResolution.rejectionReason ?? 'Kein gesicherter Datumswert; leeres Datum ausgegeben.')
+      : `${dateResolution.date ?? ''} (${dateResolution.source})`,
+  );
   const typeResolution = resolveDocumentType(
     facts.documentType,
     facts.documentTypeSynonyms ?? [],
@@ -303,29 +295,13 @@ async function classifyDocumentPipeline(
     true,
     'Extraktion markiert den Inhalt als eindeutig.',
   );
-  if (!dateResolution.date) {
-    markRule(
-      trace,
-      'date-valid',
-      'Dokumentdatum gültig',
-      false,
-      'Weder ein explizites Ausstellungsdatum noch ein ableitbarer Abrechnungsmonat vorhanden.',
-    );
-    return finishReview(
-      trace,
-      review('Ein eindeutiges Dokumentdatum fehlt.'),
-      totalStarted,
-      dateResolution.rejectionReason ?? 'Kein belegtes Dokumentdatum',
-    );
-  }
-  facts = { ...facts, issueDate: dateResolution.date, issueDateSource: dateResolution.source };
-  markRule(
-    trace,
-    'date-valid',
-    'Dokumentdatum gültig',
-    true,
-    `${dateResolution.date} (${dateResolution.source})`,
-  );
+  // Ein unsicheres Datum intern als unbekannt führen, aber alle weiteren Prüfungen
+  // und die Kandidatensuche fortsetzen (Issue #18).
+  facts = {
+    ...facts,
+    issueDate: dateUncertain ? null : dateResolution.date,
+    issueDateSource: dateUncertain ? 'fehlt' : dateResolution.source,
+  };
   if (!facts.subjects.every((subject) => subject.length > 0)) {
     markRule(
       trace,
@@ -410,6 +386,13 @@ async function classifyDocumentPipeline(
       conflict: null,
       deviationJustification: null,
     };
+  if (dateUncertain) {
+    for (const reason of dateResolution.diagnostics.roleConflicts) recordRejection(trace, reason);
+    recordRejection(
+      trace,
+      dateResolution.rejectionReason ?? 'Dokumentdatum nicht gesichert; Prüfung erforderlich.',
+    );
+  }
 
   const selectionStarted = Date.now();
   let selection: Awaited<ReturnType<ModelClient['complete']>>;
@@ -675,6 +658,7 @@ async function classifyDocumentPipeline(
     plan.snapshot,
     (options.personIdentities ?? []).map((identity) => identity.tag),
     suspiciousFirm,
+    dateUncertain,
   );
   if (trace) {
     for (const reason of identityResolution.rejections) recordRejection(trace, reason);
@@ -725,8 +709,17 @@ async function classifyDocumentPipeline(
     facts.referencePeriod,
     resolution,
   );
-  if (trace) trace.titleWork = cleanup.diagnostics;
-  const title = titleFor(node.code, dateResolution.date ?? '', titleLabel, cleanup.subject);
+  if (trace)
+    trace.titleWork = {
+      ...cleanup.diagnostics,
+      rule: `${cleanup.diagnostics.rule}; ${dateUncertain ? 'datumsfreie Titelvariante ohne erfundenes Datum' : 'Titelvariante mit gesichertem Datum'}`,
+    };
+  const title = titleFor(
+    node.code,
+    dateUncertain ? '' : (dateResolution.date ?? ''),
+    titleLabel,
+    cleanup.subject,
+  );
   if (!title) {
     markRule(
       trace,
@@ -756,11 +749,17 @@ async function classifyDocumentPipeline(
     aclTag: tagProposal.aclTag,
     aclRule: tagProposal.aclRule,
     canonicalDocumentType: typeResolution.canonical,
-    warnings: [...tagProposal.warnings, ...dateResolution.conflicts],
+    warnings: [
+      ...tagProposal.warnings,
+      ...dateResolution.conflicts,
+      ...(dateUncertain ? [dateResolution.rejectionReason ?? 'Dokumentdatum unsicher.'] : []),
+    ],
     customFields: [{ field_name: 'Aktenzeichen', value: node.code }],
     events: actionableEvents(facts, input.today),
     facts,
-    issueDateSource: dateResolution.source,
+    issueDateSource: dateUncertain ? 'fehlt' : dateResolution.source,
+    dateUncertain,
+    dateReviewReason: dateUncertain ? dateResolution.rejectionReason : null,
     correspondentRole: correspondence.role,
     snapshotCommit: plan.snapshot.commit,
     candidates,
@@ -769,9 +768,10 @@ async function classifyDocumentPipeline(
     trace,
     'title-code-consistency',
     'Titel und Aktenzeichen konsistent',
-    title.startsWith(`${node.code}_`) &&
+    title.startsWith(dateUncertain ? `${node.code} ` : `${node.code}_`) &&
+      title.length <= 128 &&
       outcome.customFields.some((field) => field.value === node.code),
-    'Titelpräfix und Aktenzeichenfeld geprüft.',
+    `Titelpräfix (${dateUncertain ? 'datumsfreie Variante' : 'Datumsvariante'}), Längenlimit und Aktenzeichenfeld geprüft.`,
   );
   if (trace?.selection) {
     trace.selection.accepted = true;

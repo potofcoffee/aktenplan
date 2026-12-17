@@ -15,6 +15,10 @@ export interface DocumentDates {
   readonly importDate?: string | null | undefined;
   readonly masterDataDate?: string | null | undefined;
   readonly birthDate?: string | null | undefined;
+  /** Gültigkeitsende (etwa „Valid through“) – kein Ausstellungsdatum. */
+  readonly validThrough?: string | null | undefined;
+  /** Technisches Lieferdatum (etwa ELStAM) – kein Ausstellungsdatum. */
+  readonly deliveryDate?: string | null | undefined;
   readonly other: readonly string[];
 }
 
@@ -210,6 +214,8 @@ export interface DateDiagnostics {
   readonly importDate: string | null | undefined;
   readonly masterDataDate: string | null | undefined;
   readonly birthDate: string | null | undefined;
+  readonly validThrough: string | null | undefined;
+  readonly deliveryDate: string | null | undefined;
   readonly otherDates: readonly string[];
   readonly selectedDate: string | null;
   readonly source: DocumentDateSource;
@@ -218,6 +224,16 @@ export interface DateDiagnostics {
   readonly ocrEvidence: 'nicht_geprueft' | 'explizit' | 'abrechnungszeitraum' | 'fehlt';
   /** Rollen-/Fundstellenkonflikte ohne Datumswerte oder Namen. */
   readonly roleConflicts: readonly string[];
+  /** Fachliche Rolle des gewählten Datumswerts. */
+  readonly selectedRole: 'ausstellungsdatum' | 'abrechnungstag' | 'fehlt';
+  /** Nachvollziehbare, datensparsame Begründung der Auswahl. */
+  readonly selectionReason: string;
+  /** Kategorien verworfener Datumskandidaten ohne Werte oder Namen. */
+  readonly discardedCandidates: readonly string[];
+  /** Das Datum ist nicht gesichert; die Klassifikation bleibt mit Prüfhinweis nutzbar. */
+  readonly reviewRequired: boolean;
+  /** Datensparsammer Grund für den Prüfbedarf. */
+  readonly reviewReason: string | null;
 }
 
 export interface PersonDiagnostics {
@@ -405,6 +421,10 @@ export type ClassificationResult =
       readonly events: readonly DocumentEvent[];
       readonly facts: DocumentFacts;
       readonly issueDateSource?: DocumentDateSource;
+      /** Das Dokumentdatum konnte nicht gesichert werden; Paperless erhält einen leeren Wert. */
+      readonly dateUncertain: boolean;
+      /** Datensparsammer Grund des Prüfbedarfs, ohne Datumswerte. */
+      readonly dateReviewReason: string | null;
       readonly correspondentRole?: CorrespondenceRole;
       readonly personTags?: readonly string[];
       readonly aclTag?: string;

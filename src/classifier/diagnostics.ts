@@ -11,10 +11,20 @@ export interface DiagnosticExportOptions {
 }
 
 const REDACTED = '[redigiert]';
+const DATE_REDACTED = '[Datum]';
 
 /** Sensitive Identifikatoren werden auch im erweiterten Export maskiert. */
 function masked(value: string): string {
   return maskIdentifiers(value).text;
+}
+
+/** Datumswerte erscheinen auch im erweiterten Export nicht im Klartext. */
+function maskedDate(value: string | null | undefined): string | null {
+  return value ? DATE_REDACTED : null;
+}
+
+function maskedDates(values: readonly string[] | undefined): string[] {
+  return (values ?? []).map((value) => (value ? DATE_REDACTED : value));
 }
 
 function safeText(value: string, includeFacts: boolean): string {
@@ -194,9 +204,22 @@ export function sanitizeDiagnosticTrace(
     dates: trace.dates
       ? {
           ...trace.dates,
-          billingPeriod: trace.dates.billingPeriod ? masked(trace.dates.billingPeriod) : null,
-          otherDates: trace.dates.otherDates.map(masked),
+          explicitIssueDate: maskedDate(trace.dates.explicitIssueDate),
+          billingPeriod: maskedDate(trace.dates.billingPeriod),
+          contractStart: maskedDate(trace.dates.contractStart),
+          contractEnd: maskedDate(trace.dates.contractEnd),
+          serviceDate: maskedDate(trace.dates.serviceDate),
+          deadline: maskedDate(trace.dates.deadline),
+          printDate: maskedDate(trace.dates.printDate),
+          importDate: maskedDate(trace.dates.importDate),
+          masterDataDate: maskedDate(trace.dates.masterDataDate),
+          birthDate: maskedDate(trace.dates.birthDate),
+          validThrough: maskedDate(trace.dates.validThrough),
+          deliveryDate: maskedDate(trace.dates.deliveryDate),
+          selectedDate: maskedDate(trace.dates.selectedDate),
+          otherDates: maskedDates(trace.dates.otherDates),
           conflicts: trace.dates.conflicts.map(masked),
+          roleConflicts: trace.dates.roleConflicts.map(masked),
         }
       : null,
     persons: trace.persons
@@ -325,6 +348,8 @@ export function sanitizeDiagnosticTrace(
                 ),
                 title: safeText(outcome.title, includeFacts),
                 documentDate: includeFacts ? outcome.documentDate : undefined,
+                dateUncertain: outcome.dateUncertain,
+                dateReviewReason: outcome.dateReviewReason,
                 correspondent:
                   includeFacts && outcome.correspondent ? masked(outcome.correspondent) : undefined,
                 documentType: includeFacts ? outcome.documentType : undefined,

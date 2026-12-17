@@ -358,7 +358,7 @@ describe('Parser und Klassifikationskern', () => {
     expect(result.customFields).toEqual([{ field_name: 'Aktenzeichen', value: 'P64.4' }]);
   });
 
-  it('gibt bei ungültigem Ausstellungsdatum keine Teilklassifikation zurück', async () => {
+  it('behält die Klassifikation bei ungültigem Ausstellungsdatum mit leerem Datum', async () => {
     const model = fakeModel(facts({ issueDate: '2026-02-30' }), {
       candidateId: 'c1',
       reason: 'Entgelt',
@@ -370,7 +370,13 @@ describe('Parser und Klassifikationskern', () => {
       options,
       new AbortController().signal,
     );
-    expect(result.kind).toBe('review');
-    expect(model.usage().promptTokens).toBe(10);
+    expect(result.kind).toBe('classified');
+    if (result.kind !== 'classified') return;
+    expect(result.code).toBe('P64.4');
+    expect(result.documentDate).toBe('');
+    expect(result.dateUncertain).toBe(true);
+    expect(result.title.startsWith('P64.4 ')).toBe(true);
+    expect(result.customFields).toEqual([{ field_name: 'Aktenzeichen', value: 'P64.4' }]);
+    expect(model.usage().promptTokens).toBe(20);
   });
 });

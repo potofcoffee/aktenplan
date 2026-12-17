@@ -31,6 +31,7 @@ export function deriveTags(
   snapshot: PlanSnapshot,
   additionalAllowedTags: readonly string[] = [],
   suspiciousFirm = false,
+  dateUncertain = false,
 ): TagProposal {
   const warnings: string[] = [];
   const proposed = new Set<string>();
@@ -50,6 +51,10 @@ export function deriveTags(
   if (suspiciousFirm) {
     reviewRequired = true;
     warnings.push('Korrespondent enthält einen Platzhalter; Zuordnung prüfen.');
+  }
+  if (dateUncertain) {
+    reviewRequired = true;
+    warnings.push('Dokumentdatum nicht gesichert; fachliche Prüfung erforderlich.');
   }
 
   if (facts.privateContext === false) proposed.add(dienstlich);

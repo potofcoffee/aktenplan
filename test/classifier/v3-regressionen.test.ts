@@ -343,8 +343,12 @@ describe('Klassifikationspipeline V3 – fachliche Zuverlässigkeit', () => {
         subject: 'Gehaltsabrechnung Juli 2026',
       }),
     });
-    expect(result.kind).toBe('review');
+    expect(result.kind).toBe('classified');
+    if (result.kind !== 'classified') return;
+    expect(result.documentDate).toBe('');
+    expect(result.dateUncertain).toBe(true);
     expect(trace.dates?.selectedDate).toBeNull();
+    expect(trace.dates?.discardedCandidates.join(' ')).not.toContain('01.11');
   });
 
   it('behält ein explizites Ausstellungsdatum neben vielen Nebeninformationen', async () => {

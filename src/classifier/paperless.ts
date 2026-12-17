@@ -80,9 +80,10 @@ export function buildPaperlessValue(
   const output: Record<string, unknown> = {};
   const required = new Set(schema.required);
   for (const [field, raw] of Object.entries(schema.properties)) {
+    if (field === 'created') continue;
     if (field === 'title') output[field] = enumValue(raw, result.title, required.has(field));
     else if (field === 'document_date')
-      output[field] = enumValue(raw, result.documentDate, required.has(field));
+      output[field] = documentDateValue(raw, result.documentDate, required.has(field));
     else if (field === 'correspondent')
       output[field] = enumValue(raw, result.correspondent, required.has(field));
     else if (field === 'document_type')
@@ -113,6 +114,43 @@ export function buildPaperlessValue(
   if (output['title'] !== result.title || output['document_date'] !== result.documentDate)
     return null;
   return output;
+}
+
+/**
+ * Ein unbekanntes Dokumentdatum wird ausdrücklich als leerer String gesendet. Nur
+ * ein Enum ohne leeren Wert macht das Profil inkompatibel; es wird keine globale
+ * Schemalockerung und kein anderer Datumswert erfunden.
+ */
+function documentDateValue(
+  rule: unknown,
+  value: string,
+  required: boolean,
+): string | null | undefined {
+  if (!value) {
+    if (isRecord(rule) && Array.isArray(rule['enum']))
+      return rule['enum'].includes('') ? '' : undefined;
+    if (
+      isRecord(rule) &&
+      rule['type'] !== undefined &&
+      rule['type'] !== 'string' &&
+      !(Array.isArray(rule['type']) && rule['type'].includes('string'))
+    )
+      return undefined;
+    return '';
+  }
+  return enumValue(rule, value, required);
+}
+
+/** Prüft, ob das angeforderte Profil einen leeren `document_date`-Wert darstellen kann. */
+export function documentDateAllowsEmpty(schema: PaperlessSchema): boolean {
+  const rule = schema.properties['document_date'];
+  if (!isRecord(rule)) return false;
+  if (Array.isArray(rule['enum'])) return rule['enum'].includes('');
+  return (
+    rule['type'] === undefined ||
+    rule['type'] === 'string' ||
+    (Array.isArray(rule['type']) && rule['type'].includes('string'))
+  );
 }
 
 function mapEvents(

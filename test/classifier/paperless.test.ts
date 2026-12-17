@@ -50,6 +50,8 @@ const result = {
   code: 'P64.4',
   title: 'P64.4_20260601 Muster, Erika Gehaltsmitteilung Juni 2026',
   documentDate: '2026-06-01',
+  dateUncertain: false,
+  dateReviewReason: null,
   correspondent: 'Beispielwerk',
   documentType: 'Gehaltsmitteilung',
   language: 'de',

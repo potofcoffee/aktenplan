@@ -5,6 +5,7 @@ import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
 import {
   buildPaperlessValue,
+  documentDateAllowsEmpty,
   hasClassificationProfile,
   readDocumentSchema,
   type PaperlessSchema,
@@ -337,16 +338,25 @@ export function registerClassifierRoutes(
         return reply.code(503).send(errorBody(result.message, result.code, 'server_error'));
       }
       const output = buildPaperlessValue(result, validated.schema);
-      if (!output)
+      if (!output) {
+        const dateIncompatible =
+          result.kind === 'classified' &&
+          result.dateUncertain &&
+          !documentDateAllowsEmpty(validated.schema);
         return reply
           .code(503)
           .send(
             errorBody(
-              'Das angeforderte Dokumentprofil ist für die Klassifikation nicht verfügbar.',
-              'classification_profile_unavailable',
+              dateIncompatible
+                ? 'Das Dokumentprofil muss ein unbekanntes Dokumentdatum als leeres document_date zulassen.'
+                : 'Das angeforderte Dokumentprofil ist für die Klassifikation nicht verfügbar.',
+              dateIncompatible
+                ? 'classification_profile_date_unavailable'
+                : 'classification_profile_unavailable',
               'server_error',
             ),
           );
+      }
       request.log.info(
         {
           durationMs: Date.now() - started,
@@ -354,6 +364,7 @@ export function registerClassifierRoutes(
           completionTokens: usage.completionTokens,
           candidateCount: result.candidates.length,
           snapshotCommit: result.snapshotCommit,
+          dateUncertain: result.dateUncertain,
           status: 200,
         },
         'Klassifikation abgeschlossen',

@@ -52,12 +52,21 @@ interface Trace {
     selectedDate: string | null;
     source: string;
     conflicts: string[];
+    roleConflicts?: string[];
     billingPeriod: string | null;
     explicitIssueDate: string | null;
     contractStart?: string | null;
     contractEnd?: string | null;
     serviceDate?: string | null;
+    validThrough?: string | null;
+    deliveryDate?: string | null;
     otherDates?: string[];
+    ocrEvidence?: string;
+    selectedRole?: string;
+    selectionReason?: string;
+    discardedCandidates?: string[];
+    reviewRequired?: boolean;
+    reviewReason?: string | null;
   } | null;
   persons?: {
     issuer: string | null;
@@ -361,8 +370,9 @@ function runHtml(run: Run, index: number): string {
   const title = classified
     ? `<dt class="col-sm-3">Titel</dt><dd class="col-sm-9">${escapeHtml(result['title'])}</dd>`
     : '';
+  const dateUncertain = result['dateUncertain'] === true;
   const metadata = classified
-    ? `<dt class="col-sm-3">Dokumentdatum</dt><dd class="col-sm-9">${escapeHtml(result['documentDate'])}</dd><dt class="col-sm-3">Korrespondent</dt><dd class="col-sm-9">${escapeHtml(result['correspondent'])}</dd><dt class="col-sm-3">Dokumenttyp</dt><dd class="col-sm-3">${escapeHtml(result['documentType'])}</dd><dt class="col-sm-3">Tags</dt><dd class="col-sm-9">${escapeHtml(result['tags'])}</dd><dt class="col-sm-3">ACL-Vorschlag</dt><dd class="col-sm-9">${escapeHtml(aclOf(run))}</dd><dt class="col-sm-3">Personenbezug</dt><dd class="col-sm-9">${escapeHtml(run.trace.facts?.['subjects'])}</dd><dt class="col-sm-3">Tags</dt><dd class="col-sm-9">${escapeHtml(result['tags'])}</dd><dt class="col-sm-3">Weitere Metadaten</dt><dd class="col-sm-9">${escapeHtml(result['customFields'])}</dd>`
+    ? `<dt class="col-sm-3">Dokumentdatum</dt><dd class="col-sm-9">${escapeHtml(result['documentDate'] || '– (unbekannt; vorhandenes Datum bleibt erhalten)')}</dd>${dateUncertain ? `<dt class="col-sm-3">Datums-Prüfbedarf</dt><dd class="col-sm-9">${escapeHtml(result['dateReviewReason'] ?? 'Dokumentdatum nicht gesichert.')}</dd>` : ''}<dt class="col-sm-3">Korrespondent</dt><dd class="col-sm-9">${escapeHtml(result['correspondent'])}</dd><dt class="col-sm-3">Dokumenttyp</dt><dd class="col-sm-3">${escapeHtml(result['documentType'])}</dd><dt class="col-sm-3">Tags</dt><dd class="col-sm-9">${escapeHtml(result['tags'])}</dd><dt class="col-sm-3">ACL-Vorschlag</dt><dd class="col-sm-9">${escapeHtml(aclOf(run))}</dd><dt class="col-sm-3">Personenbezug</dt><dd class="col-sm-9">${escapeHtml(run.trace.facts?.['subjects'])}</dd><dt class="col-sm-3">Tags</dt><dd class="col-sm-9">${escapeHtml(result['tags'])}</dd><dt class="col-sm-3">Weitere Metadaten</dt><dd class="col-sm-9">${escapeHtml(result['customFields'])}</dd>`
     : '';
   const statusLabel = classified
     ? 'Klassifiziert'
@@ -395,7 +405,7 @@ function runHtml(run: Run, index: number): string {
   const learningPreview = run.learningProposals?.length
     ? `<section class="mt-3" aria-label="Lernvorschläge als Vorschau"><h3 class="h5">Lernvorschläge (Vorschau)</h3><p>Dieser Testlauf erzeugt keine produktiven Belege und keine Commits.</p><ul>${run.learningProposals.map((proposal) => `<li><strong>${escapeHtml(proposal.term)}</strong> → ${escapeHtml(proposal.targetCode || 'manuelle Zielwahl')} (${escapeHtml(proposal.kind)}): ${escapeHtml(proposal.rationale)}</li>`).join('')}</ul></section>`
     : '<p class="mt-3">Keine passenden Lernvorschläge.</p>';
-  return `<article class="card mb-4" aria-labelledby="run-${index}-heading"><div class="card-body"><h2 class="h3" id="run-${index}-heading">Lauf ${index + 1}: ${statusLabel}</h2><dl class="row"><dt class="col-sm-3">KI-Auswahl</dt><dd class="col-sm-9">${escapeHtml(aiCode || '–')}</dd><dt class="col-sm-3">Akzeptiertes Aktenzeichen</dt><dd class="col-sm-9">${escapeHtml(resultCode || '–')}</dd><dt class="col-sm-3">Vollständiger Pfad</dt><dd class="col-sm-9">${escapeHtml(path || '–')}</dd>${title}${metadata}<dt class="col-sm-3">Laufzeit</dt><dd class="col-sm-9">${run.trace.durationMs} ms</dd><dt class="col-sm-3">Tokenverbrauch</dt><dd class="col-sm-9">${usage}</dd><dt class="col-sm-3">Metadatenvollständigkeit</dt><dd class="col-sm-9">${classified && result['documentDate'] && result['title'] ? 'Vollständig' : 'Unvollständig'}</dd><dt class="col-sm-3">Modell</dt><dd class="col-sm-9">${escapeHtml(run.trace.model)}</dd><dt class="col-sm-3">Aktenplan-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(run.trace.snapshotCommit)}</code></dd></dl>${comparison}<p>${escapeHtml(result['message'] ?? '')}</p>${rejectionReasons.length ? `<p class="text-danger"><strong>Ablehnungsgründe:</strong> ${escapeHtml(rejectionReasons.join('; '))}</p>` : ''}${learningPreview}<div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="json">JSON exportieren</button><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="markdown">Markdown exportieren</button></div>${diagnosticHtml(run.trace, index, run)}</div></article>`;
+  return `<article class="card mb-4" aria-labelledby="run-${index}-heading"><div class="card-body"><h2 class="h3" id="run-${index}-heading">Lauf ${index + 1}: ${statusLabel}</h2><dl class="row"><dt class="col-sm-3">KI-Auswahl</dt><dd class="col-sm-9">${escapeHtml(aiCode || '–')}</dd><dt class="col-sm-3">Akzeptiertes Aktenzeichen</dt><dd class="col-sm-9">${escapeHtml(resultCode || '–')}</dd><dt class="col-sm-3">Vollständiger Pfad</dt><dd class="col-sm-9">${escapeHtml(path || '–')}</dd>${title}${metadata}<dt class="col-sm-3">Laufzeit</dt><dd class="col-sm-9">${run.trace.durationMs} ms</dd><dt class="col-sm-3">Tokenverbrauch</dt><dd class="col-sm-9">${usage}</dd><dt class="col-sm-3">Metadatenvollständigkeit</dt><dd class="col-sm-9">${classified && result['documentDate'] && !dateUncertain && result['title'] ? 'Vollständig' : classified && dateUncertain ? 'Prüfbedarf Datum' : 'Unvollständig'}</dd><dt class="col-sm-3">Modell</dt><dd class="col-sm-9">${escapeHtml(run.trace.model)}</dd><dt class="col-sm-3">Aktenplan-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(run.trace.snapshotCommit)}</code></dd></dl>${comparison}<p>${escapeHtml(result['message'] ?? '')}</p>${rejectionReasons.length ? `<p class="text-danger"><strong>Ablehnungsgründe:</strong> ${escapeHtml(rejectionReasons.join('; '))}</p>` : ''}${learningPreview}<div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="json">JSON exportieren</button><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="markdown">Markdown exportieren</button></div>${diagnosticHtml(run.trace, index, run)}</div></article>`;
 }
 
 function validationLists(trace: Trace): string {
@@ -420,15 +430,13 @@ function extraDiagnostics(trace: Trace, run: Run): string {
   const dates = trace.dates;
   const persons = trace.persons;
   const title = trace.titleWork;
+  const dateDetails = `<dl class="row"><dt class="col-sm-4">Verwendetes Datum</dt><dd class="col-sm-8">${escapeHtml(dates?.selectedDate ?? '– (unbekannt)')}</dd><dt class="col-sm-4">Herkunft und Rolle</dt><dd class="col-sm-8">${escapeHtml(dates?.source ?? '–')} / ${escapeHtml(dates?.selectedRole ?? '–')}</dd><dt class="col-sm-4">Auswahlgrund</dt><dd class="col-sm-8">${escapeHtml(dates?.selectionReason ?? '–')}</dd><dt class="col-sm-4">OCR-Beleg</dt><dd class="col-sm-8">${escapeHtml(dates?.ocrEvidence ?? '–')}</dd><dt class="col-sm-4">Explizites Ausstellungsdatum</dt><dd class="col-sm-8">${escapeHtml(dates?.explicitIssueDate ?? '–')}</dd><dt class="col-sm-4">Abrechnungszeitraum</dt><dd class="col-sm-8">${escapeHtml(dates?.billingPeriod ?? '–')}</dd><dt class="col-sm-4">Vertragsbeginn/-ende</dt><dd class="col-sm-8">${escapeHtml([dates?.contractStart, dates?.contractEnd].filter(Boolean).join(' – ') || '–')}</dd><dt class="col-sm-4">Leistungsdatum</dt><dd class="col-sm-8">${escapeHtml(dates?.serviceDate ?? '–')}</dd><dt class="col-sm-4">Gültig bis / Lieferdatum</dt><dd class="col-sm-8">${escapeHtml([dates?.validThrough, dates?.deliveryDate].filter(Boolean).join(' / ') || '–')}</dd><dt class="col-sm-4">Weitere Daten</dt><dd class="col-sm-8">${escapeHtml((dates?.otherDates ?? []).join(', ') || '–')}</dd><dt class="col-sm-4">Verworfene Kandidaten</dt><dd class="col-sm-8">${escapeHtml((dates?.discardedCandidates ?? []).join('; ') || 'Keine')}</dd><dt class="col-sm-4">Widersprüche und Rollenkonflikte</dt><dd class="col-sm-8">${escapeHtml([...(dates?.conflicts ?? []), ...(dates?.roleConflicts ?? [])].join('; ') || 'Keine')}</dd><dt class="col-sm-4">Prüfbedarf</dt><dd class="col-sm-8">${dates?.reviewRequired ? escapeHtml(dates.reviewReason ?? 'Datumsunsicherheit; fachliche Prüfung erforderlich.') : 'Keiner'}</dd></dl>`;
   return (
     detail(
       'Vorgeschlagene konkrete Positionen und fachliche Hinweise',
       `<p>Konkrete Positionen: ${escapeHtml((trace.suggestedPositions?.valid ?? []).join(', ') || '–')}</p><p>Verworfen: ${escapeHtml((trace.suggestedPositions?.invalid ?? []).join(', ') || '–')}</p><ul>${hintLines || '<li>Keine Hinweise im Snapshot</li>'}</ul>`,
     ) +
-    detail(
-      'Datumsbestimmung',
-      `<dl class="row"><dt class="col-sm-4">Verwendetes Datum</dt><dd class="col-sm-8">${escapeHtml(dates?.selectedDate ?? '–')}</dd><dt class="col-sm-4">Herkunft</dt><dd class="col-sm-8">${escapeHtml(dates?.source ?? '–')}</dd><dt class="col-sm-4">Explizites Ausstellungsdatum</dt><dd class="col-sm-8">${escapeHtml(dates?.explicitIssueDate ?? '–')}</dd><dt class="col-sm-4">Abrechnungszeitraum</dt><dd class="col-sm-8">${escapeHtml(dates?.billingPeriod ?? '–')}</dd><dt class="col-sm-4">Vertragsbeginn/-ende</dt><dd class="col-sm-8">${escapeHtml([dates?.contractStart, dates?.contractEnd].filter(Boolean).join(' – ') || '–')}</dd><dt class="col-sm-4">Leistungsdatum</dt><dd class="col-sm-8">${escapeHtml(dates?.serviceDate ?? '–')}</dd><dt class="col-sm-4">Weitere Daten</dt><dd class="col-sm-8">${escapeHtml((dates?.otherDates ?? []).join(', ') || '–')}</dd><dt class="col-sm-4">Widersprüche</dt><dd class="col-sm-8">${escapeHtml((dates?.conflicts ?? []).join('; ') || 'Keine')}</dd></dl>`,
-    ) +
+    detail('Datumsbestimmung', dateDetails) +
     detail(
       'Aussteller, Empfänger und Titelbereinigung',
       `<dl class="row"><dt class="col-sm-4">Aussteller</dt><dd class="col-sm-8">${escapeHtml(persons?.issuer ?? '–')}</dd><dt class="col-sm-4">Empfänger</dt><dd class="col-sm-8">${escapeHtml(persons?.recipient ?? '–')}</dd><dt class="col-sm-4">Korrespondent</dt><dd class="col-sm-8">${escapeHtml(persons?.correspondent ?? '–')} (${escapeHtml(persons?.correspondentRole ?? 'none')})</dd><dt class="col-sm-4">Betroffene Personen</dt><dd class="col-sm-8">${escapeHtml((persons?.affectedPersons ?? []).join(', ') || '–')}</dd><dt class="col-sm-4">Ausgeschlossene Archivpersonen</dt><dd class="col-sm-8">${escapeHtml((persons?.excludedArchivePersons ?? []).join(', ') || '–')}</dd><dt class="col-sm-4">Ursprünglicher Betreff</dt><dd class="col-sm-8">${escapeHtml(title?.originalSubject ?? '–')}</dd><dt class="col-sm-4">Bereinigter Betreff</dt><dd class="col-sm-8">${escapeHtml(title?.cleanedSubject ?? '–')}</dd><dt class="col-sm-4">Regel</dt><dd class="col-sm-8">${escapeHtml(title?.rule ?? '–')}${title?.fallbackUsed ? ' (Ersatzregel)' : ''}</dd><dt class="col-sm-4">Entfernte Namen</dt><dd class="col-sm-8">${escapeHtml((title?.removedPersonNames ?? []).join(', ') || '–')}</dd></dl>`,

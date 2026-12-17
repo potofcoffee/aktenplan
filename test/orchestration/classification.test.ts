@@ -24,6 +24,8 @@ const result: ClassificationResult = {
   code: 'P21.1',
   title: 'Gehaltsmitteilung',
   documentDate: '2026-06-01',
+  dateUncertain: false,
+  dateReviewReason: null,
   correspondent: null,
   documentType: 'Gehaltsmitteilung',
   language: 'de',

@@ -271,6 +271,11 @@ export function cleanCounterparty(
   return candidate;
 }
 
+/**
+ * Titelregeln: bei gesichertem Datum `<AZ>_YYYYMMDD …`, ohne gesichertes Datum
+ * `<AZ> <optionale Personen> <Betreff>`. Es gibt keinen Unterstrich ohne Datum,
+ * keinen Platzhalter und kein erfundenes Datum.
+ */
 export function titleFor(
   code: string,
   date: string,
@@ -278,7 +283,7 @@ export function titleFor(
   subject: string,
 ): string {
   const limit = 128;
-  const prefix = `${code}_${date.replaceAll('-', '')}`;
+  const prefix = date ? `${code}_${date.replaceAll('-', '')}` : code;
   const cleanPerson = person?.trim().replace(/\s+/gu, ' ') ?? '';
   const cleanSubject = subject.trim().replace(/\s+/gu, ' ');
   if (!cleanSubject) return prefix;

@@ -211,6 +211,8 @@ function buildStrictFactsSchema(
           importDate: z.string().max(20).nullable().optional(),
           masterDataDate: z.string().max(20).nullable().optional(),
           birthDate: z.string().max(20).nullable().optional(),
+          validThrough: z.string().max(20).nullable().optional(),
+          deliveryDate: z.string().max(20).nullable().optional(),
           other: z.array(z.string().max(120)).max(10),
         })
         .strict()
@@ -300,6 +302,8 @@ const factsJsonSchemaBase: Record<string, unknown> = {
         importDate: { type: ['string', 'null'], maxLength: 20 },
         masterDataDate: { type: ['string', 'null'], maxLength: 20 },
         birthDate: { type: ['string', 'null'], maxLength: 20 },
+        validThrough: { type: ['string', 'null'], maxLength: 20 },
+        deliveryDate: { type: ['string', 'null'], maxLength: 20 },
         other: { type: 'array', items: { type: 'string' }, maxItems: 10 },
       },
     },
@@ -382,7 +386,7 @@ Fachliche Orientierung: Gib mit abstractTerms abstrakte fachliche Suchbegriffe u
 
 Typ und Metadaten: documentType nennt den erkannten Dokumenttyp; preciseDocumentType bewahrt eine differenzierte interne Bezeichnung (etwa Mietvertrag oder Arbeitsvertrag statt des kanonischen Vertrag), die nur für die Aktenplansuche genutzt wird. Die kanonische Ausgabe wird später ausschließlich aus dem geladenen Metadatenverzeichnis gebildet; erfinde keinen Typ. Ein allgemeines Gehaltsrundschreiben ist keine individuelle Gehaltsabrechnung; bewahre die Funktion in preciseDocumentType. jointContext ist nur bei einem ausdrücklich gemeinsamen Ehepaardokument (couple) oder einem ausdrücklich an die gesamte Familie gerichteten Dokument (family) gesetzt, sonst none. taxRelevant ist nur bei einem konkreten steuerlichen Nachweis true; actionRequired nur bei einer konkret belegten, noch offenen Handlung. Bei unklarem Erledigungsstatus bleibt actionRequired null. Erwähnte Beträge und Fristen allein begründen keinen Handlungsbedarf.
 
-Datumsangaben semantisch trennen: dates.explicitIssueDate ist nur ein ausdrücklich als Ausstellungsdatum bezeichnetes Datum. dates.deadline ist eine konkrete Frist, dates.printDate ein Druckdatum, dates.importDate ein Importdatum, dates.masterDataDate ein Stammdatendatum und dates.birthDate ein Geburtsdatum; keines davon ist das Ausstellungsdatum. dates.billingPeriod ist der Abrechnungs- oder Bezugszeitraum, dates.contractStart und dates.contractEnd sind Vertragsbeginn und -ende, dates.serviceDate ist ein Leistungsdatum, dates.other enthält weitere genannte Daten (etwa Formularstand, Geburtsdatum oder Scan-Datum). issueDate übernimmt ausschließlich ein belegtes explizites Ausstellungsdatum; ohne solches bleibt issueDate null, auch wenn andere Daten vorliegen. Eine Monatsangabe wie „im November 2025" ist kein 01.11.2025; ein genaues Datum nur aus einem Bezugszeitraum darf nur ein tatsächlich genannter Kalendertag sein. Übernimm niemals Formularstände, Geburtsdaten, Stammdatenänderungen oder Scan-Daten als Dokumentdatum. Bei monatlichen Abrechnungen ohne Ausstellungsdatum kann der erste Tag des Abrechnungsmonats später deterministisch abgeleitet werden; erfunde kein Datum. Ein Ausstellungsdatum außerhalb des Bezugszeitraums kann zulässig sein; bei erheblichen ungeklärten Widersprüchen setze ambiguous=true.
+Datumsangaben semantisch trennen: dates.explicitIssueDate ist nur ein ausdrücklich als Ausstellungsdatum bezeichnetes Datum (etwa „Date of issue"). dates.deadline ist eine konkrete Frist, dates.validThrough ein Gültigkeitsende (etwa „Valid through"), dates.printDate ein Druckdatum, dates.importDate ein Importdatum, dates.masterDataDate ein Stammdatendatum, dates.birthDate ein Geburtsdatum und dates.deliveryDate ein technisches Lieferdatum (etwa eine ELStAM-Lieferung); keines davon ist das Ausstellungsdatum. Unterschiedliche Rollen begründen für sich noch keinen Konflikt; ein belegtes Ausstellungsdatum hat Vorrang. dates.billingPeriod ist der Abrechnungs- oder Bezugszeitraum, dates.contractStart und dates.contractEnd sind Vertragsbeginn und -ende, dates.serviceDate ist ein Leistungsdatum, dates.other enthält weitere genannte Daten (etwa Formularstand, Leistungsende oder Scan-Datum). issueDate übernimmt ausschließlich ein belegtes explizites Ausstellungsdatum; ohne solches bleibt issueDate null, auch wenn andere Daten vorliegen. Eine Monatsangabe wie „im November 2025" ist kein 01.11.2025; ein genaues Datum nur aus einem Bezugszeitraum darf nur ein tatsächlich genannter Kalendertag sein. Übernimm niemals Formularstände, Geburtsdaten, Stammdatenänderungen, Gültigkeitsenden, technische Lieferdaten oder Scan-Daten als Dokumentdatum. Bei monatlichen Abrechnungen ohne Ausstellungsdatum kann ein tatsächlich genannter Kalendertag des Bezugszeitraums später deterministisch abgeleitet werden; erfunde kein Datum. Ein Ausstellungsdatum außerhalb des Bezugszeitraums kann zulässig sein. Bei zwei gleichrangigen, ungeklärten Ausstellungsdaten übernimm keines; ein fehlendes Datum verhindert keine ansonsten eindeutige Sachzuordnung. ambiguous=true bleibt ausschließlich fachlich unklaren Hauptanliegen vorbehalten.
 
 Datenminimierung: extrahiere keine für die Zuordnung unnötigen Identifikationsnummern, insbesondere Steuer-IDs, Steuernummern, Sozialversicherungsnummern, IBAN, BIC, Bankverbindungen, Kartendaten oder Zugangsdaten. Gib keine vollständigen Anschriften, personenbezogenen Namen Dritter oder finanziellen Einzelbeträge in suchrelevanten Feldern an.
 
@@ -821,17 +825,24 @@ function normalizeDates(value: unknown, discarded: string[]): DocumentDates | nu
     if (result.discarded) discarded.push(`Datumsangaben: ${key} ungültig verworfen.`);
     return result.value;
   };
+  const date = (key: string): string | null => {
+    const value = isoOrNull(raw[key]);
+    if (raw[key] && !value) discarded.push(`Datumsangaben: ${key} ungültig verworfen.`);
+    return value;
+  };
   const dates: DocumentDates = {
-    explicitIssueDate: isoOrNull(raw['explicitIssueDate']),
+    explicitIssueDate: date('explicitIssueDate'),
     billingPeriod: text('billingPeriod', 80),
-    contractStart: isoOrNull(raw['contractStart']),
-    contractEnd: isoOrNull(raw['contractEnd']),
-    serviceDate: isoOrNull(raw['serviceDate']),
-    deadline: isoOrNull(raw['deadline']),
-    printDate: isoOrNull(raw['printDate']),
-    importDate: isoOrNull(raw['importDate']),
-    masterDataDate: isoOrNull(raw['masterDataDate']),
-    birthDate: isoOrNull(raw['birthDate']),
+    contractStart: date('contractStart'),
+    contractEnd: date('contractEnd'),
+    serviceDate: date('serviceDate'),
+    deadline: date('deadline'),
+    printDate: date('printDate'),
+    importDate: date('importDate'),
+    masterDataDate: date('masterDataDate'),
+    birthDate: date('birthDate'),
+    validThrough: date('validThrough'),
+    deliveryDate: date('deliveryDate'),
     other: normalizeList(raw['other'], 10, 120).values,
   };
   return dates;

@@ -311,23 +311,31 @@ describe('V3.2.1 – Personen und ACL am OCR-Text prüfen', () => {
 });
 
 describe('V3.2.1 – Datum mit Fundstelle und Rolle', () => {
-  it('lehnt ein Datum ohne OCR-Fundstelle ab', async () => {
+  it('behält die Klassifikation ohne OCR-Fundstelle, aber ohne Datum', async () => {
     const { result, trace } = await run(
       base({ issueDate: '2025-11-01' }),
       'Allgemeines Rundschreiben vom November 2025.',
     );
-    expect(result.kind).toBe('review');
+    expect(result.kind).toBe('classified');
+    if (result.kind !== 'classified') return;
+    expect(result.documentDate).toBe('');
+    expect(result.dateUncertain).toBe(true);
+    expect(result.tags).toContain('Zuordnung prüfen');
+    expect(result.title.startsWith('P21.1 ')).toBe(true);
     expect(trace.selection?.rejectionReasons.join(' ')).toContain(
       'Explizites Ausstellungsdatum im OCR-Text nicht belegt',
     );
   });
 
   it('verwendet ein Geburtsdatum nicht als Ausstellungsdatum', async () => {
-    const { result } = await run(
+    const { result, trace } = await run(
       base({ issueDate: '1980-01-01' }),
       'Formular. Geboren am 01.01.1980. Ausgestellt am 20.11.2026.',
     );
-    expect(result.kind).toBe('review');
+    expect(result.kind).toBe('classified');
+    if (result.kind !== 'classified') return;
+    expect(result.documentDate).toBe('');
+    expect(trace.dates?.roleConflicts.join(' ')).toContain('andere Rolle');
   });
 
   it('akzeptiert ein ausdrücklich genanntes Ausstellungsdatum', async () => {
