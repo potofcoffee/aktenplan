@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { labelPositions, type LabelPosition } from './geometry.js';
-import { qrMatrix } from './qr.js';
+import { asnValue, qrMatrix } from './qr.js';
 import { etikettenProBogen, profileById, type LabelProfile } from './profiles.js';
 
 export type AsnModus = 'druck' | 'vorschau' | 'kalibrierung';
@@ -8,6 +8,14 @@ export type AsnModus = 'druck' | 'vorschau' | 'kalibrierung';
 export const asnInputSchema = z
   .object({
     profil: z.string().max(80),
+    praefix: z
+      .string()
+      .trim()
+      .min(1)
+      .max(10)
+      .regex(/^[A-Za-z0-9]+$/u)
+      .transform((value) => value.toLocaleUpperCase('de'))
+      .default('ASN'),
     startAsn: z.coerce.number().int().min(1).max(999_999),
     anzahl: z.coerce.number().int().min(1).max(10_000),
     startPosition: z.coerce.number().int().min(0).max(188),
@@ -22,6 +30,7 @@ export const asnInputSchema = z
 
 export interface AsnSettings {
   readonly profile: LabelProfile;
+  readonly praefix: string;
   readonly startAsn: number;
   readonly anzahl: number;
   readonly startPosition: number;
@@ -73,7 +82,7 @@ export function validateAsnInput(raw: Record<string, unknown>): AsnValidation {
       fehler: [`startPosition: höchstens ${proBogen - 1} zulässig`],
     };
 
-  const asn = `ASN${String(input.startAsn).padStart(6, '0')}`;
+  const asn = asnValue(input.startAsn, input.praefix);
   const matrix = qrMatrix(asn);
   const modul = modulGroesseMm(input.qrGroesse, matrix.size, input.ruhigzone);
   const fehler: string[] = [];
@@ -92,6 +101,7 @@ export function validateAsnInput(raw: Record<string, unknown>): AsnValidation {
 
   const settings: AsnSettings = {
     profile,
+    praefix: input.praefix,
     startAsn: input.startAsn,
     anzahl: input.modus === 'kalibrierung' ? 1 : input.anzahl,
     startPosition: input.startPosition,

@@ -1,6 +1,7 @@
 const STORAGE_KEY = 'aktenplan.asn.einstellungen.v1';
 const FELDER = [
   'profil',
+  'praefix',
   'modus',
   'startAsn',
   'anzahl',

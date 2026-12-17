@@ -16,12 +16,14 @@ Stand: 2026-12-17. Grundlage: GitHub-Issue #21 und [ADR 0013](adr/0013-asn-etike
 | Ecken                | abgerundet (ca. 1 mm) |
 | Softwarecode / ArtNr | L4731 / L4731REV-25   |
 
+Das Etikettenprofil wird in der Oberfläche als Auswahlliste angeboten; derzeit ist `Avery L4731REV-25 (25,4 x 10 mm)` verfügbar. Es bestimmt Bogengröße, Etikettenmaße, Spalten/Zeilen, Abstände, Ränder und damit die Positionen und den Seitenwechsel.
+
 Geprüfte Quellen: [Avery UK](https://www.avery.co.uk/product/removable-mini-multipurpose-labels-temporary-labelling-254-x-10mm-white-4725-labels), [Avery AE](https://www.avery.ae/product/multipurpose-removable-labels-l4731rev-25), [Avery-Broschüre (PDF)](https://media.distrelec.com/Web/Downloads/_b/ro/L4731REV-25_eng_bro.pdf) und die verbreitete Avery-Vorlagendefinition `4731: (7, 27, (25.4, 10.0), (2.5, 0.0), (8.5, 13.5))`. Die 0,2 mm Restbreite bleiben ungenutzt; es wird nicht skaliert. Weitere Profile können in `src/asn/profiles.ts` ergänzt werden, ohne die PDF-Erzeugung zu ändern.
 
 ## Bedienung
 
 1. Passkey-anmelden und **ASN-Etiketten** in der Werkzeugnavigation öffnen.
-2. Start-ASN (1–999999), Anzahl (1–10000), Startposition (0–188) und Modus wählen.
+2. Etikettenprofil und Modus aus der jeweiligen Auswahlliste wählen. Das Präfix ist standardmäßig `ASN` und kann auf 1–10 alphanumerische Zeichen geändert werden; die fortlaufende Nummer bleibt sechsstellig mit führenden Nullen. Danach Start-ASN (1–999999), Anzahl (1–10000) und Startposition (0–188) eingeben.
 3. X-/Y-Versatz in mm eingeben. **Positiv bedeutet rechts/unten**, negativ links/oben. Der Versatz wird unabhängig von der Skalierung angewendet.
 4. QR-Größe (5–9 mm, inklusive Ruhezone) und Ruhezone (4–8 Module) einstellen. Die Ruhezone wird nie unter vier Module verkleinert; eine Überschreitung des nutzbaren Etikettenbereichs wird als Fehler gemeldet. Die Fehlerkorrekturstufe ist fest `M`.
 5. **PDF erzeugen** herunterladen. Die Werte werden optional im Browser gespeichert (`localStorage`) und beim nächsten Besuch wiederhergestellt.
@@ -37,7 +39,7 @@ Es gibt drei Modi:
 - Immer **100 %** beziehungsweise **tatsächliche Größe** drucken; „An Seite anpassen" deaktivieren.
 - Kalibrierungsbogen auf Normalpapier ausdrucken. Die Referenzkreuze an den Bogen- und Etikettenecken und der 100-mm-Maßstab zeigen, ob der Drucker skaliert oder verschiebt.
 - Versatz messen: Der Abstand zwischen Sollmarke und gedruckter Marke ist der Korrekturwert. Positive Werte verschieben nach rechts/unten. Zuerst die Skalierung am Maßstab korrigieren, dann den Versatz; beides ist unabhängig.
-- Danach einen kleinen Etikettensatz drucken und mit einem Smartphone oder 300-dpi-Scanner decodieren, bevor eine große Menge gedruckt wird. Die QR-Codes enthalten genau `ASN000001`, `ASN000002` usw.
+- Danach einen kleinen Etikettensatz drucken und mit einem Smartphone oder 300-dpi-Scanner decodieren, bevor eine große Menge gedruckt wird. Die QR-Codes enthalten genau `<Präfix>000001`, `<Präfix>000002` usw., standardmäßig `ASN000001`, `ASN000002`.
 - Der physische Testdruck am realen Drucker und der anschließende Paperless-Import bleiben manuelle Abnahmeschritte. Es gibt keine automatische Übernahme in Paperless.
 
 ## Sicherheit und Daten

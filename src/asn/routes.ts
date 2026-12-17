@@ -11,6 +11,7 @@ import {
 } from '../security/origin.js';
 import { renderLayout } from '../ui/layout.js';
 import { generateAsnPdf } from './pdf.js';
+import { LABEL_PROFILES } from './profiles.js';
 import { validateAsnInput } from './validation.js';
 
 const CSRF_CONTEXT = 'asn';
@@ -26,6 +27,7 @@ const escapeHtml = (value: string): string =>
 /** Standardwerte, die auch der Browser lokal merkt. */
 export const ASN_DEFAULTS = {
   profil: 'avery-l4731rev-25',
+  praefix: 'ASN',
   startAsn: '1',
   anzahl: '189',
   startPosition: '0',
@@ -58,6 +60,15 @@ function renderAsnPage(
     extra = '',
   ): string =>
     `<div class="col-md-6 col-lg-4"><label class="form-label" for="asn-${name}">${label}</label><input class="form-control" type="${type}" id="asn-${name}" name="${name}" value="${escapeHtml(formValue(values, name))}" ${extra}></div>`;
+  const profilWert = formValue(values, 'profil');
+  const profilFeld = `<div class="col-md-6 col-lg-4"><label class="form-label" for="asn-profil">Etikettenprofil</label><select class="form-select" id="asn-profil" name="profil">${Object.values(
+    LABEL_PROFILES,
+  )
+    .map(
+      (profile) =>
+        `<option value="${escapeHtml(profile.id)}"${profile.id === profilWert ? ' selected' : ''}>${escapeHtml(profile.bezeichnung)}</option>`,
+    )
+    .join('')}</select></div>`;
   const modusWert = formValue(values, 'modus');
   const modusFeld = `<div class="col-md-6 col-lg-4"><label class="form-label" for="asn-modus">Modus</label><select class="form-select" id="asn-modus" name="modus">${(
     [
@@ -74,7 +85,7 @@ function renderAsnPage(
   const status = hinweise.length
     ? `<div class="alert alert-warning" role="alert">${hinweise.map((entry) => `<p class="mb-1">${escapeHtml(entry)}</p>`).join('')}</div>`
     : '';
-  const content = `<section class="card mb-4" aria-labelledby="asn-heading"><div class="card-body"><h1 class="h3" id="asn-heading">ASN-Etiketten</h1><p class="text-body-secondary">Druckfertige A4-Bögen mit fortlaufenden ASN-Codes für Avery L4731REV-25. Der PDF-Druck erfolgt serverseitig; beim Drucken immer <strong>100 %</strong> beziehungsweise <strong>tatsächliche Größe</strong> wählen. Es werden keine ASN in Paperless vergeben oder reserviert.</p>${status}<form method="post" action="/asn/pdf" id="asn-form" data-asn-form class="row g-3"><input type="hidden" name="csrf" value="${escapeHtml(token)}">${field('profil', 'Etikettenprofil', 'text', 'readonly')}${modusFeld}${field('startAsn', 'Start-ASN', 'number', 'min="1" max="999999" step="1"')}${field('anzahl', 'Anzahl Etiketten', 'number', 'min="1" max="10000" step="1"')}${field('startPosition', 'Startposition auf dem Bogen (0–188)', 'number', 'min="0" max="188" step="1"')}${field('versatzX', 'X-Versatz in mm (+ rechts)', 'number', 'min="-10" max="10" step="0.1"')}${field('versatzY', 'Y-Versatz in mm (+ unten)', 'number', 'min="-10" max="10" step="0.1"')}${field('qrGroesse', 'QR-Größe in mm (inkl. Ruhezone)', 'number', 'min="5" max="9" step="0.1"')}${field('ruhigzone', 'Ruhezone in Modulen (mindestens 4)', 'number', 'min="4" max="8" step="1"')}<div class="col-12"><button class="btn btn-primary" type="submit" data-asn-submit>PDF erzeugen</button></div></form><p class="visually-hidden" role="status" aria-live="polite" data-asn-status></p><p class="mt-3 mb-0 text-body-secondary" data-asn-hinweis>189 Etiketten je Bogen; 7 Spalten x 27 Zeilen. Kalibrierung auf Normalpapier drucken und den Versatz anhand der Referenzmarken ablesen.</p></div></section><section class="card" aria-labelledby="asn-kalibrierung-heading"><div class="card-body"><h2 class="h4" id="asn-kalibrierung-heading">Kalibrierungsbogen</h2><p class="text-body-secondary">Der Kalibrierungsbogen zeigt Etikettenumrisse, Referenzmarken und einen 100-mm-Maßstab. Versatzwerte werden getrennt von der Skalierung korrigiert und optional lokal im Browser gespeichert.</p><form method="post" action="/asn/kalibrierung" data-asn-kalibrierung><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-outline-secondary" type="submit">Kalibrierungs-PDF erzeugen</button></form></div></section>`;
+  const content = `<section class="card mb-4" aria-labelledby="asn-heading"><div class="card-body"><h1 class="h3" id="asn-heading">ASN-Etiketten</h1><p class="text-body-secondary">Druckfertige A4-Bögen mit fortlaufenden ASN-Codes für Avery L4731REV-25. Der PDF-Druck erfolgt serverseitig; beim Drucken immer <strong>100 %</strong> beziehungsweise <strong>tatsächliche Größe</strong> wählen. Es werden keine ASN in Paperless vergeben oder reserviert.</p>${status}<form method="post" action="/asn/pdf" id="asn-form" data-asn-form class="row g-3"><input type="hidden" name="csrf" value="${escapeHtml(token)}">${profilFeld}${field('praefix', 'Präfix (Standard ASN)', 'text', 'maxlength="10" pattern="[A-Za-z0-9]{1,10}"')}${modusFeld}${field('startAsn', 'Start-ASN', 'number', 'min="1" max="999999" step="1"')}${field('anzahl', 'Anzahl Etiketten', 'number', 'min="1" max="10000" step="1"')}${field('startPosition', 'Startposition auf dem Bogen (0–188)', 'number', 'min="0" max="188" step="1"')}${field('versatzX', 'X-Versatz in mm (+ rechts)', 'number', 'min="-10" max="10" step="0.1"')}${field('versatzY', 'Y-Versatz in mm (+ unten)', 'number', 'min="-10" max="10" step="0.1"')}${field('qrGroesse', 'QR-Größe in mm (inkl. Ruhezone)', 'number', 'min="5" max="9" step="0.1"')}${field('ruhigzone', 'Ruhezone in Modulen (mindestens 4)', 'number', 'min="4" max="8" step="1"')}<div class="col-12"><button class="btn btn-primary" type="submit" data-asn-submit>PDF erzeugen</button></div></form><p class="visually-hidden" role="status" aria-live="polite" data-asn-status></p><p class="mt-3 mb-0 text-body-secondary" data-asn-hinweis>189 Etiketten je Bogen; 7 Spalten x 27 Zeilen. Kalibrierung auf Normalpapier drucken und den Versatz anhand der Referenzmarken ablesen.</p></div></section><section class="card" aria-labelledby="asn-kalibrierung-heading"><div class="card-body"><h2 class="h4" id="asn-kalibrierung-heading">Kalibrierungsbogen</h2><p class="text-body-secondary">Der Kalibrierungsbogen zeigt Etikettenumrisse, Referenzmarken und einen 100-mm-Maßstab. Versatzwerte werden getrennt von der Skalierung korrigiert und optional lokal im Browser gespeichert.</p><form method="post" action="/asn/kalibrierung" data-asn-kalibrierung><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-outline-secondary" type="submit">Kalibrierungs-PDF erzeugen</button></form></div></section>`;
   return renderLayout({
     title: 'ASN-Etiketten',
     active: 'asn',

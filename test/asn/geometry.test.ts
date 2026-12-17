@@ -100,8 +100,20 @@ describe('Eingabevalidierung und Ruhezone', () => {
     expect(validateAsnInput({ ...basis, profil: 'unbekannt' }).ok).toBe(false);
   });
 
-  it('erzeugt durchlaufende, eindeutige ASN-Werte', () => {
-    const werte = new Set([1, 2, 188, 189, 190].map(asnValue));
+  it('erzeugt durchlaufende, eindeutige Werte mit konfigurierbarem Präfix', () => {
+    const werte = new Set([1, 2, 188, 189, 190].map((nummer) => asnValue(nummer)));
     expect([...werte]).toEqual(['ASN000001', 'ASN000002', 'ASN000188', 'ASN000189', 'ASN000190']);
+    expect(asnValue(1, 'PRJ')).toBe('PRJ000001');
+    expect(asnValue(42, 'archiv')).toBe('archiv000042');
+  });
+
+  it('normalisiert und begrenzt das Präfix', () => {
+    expect(validateAsnInput({ ...basis }).ok).toBe(true);
+    const normalisiert = validateAsnInput({ ...basis, praefix: ' p64 ' });
+    expect(normalisiert.ok).toBe(true);
+    if (normalisiert.ok) expect(normalisiert.settings.praefix).toBe('P64');
+    expect(validateAsnInput({ ...basis, praefix: '' }).ok).toBe(false);
+    expect(validateAsnInput({ ...basis, praefix: 'zu-langes-praefix' }).ok).toBe(false);
+    expect(validateAsnInput({ ...basis, praefix: 'A_B' }).ok).toBe(false);
   });
 });

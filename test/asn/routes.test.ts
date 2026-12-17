@@ -56,6 +56,7 @@ const csrf = (): string => createInteractionCsrfToken('asn', userId, config.APP_
 const payload = (overrides: Record<string, string> = {}): string =>
   new URLSearchParams({
     profil: 'avery-l4731rev-25',
+    praefix: 'ASN',
     startAsn: '1',
     anzahl: '2',
     startPosition: '0',
@@ -79,6 +80,12 @@ describe('ASN-Oberfläche', () => {
     expect(authenticated.body).toContain('/asn.js');
     expect(authenticated.body).toContain('name="csrf"');
     expect(authenticated.body).toContain(
+      '<select class="form-select" id="asn-profil" name="profil">',
+    );
+    expect(authenticated.body).toContain('Avery L4731REV-25 (25,4 x 10 mm)');
+    expect(authenticated.body).toContain('name="praefix"');
+    expect(authenticated.body).toContain('value="ASN"');
+    expect(authenticated.body).toContain(
       '<select class="form-select" id="asn-modus" name="modus">',
     );
     expect(authenticated.body).toContain('<option value="druck"');
@@ -98,6 +105,17 @@ describe('ASN-Oberfläche', () => {
     expect(response.headers['content-type']).toContain('application/pdf');
     expect(response.headers['content-disposition']).toContain('asn-etiketten.pdf');
     expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  it('akzeptiert ein abweichendes Präfix', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/asn/pdf',
+      headers: { ...session, 'content-type': 'application/x-www-form-urlencoded' },
+      payload: payload({ praefix: 'PRJ' }),
+    });
+    expect(response.statusCode).toBe(200);
     expect(response.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
   });
 

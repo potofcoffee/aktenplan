@@ -114,6 +114,19 @@ describe('Serverseitige ASN-PDF', () => {
     expect(decodeLabel(image, positionen[1]!.xMm, positionen[1]!.yMm)).toBe('ASN000002');
   });
 
+  it('decodiert ein konfiguriertes Präfix im gedruckten Code', async () => {
+    const bytes = await pdf({ praefix: 'PRJ', anzahl: '1' });
+    const positionen = labelPositions({
+      profile: AVERY_L4731REV_25,
+      anzahl: 1,
+      startPosition: 0,
+      versatzXMm: 0,
+      versatzYMm: 0,
+    });
+    const image = await renderPage(bytes, 1);
+    expect(decodeLabel(image, positionen[0]!.xMm, positionen[0]!.yMm)).toBe('PRJ000001');
+  });
+
   it('testet Startposition und Seitenwechsel', async () => {
     const bytes = await pdf({ startPosition: '188', anzahl: '3' });
     const parsed = await PDFDocument.load(bytes);

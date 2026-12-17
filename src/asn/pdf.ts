@@ -46,7 +46,7 @@ function drawLabel(
   font: Awaited<ReturnType<PDFDocument['embedFont']>>,
 ): void {
   const { profile } = settings;
-  const asn = asnValue(settings.startAsn + position.index);
+  const asn = asnValue(settings.startAsn + position.index, settings.praefix);
   const matrix = qrMatrix(asn);
   const modul = modulGroesseMm(settings.qrGroesseMm, matrix.size, settings.ruhigzoneModule);
   const qrX = position.xMm + SAFE_MARGIN_MM;
@@ -154,5 +154,5 @@ export async function generateAsnPdf(
 
 /** Vorhersage des Platzbedarfs für Warnungen in der Oberfläche. */
 export function layoutHinweis(settings: AsnSettings): string {
-  return `${textBreiteMm(asnValue(settings.startAsn))} mm Textbreite, ${settings.qrGroesseMm} mm QR inklusive ${settings.ruhigzoneModule} Modulen Ruhezone.`;
+  return `${textBreiteMm(asnValue(settings.startAsn, settings.praefix))} mm Textbreite, ${settings.qrGroesseMm} mm QR inklusive ${settings.ruhigzoneModule} Modulen Ruhezone.`;
 }

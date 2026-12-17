@@ -12,6 +12,6 @@ export function qrMatrix(value: string, errorCorrectionLevel: 'M' = 'M'): QrMatr
   return { size: qr.modules.size, data: Uint8Array.from(qr.modules.data) };
 }
 
-export function asnValue(nummer: number): string {
-  return `ASN${String(nummer).padStart(6, '0')}`;
+export function asnValue(nummer: number, praefix = 'ASN'): string {
+  return `${praefix}${String(nummer).padStart(6, '0')}`;
 }
