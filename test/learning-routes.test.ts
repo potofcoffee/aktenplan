@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/config/env.js';
 import type { PlanService } from '../src/data/index.js';
 import { registerLearningRoutes } from '../src/learning/routes.js';
+import { createInteractionCsrfToken } from '../src/security/origin.js';
 import { LearningStore } from '../src/learning/store.js';
 import type { LearningProposal } from '../src/learning/types.js';
 import { openDatabase } from '../src/security/database.js';
@@ -176,6 +177,86 @@ describe('Lernzentrum: geschützte Sammelfreigabe', () => {
       });
       expect(crossSite.statusCode).toBe(403);
       expect(store.get(id)?.status).toBe('abgelehnt');
+    } finally {
+      await app.close();
+      database.close();
+    }
+  });
+
+  it('akzeptiert Formularaktionen ohne Herkunftsheader mit gültigem CSRF-Token', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'aktenplan-learning-csrf-'));
+    directories.push(directory);
+    const database = await openDatabase(directory);
+    const app = Fastify({ logger: false });
+    const now = new Date().toISOString();
+    const token = 'd'.repeat(43);
+    database
+      .prepare('INSERT INTO users(id, display_name, is_admin, created_at) VALUES (?, ?, 1, ?)')
+      .run('editor', 'Fachredaktion', now);
+    database
+      .prepare('INSERT INTO sessions(id_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+      .run(
+        createHash('sha256').update(token).digest('hex'),
+        'editor',
+        new Date(Date.now() + 60_000).toISOString(),
+        now,
+      );
+    const config = {
+      NODE_ENV: 'test',
+      APP_URL: 'https://aktenplan.example',
+      APP_SECRET: 'synthetisches-geheimnis-mit-mindestens-32-zeichen',
+      CLASSIFIER_LEARNING_ENABLED: true,
+      CLASSIFIER_LEARNING_EDITORS: '',
+      AKTENPLAN_REPOSITORY_ID: 'synthetic/repository',
+      AKTENPLAN_REPOSITORY: '',
+    } as AppConfig;
+    try {
+      await app.register(cookie);
+      await app.register(formbody);
+      registerLearningRoutes(app, database, config, () => null);
+      await app.ready();
+      const store = new LearningStore(database, 'synthetic/repository');
+      const id = store.recordProposals([
+        {
+          kind: 'stichwort',
+          term: 'stromtarif',
+          normalized: 'stromtarif',
+          targetCode: 'P31',
+          parentCode: null,
+          sources: ['synthetic'],
+          rationale: 'Im Dokument belegt.',
+          byModel: false,
+          inDocument: true,
+          independent: true,
+        },
+      ])[0]!;
+      const page = await app.inject({
+        method: 'GET',
+        url: '/lernzentrum',
+        cookies: { aktenplan_session: token },
+      });
+      const csrf = createInteractionCsrfToken('lernzentrum', 'editor', config.APP_SECRET);
+      expect(page.body).toContain(`name="csrf" value="${csrf}"`);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/lernzentrum/aktion',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        cookies: { aktenplan_session: token },
+        payload: new URLSearchParams([
+          ['id', id],
+          ['aktion', 'ablehnen'],
+          ['csrf', csrf],
+        ]).toString(),
+      });
+      expect(response.statusCode).toBe(303);
+      expect(store.get(id)?.status).toBe('abgelehnt');
+      const invalid = await app.inject({
+        method: 'POST',
+        url: '/lernzentrum/sammel-aktion',
+        cookies: { aktenplan_session: token },
+        payload: { ids: [id], csrf: 'falsch' },
+      });
+      expect(invalid.statusCode).toBe(403);
     } finally {
       await app.close();
       database.close();

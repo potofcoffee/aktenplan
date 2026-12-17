@@ -5,7 +5,11 @@ import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
 import { getUserSession, type UserSession } from '../security/auth.js';
 import { renderLayout } from '../ui/layout.js';
-import { isSameOrigin } from '../security/origin.js';
+import {
+  createInteractionCsrfToken,
+  isSameOrigin,
+  verifyInteractionCsrfToken,
+} from '../security/origin.js';
 import { LearningStore } from './store.js';
 import { publishLearningChange } from './publisher.js';
 import { isLikelyPersonalName, isSpecificTerm, normalizeTerm } from './normalize.js';
@@ -40,13 +44,30 @@ const actionSchema = z.object({
   code: z.string().max(40).optional(),
   titel: z.string().max(200).optional(),
   zieltyp: z.enum(['einzelakte', 'position']).optional(),
+  csrf: z.string().max(200).optional(),
 });
 const batchSchema = z.object({
   ids: z
     .array(z.string().regex(/^[a-f0-9]{32}$/u))
     .min(1)
     .max(50),
+  csrf: z.string().max(200).optional(),
 });
+
+const CSRF_CONTEXT = 'lernzentrum';
+
+/** Formular-Token als Alternative, wenn Browser oder Proxy Herkunftsheader auslassen. */
+function formAllowed(
+  headers: Parameters<typeof isSameOrigin>[0],
+  csrf: string | undefined,
+  user: UserSession,
+  config: AppConfig,
+): boolean {
+  if (isSameOrigin(headers, config.APP_URL)) return true;
+  return (
+    csrf !== undefined && verifyInteractionCsrfToken(csrf, CSRF_CONTEXT, user.id, config.APP_SECRET)
+  );
+}
 
 function repoId(config: AppConfig): string {
   return (config.AKTENPLAN_REPOSITORY_ID || config.AKTENPLAN_REPOSITORY).toLocaleLowerCase('en');
@@ -105,6 +126,7 @@ export function registerLearningRoutes(
         .code(403)
         .send({ fehler: 'Keine Berechtigung für das Lernzentrum.' });
     const store = new LearningStore(database, repoId(config));
+    const csrfToken = createInteractionCsrfToken(CSRF_CONTEXT, user.id, config.APP_SECRET);
     const status = queryValue(request, 'status', [
       'alle',
       'offen',
@@ -183,14 +205,14 @@ export function registerLearningRoutes(
                 targetExists
                   ? `<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="batch-${row.id}" name="ids" value="${escapeHtml(row.id)}" form="batch-accept"><label class="form-check-label" for="batch-${row.id}">Für manuelle Sammelfreigabe auswählen</label></div>`
                   : '';
-              return `<article class="col-12"><div class="card"><div class="card-body">${batchSelect}<h2 class="h5">${escapeHtml(row.termLabel || row.kind)} <span class="badge text-bg-secondary">${escapeHtml(row.status)}</span></h2><dl class="row"><dt class="col-sm-3">Art</dt><dd class="col-sm-9">${escapeHtml(row.kind)}</dd><dt class="col-sm-3">Ziel-Aktenzeichen</dt><dd class="col-sm-9">${escapeHtml(row.targetCode || 'manuelle Vergabe erforderlich')}</dd><dt class="col-sm-3">Datenpfad</dt><dd class="col-sm-9"><code>${escapeHtml(targetPath ?? (row.kind === 'neue_position' ? 'aktenplaene/*.yaml oder register/einzelakten.yaml' : 'nicht verfügbar'))}</code></dd><dt class="col-sm-3">Belege</dt><dd class="col-sm-9">${row.qualifiedObservations} unabhängige qualifizierte Dokumente; ${row.observations} Beobachtungen gesamt</dd><dt class="col-sm-3">Freigabekriterien</dt><dd class="col-sm-9">${row.conflictingCodes.length ? `Konflikt mit ${escapeHtml(row.conflictingCodes.join(', '))}` : 'kein Zuordnungskonflikt'}; ${targetExists ? 'Ziel vorhanden' : 'Ziel fehlt'}; ${row.qualifiedObservations >= 3 ? 'mindestens drei Belege' : 'manuelle Prüfung erforderlich'}</dd><dt class="col-sm-3">Modellvorschlag</dt><dd class="col-sm-9">${row.proposedByModel ? 'Ja; nicht als menschliche Bestätigung gewertet' : 'Nein'}</dd><dt class="col-sm-3">Begründung</dt><dd class="col-sm-9">${escapeHtml(row.rationale)}</dd><dt class="col-sm-3">Git-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(row.commitSha ?? 'noch nicht übernommen')}</code></dd><dt class="col-sm-3">Aktiver Snapshot</dt><dd class="col-sm-9"><code>${escapeHtml(plan?.snapshot.commit ?? 'nicht verfügbar')}</code></dd></dl><details class="mb-3"><summary>Änderungsvorschau</summary><pre class="mt-2 p-3 bg-body-tertiary"><code>${escapeHtml(preview(row))}</code></pre></details>${!targetExists ? '<p class="text-danger">Das Ziel ist im aktiven Snapshot nicht vorhanden; Freigabe gesperrt.</p>' : ''}<form method="post" action="/lernzentrum/aktion" class="d-flex flex-column gap-2"><input type="hidden" name="id" value="${escapeHtml(row.id)}"><label class="form-label" for="term-${row.id}">Begriff oder Titel bearbeiten</label><input class="form-control" id="term-${row.id}" name="term" maxlength="80" value="${escapeHtml(row.termLabel)}"><label class="form-label" for="hint-${row.id}">classification_hint / Begründung zur Position</label><textarea class="form-control" id="hint-${row.id}" name="hinweis" rows="2" maxlength="2000"></textarea>${row.kind === 'neue_position' ? `<label class="form-label" for="target-type-${row.id}">Art der manuellen Ergänzung</label><select class="form-select" id="target-type-${row.id}" name="zieltyp"><option value="position">Neue Sach- oder Untergruppe</option><option value="einzelakte">Einzelakte</option></select><label class="form-label" for="new-code-${row.id}">Von der Fachredaktion vergebenes Aktenzeichen</label><input class="form-control" id="new-code-${row.id}" name="code" maxlength="40"><label class="form-label" for="title-${row.id}">Titel oder Objektbezug</label><input class="form-control" id="title-${row.id}" name="titel" maxlength="200">` : ''}<div class="d-flex flex-wrap gap-2">${targetExists ? actionButtons : ''}<button class="btn btn-outline-secondary" name="aktion" value="bearbeiten">Änderung speichern</button></div>${conflict}</form></div></div></article>`;
+              return `<article class="col-12"><div class="card"><div class="card-body">${batchSelect}<h2 class="h5">${escapeHtml(row.termLabel || row.kind)} <span class="badge text-bg-secondary">${escapeHtml(row.status)}</span></h2><dl class="row"><dt class="col-sm-3">Art</dt><dd class="col-sm-9">${escapeHtml(row.kind)}</dd><dt class="col-sm-3">Ziel-Aktenzeichen</dt><dd class="col-sm-9">${escapeHtml(row.targetCode || 'manuelle Vergabe erforderlich')}</dd><dt class="col-sm-3">Datenpfad</dt><dd class="col-sm-9"><code>${escapeHtml(targetPath ?? (row.kind === 'neue_position' ? 'aktenplaene/*.yaml oder register/einzelakten.yaml' : 'nicht verfügbar'))}</code></dd><dt class="col-sm-3">Belege</dt><dd class="col-sm-9">${row.qualifiedObservations} unabhängige qualifizierte Dokumente; ${row.observations} Beobachtungen gesamt</dd><dt class="col-sm-3">Freigabekriterien</dt><dd class="col-sm-9">${row.conflictingCodes.length ? `Konflikt mit ${escapeHtml(row.conflictingCodes.join(', '))}` : 'kein Zuordnungskonflikt'}; ${targetExists ? 'Ziel vorhanden' : 'Ziel fehlt'}; ${row.qualifiedObservations >= 3 ? 'mindestens drei Belege' : 'manuelle Prüfung erforderlich'}</dd><dt class="col-sm-3">Modellvorschlag</dt><dd class="col-sm-9">${row.proposedByModel ? 'Ja; nicht als menschliche Bestätigung gewertet' : 'Nein'}</dd><dt class="col-sm-3">Begründung</dt><dd class="col-sm-9">${escapeHtml(row.rationale)}</dd><dt class="col-sm-3">Git-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(row.commitSha ?? 'noch nicht übernommen')}</code></dd><dt class="col-sm-3">Aktiver Snapshot</dt><dd class="col-sm-9"><code>${escapeHtml(plan?.snapshot.commit ?? 'nicht verfügbar')}</code></dd></dl><details class="mb-3"><summary>Änderungsvorschau</summary><pre class="mt-2 p-3 bg-body-tertiary"><code>${escapeHtml(preview(row))}</code></pre></details>${!targetExists ? '<p class="text-danger">Das Ziel ist im aktiven Snapshot nicht vorhanden; Freigabe gesperrt.</p>' : ''}<form method="post" action="/lernzentrum/aktion" class="d-flex flex-column gap-2"><input type="hidden" name="csrf" value="${csrfToken}"><input type="hidden" name="id" value="${escapeHtml(row.id)}"><label class="form-label" for="term-${row.id}">Begriff oder Titel bearbeiten</label><input class="form-control" id="term-${row.id}" name="term" maxlength="80" value="${escapeHtml(row.termLabel)}"><label class="form-label" for="hint-${row.id}">classification_hint / Begründung zur Position</label><textarea class="form-control" id="hint-${row.id}" name="hinweis" rows="2" maxlength="2000"></textarea>${row.kind === 'neue_position' ? `<label class="form-label" for="target-type-${row.id}">Art der manuellen Ergänzung</label><select class="form-select" id="target-type-${row.id}" name="zieltyp"><option value="position">Neue Sach- oder Untergruppe</option><option value="einzelakte">Einzelakte</option></select><label class="form-label" for="new-code-${row.id}">Von der Fachredaktion vergebenes Aktenzeichen</label><input class="form-control" id="new-code-${row.id}" name="code" maxlength="40"><label class="form-label" for="title-${row.id}">Titel oder Objektbezug</label><input class="form-control" id="title-${row.id}" name="titel" maxlength="200">` : ''}<div class="d-flex flex-wrap gap-2">${targetExists ? actionButtons : ''}<button class="btn btn-outline-secondary" name="aktion" value="bearbeiten">Änderung speichern</button></div>${conflict}</form></div></div></article>`;
             })
             .join('')}</div>`;
     const commitHistory = commits.length
       ? `<section class="mt-4" aria-labelledby="commits-heading"><h2 class="h4" id="commits-heading">Übernahmen</h2><ul class="list-group">${commits.map((commit) => `<li class="list-group-item"><code>${escapeHtml(commit.sha)}</code> · ${escapeHtml(commit.kind)} · ${escapeHtml(commit.createdAt)}</li>`).join('')}</ul></section>`
       : '';
     const content = `<h1>Lernzentrum</h1><p>Vorschläge aus Klassifikationen. OCR-Texte und Dokumentauszüge werden nicht gespeichert. Häufigkeit ist keine Trefferquote.</p><div class="row row-cols-2 row-cols-lg-4 g-2 mb-4"><div class="col"><div class="p-3 border rounded"><strong>${stats.beobachtungen}</strong><br>Beobachtungen</div></div><div class="col"><div class="p-3 border rounded"><strong>${stats.konflikte}</strong><br>Konflikte</div></div><div class="col"><div class="p-3 border rounded"><strong>${stats.angenommen}</strong><br>Manuell angenommen</div></div><div class="col"><div class="p-3 border rounded"><strong>${stats.automatisch}</strong><br>Automatisch übernommen</div></div></div>${alert}<form method="get" class="row g-2 mb-4" aria-label="Vorschläge filtern"><div class="col-12 col-md-3"><label class="form-label" for="filter-status">Status</label><select class="form-select" id="filter-status" name="status">${['alle', 'offen', 'konflikt', 'automatisch', 'angenommen', 'abgelehnt', 'ignoriert', 'zurueckgenommen'].map((value) => `<option${status === value ? ' selected' : ''}>${value}</option>`).join('')}</select></div><div class="col-12 col-md-3"><label class="form-label" for="filter-art">Art</label><select class="form-select" id="filter-art" name="art">${['alle', 'stichwort', 'hinweis', 'neue_position'].map((value) => `<option${art === value ? ' selected' : ''}>${value}</option>`).join('')}</select></div><div class="col-12 col-md-3"><label class="form-label" for="filter-häufigkeit">Unabhängige Belege</label><select class="form-select" id="filter-häufigkeit" name="haeufigkeit">${['alle', '1-2', '3+'].map((value) => `<option${haeufigkeit === value ? ' selected' : ''}>${value}</option>`).join('')}</select></div><div class="col-12 col-md-3"><label class="form-label" for="filter-az">Aktenzeichen</label><input class="form-control" id="filter-az" name="az" maxlength="40" value="${escapeHtml(az)}"></div><div class="col-12"><button class="btn btn-outline-primary">Filtern</button></div></form>${list}<p class="mt-4 small text-body-secondary">Aktiver Snapshot: <code>${escapeHtml(plan?.snapshot.commit ?? 'nicht verfügbar')}</code>. Letzter Webhook-Abgleich: ${escapeHtml(syncLabel)}${sync ? ` (${escapeHtml(sync.requested_at)})` : ''}. Letzter Prüfzeitpunkt: ${escapeHtml(state.lastBatchAt ?? 'noch nicht gelaufen')}.</p>${commitHistory}`;
-    const batchForm = `<form method="post" action="/lernzentrum/sammel-aktion" id="batch-accept" class="mb-3"><button class="btn btn-primary" type="submit">Ausgewählte Stichwörter gesammelt übernehmen</button><p class="form-text">Es werden nur offene, konfliktfreie Stichwörter für bestehende Aktenzeichen übernommen.</p></form>`;
+    const batchForm = `<form method="post" action="/lernzentrum/sammel-aktion" id="batch-accept" class="mb-3"><input type="hidden" name="csrf" value="${csrfToken}"><button class="btn btn-primary" type="submit">Ausgewählte Stichwörter gesammelt übernehmen</button><p class="form-text">Es werden nur offene, konfliktfreie Stichwörter für bestehende Aktenzeichen übernommen.</p></form>`;
     return reply
       .header('Cache-Control', 'no-store')
       .type('text/html; charset=utf-8')
@@ -204,11 +226,11 @@ export function registerLearningRoutes(
       return reply.code(404).send({ fehler: 'Nicht gefunden' });
     const user = authorizedEditor(request, database, config);
     if (!user) return reply.code(403).send({ fehler: 'Keine Berechtigung für das Lernzentrum.' });
-    if (!isSameOrigin(request.headers, config.APP_URL))
-      return reply.code(403).send({ fehler: 'Ungültige Herkunft der Anfrage.' });
     const parsed = batchSchema.safeParse(request.body);
     if (!parsed.success || new Set(parsed.data.ids).size !== parsed.data.ids.length)
       return reply.code(400).send({ fehler: 'Die Sammelauswahl ist ungültig.' });
+    if (!formAllowed(request.headers, parsed.data.csrf, user, config))
+      return reply.code(403).send({ fehler: 'Ungültige Herkunft der Anfrage.' });
     const store = new LearningStore(database, repoId(config));
     const plan = getPlan();
     if (!plan) return reply.code(503).send({ fehler: 'Datenbestand nicht verfügbar.' });
@@ -258,10 +280,10 @@ export function registerLearningRoutes(
       return reply.code(404).send({ fehler: 'Nicht gefunden' });
     const user = authorizedEditor(request, database, config);
     if (!user) return reply.code(403).send({ fehler: 'Keine Berechtigung für das Lernzentrum.' });
-    if (!isSameOrigin(request.headers, config.APP_URL))
-      return reply.code(403).send({ fehler: 'Ungültige Herkunft der Anfrage.' });
     const parsed = actionSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ fehler: 'Die Änderung ist ungültig.' });
+    if (!formAllowed(request.headers, parsed.data.csrf, user, config))
+      return reply.code(403).send({ fehler: 'Ungültige Herkunft der Anfrage.' });
     const store = new LearningStore(database, repoId(config));
     const row = store.get(parsed.data.id);
     if (!row) return reply.code(404).send({ fehler: 'Vorschlag nicht gefunden.' });
