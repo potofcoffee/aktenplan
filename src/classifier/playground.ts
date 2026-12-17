@@ -256,7 +256,10 @@ export function registerPlaygroundRoutes(
             titleMatches: matchesExpectation(result, 'title', expectedTitle),
           };
         }
-        return reply.header('Cache-Control', 'no-store').send({ runs: resultRuns });
+        return reply.header('Cache-Control', 'no-store').send({
+          runs: resultRuns,
+          activeDateRules: plan.snapshot.metadata.dateRules.map((rule) => rule.id),
+        });
       } finally {
         clearTimeout(timeout);
         active -= 1;

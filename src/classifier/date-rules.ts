@@ -1,12 +1,21 @@
 import type { DateRule } from '../data/types.js';
 import type { DocumentFacts } from './types.js';
 import { monthOf } from './dates.js';
+import { redactedFirmPlaceholder } from './ocr-evidence.js';
 
 export interface DateRuleApplication {
   readonly ruleId: string;
   readonly date: string;
   readonly billingMonth: string;
   readonly origin: 'Archivdatum aus Abrechnungsmonat';
+}
+
+/** Datensparsame Begründung für Anwendung oder Ablehnung der Regel. */
+export interface DateRuleEvaluation {
+  readonly application: DateRuleApplication | null;
+  readonly ruleId: string | null;
+  readonly applied: boolean;
+  readonly reason: string;
 }
 
 interface RuleContext {
@@ -17,7 +26,7 @@ interface RuleContext {
   readonly issuer: string | null;
   readonly aliases: Readonly<Record<string, string>>;
   readonly ocr: string | null;
-  /** Konflikte der regulären Datumsauflösung; bei Konflikt keine Ableitung. */
+  /** Nur echte Konflikte; verworfene Datumswerte mit anderer Rolle zählen nicht. */
   readonly conflicts: readonly string[];
 }
 
@@ -37,11 +46,16 @@ const monthNames: Readonly<Record<string, number>> = {
   dezember: 12,
 };
 
+/** Rollen, die kein Abrechnungsmonat des Hauptdokuments sind. */
 const excludedRole =
-  /elstam|lieferdatum|geliefert am|übermittelt am|gültig bis|valid through|geboren|geburtsdatum|geburts|formularstand|druckdatum|importdatum|stammdaten|vertragsbeginn|versicherungsbeginn/iu;
+  /elstam|lieferdatum|geliefert am|übermittelt am|gültig bis|valid through|gültig ab|gueltig ab|gilt ab|gilt-ab|geboren|geburtsdatum|geburts|formularstand|druckdatum|importdatum|stammdaten|vertragsbeginn|versicherungsbeginn|eintritt|eintrittsdatum|rückrechnung|nachzahlung/iu;
 
 const billingContext =
   /abrechnungszeitraum|abrechnungsmonat|abrechnungszeit|bezugszeitraum|gehaltsmitteilung|gehaltsabrechnung|lohnabrechnung|entgeltabrechnung|besoldungsmitteilung|abrechnung/iu;
+
+const monthExpression = `(?:${Object.keys(monthNames).join('|')})\\s+\\d{4}|\\d{1,2}\\/\\d{4}|\\d{4}-\\d{2}`;
+const headingLength = 400;
+const contextWindow = 160;
 
 /**
  * Normalisiert vollständige Namen und konfigurierte Aliase für den Ausstellerabgleich.
@@ -57,35 +71,75 @@ function normalizeName(value: string): string {
     .trim();
 }
 
+/** Trennt den Ausstellernamen von Adresszusätzen, ohne freie Teilstringsuche. */
+function issuerCandidates(value: string): readonly string[] {
+  const lines = value
+    .split(/[\r\n]+/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const addressLike =
+    /\b(?:postfach|straße|str\.|weg|allee|platz|gasse|damm|ufer|c\/o|z\.?\s?h\.?\s?d\.?)\b/iu;
+  const kept = [
+    value,
+    ...lines.flatMap((line) =>
+      line
+        .split(/[,;]+/u)
+        .map((part) => part.trim())
+        .filter(
+          (part) =>
+            part.length >= 3 &&
+            !addressLike.test(part) &&
+            !/\b\d{5}\s+\p{L}/u.test(part) &&
+            !/\b\d+\s*$/u.test(part),
+        ),
+    ),
+  ];
+  return [...new Set(kept.map(normalizeName).filter(Boolean))];
+}
+
 function isoMonth(year: number, month: number): string | null {
   if (!Number.isInteger(year) || year < 1900 || year > 2200) return null;
   if (!Number.isInteger(month) || month < 1 || month > 12) return null;
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
 }
 
-/** Findet Abrechnungsmonate ausschließlich mit OCR-Beleg und Abrechnungskontext. */
-function monthsInOcr(ocr: string): readonly string[] {
+function monthFromExpression(value: string): string | null {
+  const named = /^([A-Za-zÄÖÜäöüß]+)\s+(\d{4})$/u.exec(value);
+  if (named) return isoMonth(Number(named[2]), monthNames[named[1]!.toLocaleLowerCase('de')] ?? 0);
+  const numeric = /^(\d{1,2})\/(\d{4})$/u.exec(value);
+  if (numeric) return isoMonth(Number(numeric[2]), Number(numeric[1]));
+  const iso = /^(\d{4})-(\d{2})$/u.exec(value);
+  if (iso) return isoMonth(Number(iso[1]), Number(iso[2]));
+  return null;
+}
+
+/**
+ * Findet den eindeutigen Hauptmonat in der OCR-Überschrift. Zeilenwechsel und
+ * dazwischenstehende Abrechnungsnummern werden überbrückt; Daten mit anderer
+ * Rolle (etwa Gilt-ab, Rückrechnung oder Lieferdatum) werden ausgeschlossen.
+ */
+function headingMonths(ocr: string): readonly string[] {
+  const text = ocr.replace(/\r?\n/gu, ' ').replace(/\s+/gu, ' ');
+  const heading = text.slice(0, headingLength);
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(${monthExpression})(?![\\p{L}\\p{N}])`, 'giu');
   const months = new Set<string>();
-  const names = Object.keys(monthNames).join('|');
-  const pattern = new RegExp(
-    `(abrechnungszeitraum|abrechnungsmonat|abrechnungszeit|bezugszeitraum|gehaltsmitteilung|gehaltsabrechnung|lohnabrechnung|entgeltabrechnung|besoldungsmitteilung|abrechnung)[^\\n.]{0,80}?((?:${names})\\s+(\\d{4})|(\\d{1,2})\\/(\\d{4})|(\\d{4})-(\\d{2}))`,
-    'giu',
-  );
-  for (const match of ocr.matchAll(pattern)) {
-    const prefix = match[1] ?? '';
+  for (const match of heading.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    const prefix = heading.slice(Math.max(0, index - contextWindow), index);
     if (excludedRole.test(prefix)) continue;
-    const value = (match[2] ?? '').trim();
-    const named = /^([A-Za-zÄÖÜäöüß]+)\s+(\d{4})$/u.exec(value);
-    let month: string | null = null;
-    if (named) {
-      const key = named[1]!.toLocaleLowerCase('de');
-      month = isoMonth(Number(named[2]), monthNames[key] ?? 0);
-    } else {
-      const numeric = /^(\d{1,2})\/(\d{4})$/u.exec(value);
-      const iso = /^(\d{4})-(\d{2})$/u.exec(value);
-      if (numeric) month = isoMonth(Number(numeric[2]), Number(numeric[1]));
-      else if (iso) month = isoMonth(Number(iso[1]), Number(iso[2]));
-    }
+    if (!billingContext.test(prefix)) continue;
+    const month = monthFromExpression(match[1] ?? '');
+    if (month) months.add(month);
+  }
+  return [...months];
+}
+
+function modelMonths(facts: DocumentFacts): readonly string[] {
+  const months = new Set<string>();
+  for (const source of [facts.referencePeriod, facts.dates?.billingPeriod ?? null]) {
+    if (typeof source !== 'string' || source.trim() === '') continue;
+    const parsed = monthOf(source);
+    const month = parsed ? isoMonth(parsed.year, parsed.month) : null;
     if (month) months.add(month);
   }
   return [...months];
@@ -96,8 +150,7 @@ function issuerMatches(
   issuer: string,
   aliases: Readonly<Record<string, string>>,
 ): boolean {
-  const actual = normalizeName(issuer);
-  if (!actual) return false;
+  if (redactedFirmPlaceholder(issuer)) return false;
   const accepted = new Set<string>();
   for (const name of rule.korrespondenten) {
     accepted.add(normalizeName(name));
@@ -107,21 +160,44 @@ function issuerMatches(
   for (const [alias, target] of Object.entries(aliases))
     if ([...accepted].some((entry) => entry === normalizeName(target)))
       accepted.add(normalizeName(alias));
-  return accepted.has(actual);
+  const candidates = issuerCandidates(issuer);
+  if (candidates.some((candidate) => accepted.has(candidate))) return true;
+  // Der Aussteller kann einen Adresszusatz enthalten. Nur ein vollständiger,
+  // an einer Wortgrenze beginnender Name zählt – keine freie Teilstringsuche.
+  for (const name of accepted) {
+    if (!name) continue;
+    const pattern = new RegExp(
+      `^${name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?![\\p{L}\\p{N}])`,
+      'iu',
+    );
+    if (candidates.some((candidate) => pattern.test(candidate))) return true;
+  }
+  return false;
 }
 
 /**
  * Wendet eine konfigurierte Datumsregel an. Alle Kriterien müssen zutreffen; bei
- * Mehrdeutigkeit, Datumskonflikt oder mehreren passenden Regeln wird bewusst
- * keine Ableitung vorgenommen und das Verhalten aus Issue #18 bleibt erhalten.
+ * Mehrdeutigkeit, echtem Datumskonflikt oder mehreren passenden Regeln wird
+ * bewusst keine Ableitung vorgenommen und das Verhalten aus Issue #18 bleibt erhalten.
  */
-export function applyDateRules(context: RuleContext): DateRuleApplication | null {
+export function evaluateDateRules(context: RuleContext): DateRuleEvaluation {
   const { rules, facts, code, canonicalDocumentType, aliases, ocr, conflicts } = context;
-  if (rules.length === 0 || ocr === null || conflicts.length > 0) return null;
+  const reject = (reason: string): DateRuleEvaluation => ({
+    application: null,
+    ruleId: null,
+    applied: false,
+    reason,
+  });
+  if (rules.length === 0) return reject('Keine Datumsregel im aktiven Snapshot.');
+  if (ocr === null || ocr.trim() === '')
+    return reject('Kein OCR-Text für den Monatsbeleg vorhanden.');
+  if (conflicts.length > 0)
+    return reject('Die Datumsauflösung hat einen echten Konflikt; keine Ableitung.');
   const explicit = facts.issueDate ?? facts.dates?.explicitIssueDate ?? null;
-  if (explicit !== null && explicit.trim() !== '') return null;
+  if (explicit !== null && explicit.trim() !== '')
+    return reject('Ein belegtes Ausstellungsdatum hat Vorrang; keine Ableitung.');
   const issuer = context.issuer ?? facts.issuer ?? null;
-  if (!issuer) return null;
+  if (!issuer) return reject('Kein eindeutiger Aussteller im Dokument belegt.');
   const canonical = normalizeName(canonicalDocumentType);
   const matching = rules.filter(
     (rule) =>
@@ -129,29 +205,39 @@ export function applyDateRules(context: RuleContext): DateRuleApplication | null
       rule.aktenzeichen === code &&
       issuerMatches(rule, issuer, aliases),
   );
-  if (matching.length !== 1) return null;
+  if (matching.length === 0)
+    return reject('Keine Regel für Aktenzeichen, Dokumenttyp und Aussteller im Snapshot.');
+  if (matching.length > 1) return reject('Mehrere Regeln passen; keine Ableitung.');
 
-  const sources = [facts.referencePeriod ?? null, facts.dates?.billingPeriod ?? null].filter(
-    (value): value is string => typeof value === 'string' && value.trim() !== '',
-  );
-  const months = new Set<string>();
-  for (const source of sources) {
-    const month = monthOf(source);
-    const iso = month ? isoMonth(month.year, month.month) : null;
-    if (iso) months.add(iso);
-  }
-  if (months.size !== 1) return null;
-  const billingMonth = [...months][0]!;
-  const evidenced = monthsInOcr(ocr);
-  if (evidenced.length !== 1 || evidenced[0] !== billingMonth) return null;
-  if (billingContext.test(ocr) === false) return null;
+  const evidenced = headingMonths(ocr);
+  if (evidenced.length === 0)
+    return reject('Kein eindeutiger Abrechnungsmonat mit OCR-Beleg vorhanden.');
+  if (evidenced.length > 1)
+    return reject('Mehr unterschiedliche Abrechnungsmonate im OCR-Text; keine Ableitung.');
+  const proposed = modelMonths(facts);
+  if (proposed.length > 1)
+    return reject('Mehr unterschiedliche Abrechnungsmonate in den Fakten; keine Ableitung.');
+  if (proposed.length === 1 && proposed[0] !== evidenced[0])
+    return reject('Der Abrechnungsmonat im OCR-Text weicht von den Fakten ab.');
+  const billingMonth = evidenced[0]!;
+  if (!billingContext.test(ocr)) return reject('Kein Abrechnungskontext im OCR-Text belegt.');
 
   const [year, month] = billingMonth.split('-').map(Number) as [number, number];
   const date = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01`;
+  const ruleId = matching[0]!.id;
   return {
-    ruleId: matching[0]!.id,
-    date,
-    billingMonth,
-    origin: 'Archivdatum aus Abrechnungsmonat',
+    application: {
+      ruleId,
+      date,
+      billingMonth,
+      origin: 'Archivdatum aus Abrechnungsmonat',
+    },
+    ruleId,
+    applied: true,
+    reason: `Regel ${ruleId} angewendet: eindeutiger Abrechnungsmonat mit OCR-Beleg.`,
   };
+}
+
+export function applyDateRules(context: RuleContext): DateRuleApplication | null {
+  return evaluateDateRules(context).application;
 }

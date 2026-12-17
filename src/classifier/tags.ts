@@ -57,20 +57,34 @@ export function deriveTags(
     warnings.push('Dokumentdatum nicht gesichert; fachliche Prüfung erforderlich.');
   }
 
-  if (facts.privateContext === false) proposed.add(dienstlich);
-  else {
-    const business = /dienst|beruf|firma|arbeitgeber|dienstreise|business/iu.test(
-      [
-        facts.mainConcern,
-        facts.documentType,
-        ...(facts.secondaryInformation ?? []),
-        ...(facts.additionalInformation ?? []),
-      ].join(' '),
+  const contextText = [
+    facts.mainConcern,
+    facts.documentType,
+    ...(facts.documentTypeSynonyms ?? []),
+    ...(facts.secondaryInformation ?? []),
+    ...(facts.additionalInformation ?? []),
+  ].join(' ');
+  // Ein privater Gehaltsnachweis bleibt privat, solange kein dienstlicher
+  // Anlass belegt ist. „Arbeitgeber“ beschreibt nur die Zahlungsstelle.
+  const privatePayroll =
+    /gehaltsabrechnung|gehaltsmitteilung|lohnabrechnung|entgeltabrechnung|besoldungsmitteilung|lohnsteuerbescheinigung/iu.test(
+      `${facts.documentType} ${facts.mainConcern} ${(facts.documentTypeSynonyms ?? []).join(' ')}`,
     );
-    if (business) {
-      proposed.add(dienstlichPruefen);
-      warnings.push('Beruflicher Bezug bei privater Archivierung; Zuordnung prüfen.');
-    }
+  // Ein kirchlicher Buchungsbeleg führt bei kombinierten Unterlagen; Bon,
+  // Zahlungsweg oder Erstattungsempfänger sind schwache Nebeninformationen.
+  const leadingOfficial =
+    /buchungsbeleg|buchung|kirchlich|amtlich|dienstreise|dienstauftrag|dienstlich|beruflich veranlasst|verwaltung|reisekosten/iu.test(
+      `${facts.mainConcern} ${facts.documentType}`,
+    );
+  const explicitOfficial =
+    /buchungsbeleg|kirchlich|amtlich|dienstreise|dienstauftrag|verwaltung|reisekosten/iu.test(
+      contextText,
+    );
+  if (facts.privateContext === false || (privatePayroll && leadingOfficial)) {
+    proposed.add(dienstlich);
+  } else if (explicitOfficial && !privatePayroll) {
+    proposed.add(dienstlichPruefen);
+    warnings.push('Beruflicher Bezug bei privater Archivierung; Zuordnung prüfen.');
   }
   if (facts.taxRelevant === true) proposed.add(steuerrelevant);
   const deadline = facts.dates?.deadline;

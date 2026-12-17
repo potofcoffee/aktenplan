@@ -78,6 +78,8 @@ export interface DateResolution {
   readonly date: string | null;
   readonly source: DocumentDateSource;
   readonly conflicts: readonly string[];
+  /** Nur echte Konflikte; verworfene Rollen angaben blockieren keine Datumsregel. */
+  readonly blockingConflicts: readonly string[];
   /** Nur Monat und Jahr bekannt; ein Tag würde erfunden. */
   readonly incomplete: boolean;
   /** Kein gesicherter Datumswert – die Klassifikation bleibt mit Prüfhinweis nutzbar. */
@@ -265,6 +267,8 @@ export function resolveDocumentDate(
         : 'abrechnungstag'
       : 'fehlt',
     ruleId: null,
+    ruleApplied: false,
+    ruleReason: null,
     billingMonth: null,
     dateOrigin: null,
     selectionReason:
@@ -279,6 +283,7 @@ export function resolveDocumentDate(
     date,
     source,
     conflicts: allConflicts,
+    blockingConflicts: conflicts,
     incomplete,
     uncertain,
     rejectionReason,

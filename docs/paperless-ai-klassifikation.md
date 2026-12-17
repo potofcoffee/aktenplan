@@ -276,6 +276,18 @@ Der Test verwendet ausschließlich neu eingehende, eigentümerlose synthetische 
 
 Die automatisierten API-Tests bilden Schritt 3 und 4 mit zwei aufeinanderfolgenden Anfragen nach; ein echter Upstream-Ausfall wird weiterhin als HTTP 503 und ein Kontingent als HTTP 429 geprüft. Ohne echten Live-Modellzugang bleibt Schritt 2–6 eine manuelle Betriebsprüfung.
 
+## V3.2.5 – Zuverlässigere Zuordnung und Diagnose (Issue #24)
+
+Die Pipeline prüft Datumswerte vor der Übernahme nach OCR-Beleg und Rolle. `Gilt-ab`, Eintritts-, Geburts-, Liefer- und ähnliche Daten gewinnen nicht als Ausstellungsdatum und erzeugen keinen Scheinkonflikt, der eine konfigurierte Datumsregel blockiert. Der eindeutige Hauptmonat wird aus der OCR-Überschrift auch bei Zeilenwechseln, dazwischenstehenden Abrechnungsnummern und fehlender oder unvollständiger Modellperiode erkannt; Rückrechnungen werden abgegrenzt, der Aussteller wird vor dem Aliasabgleich von Adresszusätzen getrennt. Bei praktisch unleserlichem Text ohne Funktionsbeleg gibt es fachliches Review; Platzhalter als Korrespondent und Orts-/Schadensstellenrollen werden nicht als Gegenpartei gespeichert.
+
+Private Gehaltsnachweise ohne dienstlichen Anlass erhalten keinen `Dienstlich – prüfen`-Hinweis; bei kombinierten Belegen führt der kirchliche Buchungsbeleg. Neue Synonyme und fachliche Hinweise aus dem Datenrepo werden für Spendenbescheinigung, Fahrschulnachweis, Lohnsteuerbescheinigung, OP-Bericht, Kfz-Mietvertrag und Leasingabrechnung genutzt; eine Einzelakte wird nur bei konkretem Objektbezug oder eindeutiger Modellvorauswahl bevorzugt. ACL-Schutzregeln, das Paperless-AI-Profil und die Höchstzahl von zwei Modellaufrufen bleiben unverändert.
+
+Der Playground zeigt jetzt die aktiven Datumsregeln des Snapshots, den Snapshot-Commit, den Regelstatus und den konkreten Grund für Anwendung oder Ablehnung. Das Diagnosefeld `dates.ruleApplied` und `dates.ruleReason` ergänzt die bestehenden Angaben; Datumswerte bleiben im Export maskiert. Details in [ADR 0015](adr/0015-issue24-klassifikationszuverlaessigkeit.md).
+
+### Betriebliche Beobachtungen getrennt behandeln
+
+Vier PATCH-Timeouts trotz später sichtbarer Metadaten und 17 unveränderte Dokumente ohne Fehlerlisteneintrag sind **zwei getrennte Befunde**. Die Anwendung führt keine PATCH-Aufrufe aus. Zeitabgleich, Warteschlange, Verlauf, Filter, Serverlogs und der gespeicherte Zustand vor einer Wiederholung sind in [Diagnose und Nachtest](betrieb/diagnose-paperless-ai.md) beschrieben. Ursachen bleiben offen, bis Logs sie belegen; pauschale Wiederholungen und Änderungen an Fremdsystemen sind ausgeschlossen.
+
 ## Verbleibende Einschränkungen
 
 1. Lokale simulierte Modellantworten belegen weder einen Live-Modellzugang noch die tatsächliche Klassifikationsgüte.

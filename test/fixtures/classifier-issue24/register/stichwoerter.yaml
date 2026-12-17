@@ -1,0 +1,15 @@
+version: '0.1'
+stichwoerter:
+  Spendenbescheinigung: [P13.1]
+  Zuwendungsnachweis: [P13.1]
+  Fahrschulnachweis: [P83.1]
+  Lohnsteuerbescheinigung: [P33.1]
+  OP-Bericht: [P31.2]
+  Offene Posten: [P31.2]
+  Kfz-Mietvertrag: [P55.1]
+  Mietfahrzeug: [P55.1]
+  Leasingabrechnung: [P51.2]
+  Gehaltsabrechnung: [P64.4]
+  Entgeltabrechnung: [P64.4]
+  Besoldung: [P64.4]
+  Befundbericht: [P21.1]

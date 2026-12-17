@@ -242,9 +242,11 @@ describe('Issue #20 – Archivdatum aus dem Abrechnungsmonat', () => {
     expectUncertain(result);
   });
 
-  it('lehnt einen Abrechnungsmonat ohne Jahr ab', async () => {
+  // Issue #24: Ein eindeutiger, im OCR-Überschriftskopf belegter Monat genügt,
+  // auch wenn die Modellperiode kein Jahr nennt.
+  it('verwendet den OCR-Monat, wenn die Modellperiode kein Jahr nennt', async () => {
     const { result } = await run(salaryFacts({ billingPeriod: 'Juli' }), ocrFor('Juli', '2026'));
-    expectUncertain(result);
+    expectDerived(result, '2026-07-01');
   });
 
   it('behält das V3.2.2-Verhalten ohne Regeldatei', async () => {

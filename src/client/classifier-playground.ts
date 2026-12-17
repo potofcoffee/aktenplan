@@ -68,6 +68,8 @@ interface Trace {
     reviewRequired?: boolean;
     reviewReason?: string | null;
     ruleId?: string | null;
+    ruleApplied?: boolean;
+    ruleReason?: string | null;
     billingMonth?: string | null;
     dateOrigin?: string | null;
   } | null;
@@ -150,6 +152,7 @@ const suggestions = document.querySelector<HTMLElement>('#expected-results')!;
 
 let controller: AbortController | null = null;
 let runs: Run[] = [];
+let activeDateRules: string[] = [];
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let sortBy = 'rank';
 let sortDirection = -1;
@@ -269,7 +272,7 @@ async function submitClassification(event: SubmitEvent): Promise<void> {
   const totalRuns = repeat?.checked ? 3 : 1;
   try {
     for (let index = 0; index < totalRuns && !controller.signal.aborted; index += 1) {
-      const response = await postJson<{ runs: Run[] }>(
+      const response = await postJson<{ runs: Run[]; activeDateRules?: string[] }>(
         '/api/classifier-playground/run',
         {
           content: ocr.value,
@@ -287,6 +290,7 @@ async function submitClassification(event: SubmitEvent): Promise<void> {
         controller.signal,
       );
       runs.push(...response.runs);
+      activeDateRules = response.activeDateRules ?? [];
       renderRuns();
       status.textContent = `Lauf ${runs.length} von ${totalRuns} abgeschlossen.`;
     }
@@ -308,7 +312,9 @@ cancelButton.addEventListener('click', () => controller?.abort());
 
 function renderRuns(): void {
   if (!results) return;
-  results.innerHTML = comparisonHtml() + runs.map((run, index) => runHtml(run, index)).join('');
+  const ruleOverview = `<p class="text-muted">Aktive Datumsregeln im Snapshot: ${escapeHtml(activeDateRules.join(', ') || 'keine')}</p>`;
+  results.innerHTML =
+    ruleOverview + comparisonHtml() + runs.map((run, index) => runHtml(run, index)).join('');
   results.querySelectorAll<HTMLButtonElement>('[data-export]').forEach((button) => {
     button.addEventListener(
       'click',
@@ -433,7 +439,7 @@ function extraDiagnostics(trace: Trace, run: Run): string {
   const dates = trace.dates;
   const persons = trace.persons;
   const title = trace.titleWork;
-  const dateDetails = `<dl class="row"><dt class="col-sm-4">Verwendetes Datum</dt><dd class="col-sm-8">${escapeHtml(dates?.selectedDate ?? '– (unbekannt)')}</dd><dt class="col-sm-4">Herkunft und Rolle</dt><dd class="col-sm-8">${escapeHtml(dates?.source ?? '–')} / ${escapeHtml(dates?.selectedRole ?? '–')}</dd><dt class="col-sm-4">Datumsregel</dt><dd class="col-sm-8">${escapeHtml(dates?.ruleId ?? 'Keine')}</dd><dt class="col-sm-4">Abrechnungsmonat</dt><dd class="col-sm-8">${escapeHtml(dates?.billingMonth ?? '–')}</dd><dt class="col-sm-4">Herkunft des Archivdatums</dt><dd class="col-sm-8">${escapeHtml(dates?.dateOrigin ?? '–')}</dd><dt class="col-sm-4">Auswahlgrund</dt><dd class="col-sm-8">${escapeHtml(dates?.selectionReason ?? '–')}</dd><dt class="col-sm-4">OCR-Beleg</dt><dd class="col-sm-8">${escapeHtml(dates?.ocrEvidence ?? '–')}</dd><dt class="col-sm-4">Explizites Ausstellungsdatum</dt><dd class="col-sm-8">${escapeHtml(dates?.explicitIssueDate ?? '–')}</dd><dt class="col-sm-4">Abrechnungszeitraum</dt><dd class="col-sm-8">${escapeHtml(dates?.billingPeriod ?? '–')}</dd><dt class="col-sm-4">Vertragsbeginn/-ende</dt><dd class="col-sm-8">${escapeHtml([dates?.contractStart, dates?.contractEnd].filter(Boolean).join(' – ') || '–')}</dd><dt class="col-sm-4">Leistungsdatum</dt><dd class="col-sm-8">${escapeHtml(dates?.serviceDate ?? '–')}</dd><dt class="col-sm-4">Gültig bis / Lieferdatum</dt><dd class="col-sm-8">${escapeHtml([dates?.validThrough, dates?.deliveryDate].filter(Boolean).join(' / ') || '–')}</dd><dt class="col-sm-4">Weitere Daten</dt><dd class="col-sm-8">${escapeHtml((dates?.otherDates ?? []).join(', ') || '–')}</dd><dt class="col-sm-4">Verworfene Kandidaten</dt><dd class="col-sm-8">${escapeHtml((dates?.discardedCandidates ?? []).join('; ') || 'Keine')}</dd><dt class="col-sm-4">Widersprüche und Rollenkonflikte</dt><dd class="col-sm-8">${escapeHtml([...(dates?.conflicts ?? []), ...(dates?.roleConflicts ?? [])].join('; ') || 'Keine')}</dd><dt class="col-sm-4">Prüfbedarf</dt><dd class="col-sm-8">${dates?.reviewRequired ? escapeHtml(dates.reviewReason ?? 'Datumsunsicherheit; fachliche Prüfung erforderlich.') : 'Keiner'}</dd></dl>`;
+  const dateDetails = `<dl class="row"><dt class="col-sm-4">Verwendetes Datum</dt><dd class="col-sm-8">${escapeHtml(dates?.selectedDate ?? '– (unbekannt)')}</dd><dt class="col-sm-4">Herkunft und Rolle</dt><dd class="col-sm-8">${escapeHtml(dates?.source ?? '–')} / ${escapeHtml(dates?.selectedRole ?? '–')}</dd><dt class="col-sm-4">Datumsregel</dt><dd class="col-sm-8">${escapeHtml(dates?.ruleId ?? 'Keine')}</dd><dt class="col-sm-4">Regelstatus</dt><dd class="col-sm-8">${dates?.ruleApplied ? 'Angewendet' : 'Nicht angewendet'}</dd><dt class="col-sm-4">Begründung (Regel)</dt><dd class="col-sm-8">${escapeHtml(dates?.ruleReason ?? 'Keine Regelprüfung dokumentiert')}</dd><dt class="col-sm-4">Abrechnungsmonat</dt><dd class="col-sm-8">${escapeHtml(dates?.billingMonth ?? '–')}</dd><dt class="col-sm-4">Herkunft des Archivdatums</dt><dd class="col-sm-8">${escapeHtml(dates?.dateOrigin ?? '–')}</dd><dt class="col-sm-4">Auswahlgrund</dt><dd class="col-sm-8">${escapeHtml(dates?.selectionReason ?? '–')}</dd><dt class="col-sm-4">OCR-Beleg</dt><dd class="col-sm-8">${escapeHtml(dates?.ocrEvidence ?? '–')}</dd><dt class="col-sm-4">Explizites Ausstellungsdatum</dt><dd class="col-sm-8">${escapeHtml(dates?.explicitIssueDate ?? '–')}</dd><dt class="col-sm-4">Abrechnungszeitraum</dt><dd class="col-sm-8">${escapeHtml(dates?.billingPeriod ?? '–')}</dd><dt class="col-sm-4">Vertragsbeginn/-ende</dt><dd class="col-sm-8">${escapeHtml([dates?.contractStart, dates?.contractEnd].filter(Boolean).join(' – ') || '–')}</dd><dt class="col-sm-4">Leistungsdatum</dt><dd class="col-sm-8">${escapeHtml(dates?.serviceDate ?? '–')}</dd><dt class="col-sm-4">Gültig bis / Lieferdatum</dt><dd class="col-sm-8">${escapeHtml([dates?.validThrough, dates?.deliveryDate].filter(Boolean).join(' / ') || '–')}</dd><dt class="col-sm-4">Weitere Daten</dt><dd class="col-sm-8">${escapeHtml((dates?.otherDates ?? []).join(', ') || '–')}</dd><dt class="col-sm-4">Verworfene Kandidaten</dt><dd class="col-sm-8">${escapeHtml((dates?.discardedCandidates ?? []).join('; ') || 'Keine')}</dd><dt class="col-sm-4">Widersprüche und Rollenkonflikte</dt><dd class="col-sm-8">${escapeHtml([...(dates?.conflicts ?? []), ...(dates?.roleConflicts ?? [])].join('; ') || 'Keine')}</dd><dt class="col-sm-4">Prüfbedarf</dt><dd class="col-sm-8">${dates?.reviewRequired ? escapeHtml(dates.reviewReason ?? 'Datumsunsicherheit; fachliche Prüfung erforderlich.') : 'Keiner'}</dd></dl>`;
   return (
     detail(
       'Vorgeschlagene konkrete Positionen und fachliche Hinweise',

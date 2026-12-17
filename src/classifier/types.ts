@@ -228,6 +228,10 @@ export interface DateDiagnostics {
   readonly selectedRole: 'ausstellungsdatum' | 'abrechnungstag' | 'abrechnungsmonat' | 'fehlt';
   /** Erfolgreich angewandte Datumsregel aus dem Datenrepository (Issue #20). */
   readonly ruleId: string | null;
+  /** Eine Datumsregel wurde tatsächlich angewendet. */
+  readonly ruleApplied: boolean;
+  /** Konkreter, datensparsammer Grund für Anwendung oder Ablehnung der Regel. */
+  readonly ruleReason: string | null;
   /** Eindeutig belegter Abrechnungsmonat im Format JJJJ-MM. */
   readonly billingMonth: string | null;
   /** Herkunft des Archivdatums, etwa „Archivdatum aus Abrechnungsmonat“. */

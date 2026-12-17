@@ -114,7 +114,34 @@ export function jointSupportedByOcr(
 
 /** Erkennt unleserliche Datumsangaben, aus denen kein genaues Datum abgeleitet werden darf. */
 export function ocrIllegible(ocr: string): boolean {
-  return /\b(?:unleserlich|xxxx|xx xx|xx xx xxxx|\?\?)\b/iu.test(normalizeOcr(ocr));
+  const normalized = normalizeOcr(ocr);
+  if (!normalized) return true;
+  if (/\b(?:unleserlich|xxxx|xx xx|xx xx xxxx|\?\?)\b/iu.test(normalized)) return true;
+  // Praktisch unleserlicher Scan: fast keine Buchstaben, nur Rauschen oder Fragmente.
+  const letters = normalized.replace(/[^\p{L}]/gu, '').length;
+  return normalized.length >= 8 && letters / normalized.length < 0.3;
+}
+
+/**
+ * Prüft, ob die vom Modell behauptete Dokumentfunktion wenigstens mit einem
+ * substantiellen Begriff im OCR-Text belegt ist. Bei unleserlichem Text ohne
+ * solchen Beleg darf keine Funktion erfunden werden.
+ */
+export function documentFunctionEvidenced(ocr: string, facts: DocumentFacts): boolean {
+  const normalized = normalizeOcr(ocr);
+  if (!normalized) return false;
+  const values = [
+    facts.documentType,
+    facts.preciseDocumentType ?? '',
+    ...(facts.documentTypeSynonyms ?? []),
+    facts.mainConcern,
+  ];
+  for (const value of values) {
+    const tokens = ocrTokens(value).filter((token) => token.length >= 4);
+    if (tokens.length >= 2 && tokens.every((token) => normalized.includes(token))) return true;
+    if (tokens.some((token) => token.length >= 7 && normalized.includes(token))) return true;
+  }
+  return false;
 }
 
 const englishMonths: Readonly<Record<string, number>> = {
@@ -169,7 +196,7 @@ export interface DateOccurrence {
 const issueRolePattern =
   /\b(?:ausgestellt|ausstellungsdatum|dokumentdatum|datum vom|rechnungsdatum|rechnung vom|bescheiddatum|bescheid vom|briefdatum|schreiben vom|date of issue|issue date|issued on|issued)\b/iu;
 const excludedRolePattern =
-  /\b(?:geboren|geburtsdatum|formularstand|stand vom|druckdatum|gedruckt am|importdatum|importiert am|stammdatum|stammdaten|gescannt|scandatum|scannt am|frist|gültig bis|gueltig bis|valid through|valid until|lieferdatum|geliefert am|elstam|übermittelt am|einführung|einführungstermin|leistungsende|vertragsbeginn|vertragsende|versicherungsbeginn)\b/iu;
+  /\b(?:geboren|geburtsdatum|geboren am|formularstand|stand vom|druckdatum|gedruckt am|importdatum|importiert am|stammdatum|stammdaten|gescannt|scandatum|scannt am|frist|gültig bis|gueltig bis|gültig ab|gueltig ab|gilt ab|gilt-ab|valid through|valid until|lieferdatum|geliefert am|elstam|übermittelt am|einführung|einführungstermin|eintritt|eintrittsdatum|leistungsende|vertragsbeginn|vertragsende|versicherungsbeginn)\b/iu;
 
 /** Alle OCR-Fundstellen eines Datumswerts samt kategorialer Rolle. */
 export function dateOccurrencesInOcr(ocr: string, isoDate: string): readonly DateOccurrence[] {
@@ -212,16 +239,52 @@ export function hasIssueDateRoleInOcr(ocr: string, isoDate: string): boolean {
 }
 
 /** Rollen, die kein Ausstellungsdatum sind, selbst wenn das Datum im Text steht. */
-/** Erkennt redigierte Firmennamen und synthetische Platzhalter mit Domainendung. */
+/** Erkennt redigierte Firmennamen, generische Rollen und synthetische Platzhalter. */
 export function redactedFirmPlaceholder(value: string | null | undefined): boolean {
   if (!value) return false;
-  if (/\[[^\]]{1,60}\]/u.test(value)) return true;
-  const normalized = normalizeOcr(value);
+  // Maskierte Adressbestandteile entfernen, bevor auf Platzhalter geprüft wird.
+  // Ein daneben stehender vollständiger Name bleibt ein zulässiger Aussteller.
+  const normalized = normalizeOcr(value.replace(/\[[^\]]{1,60}\]/gu, ' '));
+  if (normalized.length < 4) return true;
   return (
+    /^(?:arbeitgeber|auftraggeber|firma|unternehmen|kunde|empfänger|adressat|behörde|amt|person|name|firmenname|organisation)$/iu.test(
+      normalized,
+    ) ||
     /\b(?:xxx+|redigiert|gelöscht|geschwärzt|beispielfirma|musterfirma|placeholder)\b/iu.test(
       normalized,
-    ) || /\b[\p{L}]+(?:-[\p{L}]+)+\.(?:de|com|net|org|io)\b/iu.test(normalized)
+    ) ||
+    /\b[\p{L}]+(?:-[\p{L}]+)+\.(?:de|com|net|org|io)\b/iu.test(normalized)
   );
+}
+
+/**
+ * Ein Korrespondent darf nicht allein aus einer Orts- oder Schadensstellenrolle
+ * abgeleitet werden. Findet sich der Name nur in solchen Rollen, ist er nicht
+ * als Gegenpartei belegt. Wird er gar nicht genannt, bleibt die bestehende
+ * Entscheidung unangetastet.
+ */
+export function correspondentOnlyInLocationRole(ocr: string, value: string | null): boolean {
+  if (!value) return false;
+  const tokens = ocrTokens(value).filter((token) => token.length > 1 && !/^\d+$/u.test(token));
+  if (tokens.length === 0 || tokens.join('').length < 4) return false;
+  const normalized = normalizeOcr(ocr);
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{N}])${tokens.map(escapeRegExp).join('\\s+')}(?![\\p{L}\\p{N}])`,
+    'giu',
+  );
+  let found = 0;
+  let located = 0;
+  for (const match of normalized.matchAll(pattern)) {
+    found += 1;
+    const prefix = normalized.slice(Math.max(0, (match.index ?? 0) - 40), match.index);
+    if (
+      /\b(?:schadensort|schadenort|unfallort|ort des schadens|lieferort|zustellort|standort|lagerort|einsatzort)\b/iu.test(
+        prefix,
+      )
+    )
+      located += 1;
+  }
+  return found > 0 && located === found;
 }
 
 export function excludedDateRole(ocr: string, isoDate: string): boolean {

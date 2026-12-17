@@ -18,9 +18,14 @@ import {
   resolvePersons,
   titleFor,
 } from './persons.js';
-import { redactedFirmPlaceholder } from './ocr-evidence.js';
+import {
+  correspondentOnlyInLocationRole,
+  documentFunctionEvidenced,
+  ocrIllegible,
+  redactedFirmPlaceholder,
+} from './ocr-evidence.js';
 import { resolveDocumentDate } from './dates.js';
-import { applyDateRules } from './date-rules.js';
+import { evaluateDateRules } from './date-rules.js';
 import { buildSubject } from './title.js';
 import { resolveDocumentType } from './metadata.js';
 import { deriveTags } from './tags.js';
@@ -213,6 +218,33 @@ async function classifyDocumentPipeline(
     trace.suggestedPositions = factValidation.suggestedPositions;
     trace.search.sensitiveTermsRemoved = factValidation.sensitiveTermsRemoved;
   }
+  if (
+    input.content.trim() !== '' &&
+    ocrIllegible(input.content) &&
+    !documentFunctionEvidenced(input.content, facts)
+  ) {
+    markRule(
+      trace,
+      'ocr-function-evidence',
+      'Dokumentfunktion im OCR belegt',
+      false,
+      'Der OCR-Text ist praktisch unleserlich; keine Dokumentfunktion belegt.',
+    );
+    return finishReview(
+      trace,
+      review('Der Dokumenttext ist praktisch unleserlich; die Dokumentfunktion ist nicht belegt.'),
+      totalStarted,
+      'Dokumentfunktion im OCR-Text nicht belegt',
+    );
+  }
+  markRule(
+    trace,
+    'ocr-function-evidence',
+    'Dokumentfunktion im OCR belegt',
+    true,
+    'Der OCR-Text ist leserlich oder die Dokumentfunktion ist belegt.',
+  );
+
   const dateResolution = resolveDocumentDate(facts, input.today, input.content);
   const discardedDateCandidates = [...dateResolution.diagnostics.discardedCandidates];
   if (
@@ -578,7 +610,11 @@ async function classifyDocumentPipeline(
     );
   }
   markRule(trace, 'snapshot-existence', 'Aktenzeichen im Snapshot vorhanden', true, node.code);
-  if (node.kind === 'file' && facts.objects.length === 0) {
+  if (
+    node.kind === 'file' &&
+    facts.objects.length === 0 &&
+    !facts.suggestedPositions?.includes(node.code)
+  ) {
     markRule(
       trace,
       'plausibility',
@@ -635,16 +671,24 @@ async function classifyDocumentPipeline(
 
   const correspondence = resolveCorrespondence(facts, options);
   const identityResolution = resolveIdentityTags(facts, options, plan.snapshot, input.content);
+  const suspiciousFirm = redactedFirmPlaceholder(correspondence.correspondent);
+  const locatedOnly = correspondentOnlyInLocationRole(input.content, correspondence.correspondent);
+  const correspondent = suspiciousFirm || locatedOnly ? null : correspondence.correspondent;
+  const correspondentRole = correspondent ? correspondence.role : 'none';
   if (trace)
     trace.persons = {
-      issuer: correspondence.issuer,
+      issuer: suspiciousFirm ? null : correspondence.issuer,
       recipient: correspondence.recipient,
       affectedPersons: correspondence.affectedPersons,
       excludedArchivePersons: correspondence.excludedArchivePersons,
       direction: facts.direction,
-      correspondent: correspondence.correspondent,
-      correspondentRole: correspondence.role,
-      evidenceRejections: identityResolution.rejections,
+      correspondent,
+      correspondentRole,
+      evidenceRejections: [
+        ...identityResolution.rejections,
+        ...(suspiciousFirm ? ['Korrespondent als Platzhalter erkannt.'] : []),
+        ...(locatedOnly ? ['Korrespondent nur als Orts- oder Schadensstelle belegt.'] : []),
+      ],
     };
   if (trace)
     trace.classificationHints = trace.classificationHints.map((entry) => ({
@@ -653,16 +697,25 @@ async function classifyDocumentPipeline(
     }));
   // Konfigurierte Datumsregeln erst nach Aktenzeichen, kanonischem Typ und
   // Aussteller auflösen und vor Titelbildung und Tag-Ableitung anwenden (Issue #20).
-  const ruleApplication = applyDateRules({
+  // Datumswerte mit anderer Rolle sind bereits verworfen und blockieren die
+  // Regel nicht (Issue #24); nur echte Konflikte bleiben Sperrgründe.
+  const ruleEvaluation = evaluateDateRules({
     rules: plan.snapshot.metadata.dateRules,
     facts,
     code: node.code,
     canonicalDocumentType: typeResolution.canonical,
-    issuer: correspondence.issuer,
+    issuer: facts.issuer ?? correspondence.issuer ?? correspondent,
     aliases: options.aliases,
     ocr: input.content,
-    conflicts: dateResolution.conflicts,
+    conflicts: dateResolution.blockingConflicts,
   });
+  const ruleApplication = ruleEvaluation.application;
+  if (trace)
+    trace.dates = {
+      ...(trace.dates ?? dateResolution.diagnostics),
+      ruleApplied: ruleEvaluation.applied,
+      ruleReason: ruleEvaluation.reason,
+    };
   if (ruleApplication) {
     documentDate = ruleApplication.date;
     dateUncertain = false;
@@ -714,7 +767,6 @@ async function classifyDocumentPipeline(
       }
     }
   }
-  const suspiciousFirm = redactedFirmPlaceholder(correspondence.correspondent);
   const tagProposal = deriveTags(
     facts,
     typeResolution,
@@ -801,7 +853,7 @@ async function classifyDocumentPipeline(
     code: node.code,
     title,
     documentDate,
-    correspondent: correspondence.correspondent,
+    correspondent,
     documentType: typeResolution.canonical,
     language: facts.language,
     tags: tagProposal.tags,
@@ -820,7 +872,7 @@ async function classifyDocumentPipeline(
     issueDateSource: dateUncertain ? 'fehlt' : (facts.issueDateSource ?? dateResolution.source),
     dateUncertain,
     dateReviewReason: dateUncertain ? dateResolution.rejectionReason : null,
-    correspondentRole: correspondence.role,
+    correspondentRole,
     snapshotCommit: plan.snapshot.commit,
     candidates,
   };
@@ -930,6 +982,7 @@ function recordSkippedRules(trace: ClassificationTrace): void {
 
 const RULES = [
   ['facts-unambiguous', 'Hauptanliegen eindeutig'],
+  ['ocr-function-evidence', 'Dokumentfunktion im OCR belegt'],
   ['date-valid', 'Dokumentdatum gültig'],
   ['date-plausibility', 'Zeitliche Plausibilität'],
   ['person-facts-present', 'Personenangaben nicht leer'],

@@ -543,18 +543,26 @@ export function buildCandidates(
       ...children.flatMap((child) => plan.snapshot.children.get(child.code) ?? []),
     ];
     for (const child of descendants) {
-      if (child.kind === 'file' && !hasObject) {
+      // Nur eine ausdrückliche Modellvorauswahl darf eine Einzelakte ohne
+      // benanntes Objekt anbieten; bloßes Raten aus der Hierarchie bleibt ausgeschlossen.
+      const explicitFile = child.kind === 'file' && preselect.has(child.code);
+      if (child.kind === 'file' && !hasObject && !explicitFile) {
         filtered(child.code, code, 'Einzelakte ohne konkreten Objektbezug');
         continue;
       }
       const childScore = scoreNode(plan, child, facts, 0);
-      if (child.kind === 'file' && childScore.parts.objectIdentification <= 0) {
+      if (child.kind === 'file' && childScore.parts.objectIdentification <= 0 && !explicitFile) {
         filtered(child.code, code, 'Einzelakte ohne konkreten Objektbezug');
         continue;
       }
       childScore.parts.hierarchy = child.kind === 'group' ? 3 : 2;
       finalize(childScore.parts);
-      const bonus = child.kind === 'file' && hasObject ? 3 : child.kind === 'subsubject' ? 2 : 0;
+      const bonus =
+        child.kind === 'file' && (hasObject || explicitFile)
+          ? 3
+          : child.kind === 'subsubject'
+            ? 2
+            : 0;
       add(child, 'hierarchie', childScore, code, 0, bonus);
     }
   }
