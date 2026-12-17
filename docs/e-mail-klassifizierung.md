@@ -20,6 +20,8 @@ Unter `/postfaecher` (nur Administration, bei `ABLAGE_ENABLED=true`) lassen sich
 
 Gmail-Postfächer speichern OAuth-Client-ID, Redirect-URI, Eingangslabels (`labels`-Modus) oder Archivmodus sowie Statuslabels. IMAP-Postfächer speichern Host, TLS-Port, Benutzer, Archiv- und Eingangsordner. OAuth-Client-Secrets und IMAP-Passwörter werden mit AES-256-GCM und HKDF verschlüsselt in `orchestration_credentials` abgelegt und niemals im Klartext in der Oberfläche oder im Export angezeigt. Ein leeres Geheimnis im Formular behält den bisherigen Wert.
 
+**Einrichtungshilfe für Gmail:** Die Oberfläche zeigt eine Schritt-für-Schritt-Anleitung: Gmail API in der Google Cloud Console aktivieren, OAuth-Client-ID vom Typ „Webanwendung" erzeugen, die angezeigte Weiterleitungs-URI `<APP_URL>/oauth/gmail/callback` als autorisierte URI eintragen (Kopier-Schaltfläche vorhanden, Feld ist bereits vorgefüllt), Client-ID und Client-Secret übernehmen und anschließend **Verbinden** klicken. Aktenplan kann diese Zugangsdaten nicht selbst erzeugen — sie gehören zum eigenen Google Cloud-Projekt. Der anschließende Google-Zustimmungsdialog erteilt den Scope `gmail.modify`; die Anwendung tauscht den Code mit PKCE gegen Access-/Refresh-Token und speichert sie verschlüsselt.
+
 Gmail-Freigaben laufen über OAuth 2.0 mit PKCE. Der `state` trägt die Postfachkennung als Präfix (`<sourceId>.<Zufall>`), damit der Rückruf das passende Postfach findet; der zwischengespeicherte State ist auf genau dieses Postfach und zehn Minuten begrenzt. `revoke()` löscht ausschließlich die Freigabe dieses Postfachs, nicht die anderer Konten.
 
 ## Funktionen im Detail

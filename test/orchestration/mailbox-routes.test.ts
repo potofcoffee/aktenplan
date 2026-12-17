@@ -9,7 +9,10 @@ import type Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../src/config/env.js';
 import type { GmailOAuth } from '../../src/orchestration/gmail.js';
-import { registerMailboxRoutes } from '../../src/orchestration/mailbox-routes.js';
+import {
+  defaultRedirectUri,
+  registerMailboxRoutes,
+} from '../../src/orchestration/mailbox-routes.js';
 import { getMailbox, listMailboxes } from '../../src/orchestration/mailboxes.js';
 import { createInteractionCsrfToken } from '../../src/security/origin.js';
 import { openDatabase } from '../../src/security/database.js';
@@ -134,6 +137,12 @@ describe('Postfach-Verwaltung in der Oberfläche', () => {
     expect(initial.statusCode).toBe(200);
     expect(initial.body).toContain('E-Mail-Postfächer');
     expect(initial.body).toContain('Noch keine Postfächer konfiguriert.');
+    expect(initial.body).toContain('Gmail Schritt für Schritt einrichten');
+    expect(initial.body).toContain('console.cloud.google.com/apis/credentials');
+    expect(initial.body).toContain('data-copy-redirect');
+    expect(initial.body).toContain('https://aktenplan.example/oauth/gmail/callback');
+    expect(initial.body).toContain('/mailboxes.js');
+    expect(defaultRedirectUri(config)).toBe('https://aktenplan.example/oauth/gmail/callback');
     const created = await app.inject({
       method: 'POST',
       url: '/postfaecher',

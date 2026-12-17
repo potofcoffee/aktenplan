@@ -7,6 +7,7 @@ public/passkey.js
 public/classifier-playground.js
 public/learning.js
 public/asn.js
+public/mailboxes.js
 coverage/
 *.sqlite
 *.sqlite-shm
