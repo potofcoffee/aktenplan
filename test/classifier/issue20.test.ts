@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { loadSnapshot } from '../../src/data/loader.js';
 import { createPlanService, type PlanService } from '../../src/data/index.js';
 import { classifyDocument } from '../../src/classifier/pipeline.js';
-import { buildPaperlessValue } from '../../src/classifier/paperless.js';
+import { paperlessValue } from './paperless-value.js';
 import { sanitizeDiagnosticTrace } from '../../src/classifier/diagnostics.js';
 import { createClassificationTrace } from '../../src/classifier/types.js';
 import { paperlessAi411Schema } from '../fixtures/classifier/paperless-ai-v4.11-schema.js';
@@ -255,7 +255,7 @@ describe('Issue #20 – Archivdatum aus dem Abrechnungsmonat', () => {
   it('liefert denselben Wert in der Paperless-Antwort und redigiert die Diagnose', async () => {
     const { result, trace } = await run(salaryFacts(), ocrFor('Oktober', '2024'));
     expectDerived(result, '2024-10-01');
-    const value = buildPaperlessValue(result, paperlessAi411Schema);
+    const value = paperlessValue(result, paperlessAi411Schema);
     expect(value.document_date).toBe('2024-10-01');
     expect(value.title).toContain('P64.4_20241001');
     const exported = sanitizeDiagnosticTrace(trace, { includeFacts: true });

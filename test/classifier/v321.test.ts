@@ -5,7 +5,7 @@ import { classifyDocument } from '../../src/classifier/pipeline.js';
 import { resolveDocumentType } from '../../src/classifier/metadata.js';
 import { parsePersonIdentities } from '../../src/classifier/persons.js';
 import { createClassificationTrace } from '../../src/classifier/types.js';
-import { buildPaperlessValue } from '../../src/classifier/paperless.js';
+import { paperlessValue } from './paperless-value.js';
 import { paperlessAi411Schema } from '../fixtures/classifier/paperless-ai-v4.11-schema.js';
 import type {
   ClassificationResult,
@@ -286,7 +286,7 @@ describe('V3.2.1 – Personen und ACL am OCR-Text prüfen', () => {
       },
       required: [...paperlessAi411Schema.required, 'tags'],
     };
-    const value = buildPaperlessValue(result, restricted);
+    const value = paperlessValue(result, restricted);
     expect(value).not.toBeNull();
     const tags = value?.['tags'] as string[];
     expect(tags.filter((tag) => tag.toLocaleLowerCase('de').startsWith('acl-'))).toEqual([
@@ -306,7 +306,7 @@ describe('V3.2.1 – Personen und ACL am OCR-Text prüfen', () => {
         },
       },
     };
-    expect(buildPaperlessValue(result, missingAcl)).toBeNull();
+    expect(paperlessValue(result, missingAcl)).toBeNull();
   });
 });
 

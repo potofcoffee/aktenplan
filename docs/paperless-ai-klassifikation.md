@@ -70,11 +70,11 @@ Personen-Tags werden nur aus tatsächlich betroffenen Personen und den geschütz
 
 Bei nur bekanntem Monat und Jahr wird kein Dokumentdatum erfunden; die fachliche Klassifikation bleibt mit HTTP 200, leerem `document_date` und dem Tag `Zuordnung prüfen` erhalten. Geburts-, Druck-, Import-, Stammdaten-, Gültigkeits-, Frist- und Lieferdaten werden getrennt erfasst und nie als Ausstellungsdatum übernommen. Der Playground zeigt erkannten und kanonischen Typ, Personen-Tags, fachübergreifende Tags, ACL-Vorschlag samt Regelbegründung, alle Datumswerte und deren Herkunft, bereinigte Suchbegriffe sowie Warnungen. Diagnosefelder werden nicht in die Paperless-AI-Antwort aufgenommen.
 
-Profil 1 benötigt im übermittelten `response_format.json_schema` zwingend `title`, `document_date` und ein Textfeld `Aktenzeichen` in `custom_fields`. Diese Produktentscheidung hält die Fachzuordnung sichtbar und überprüfbar; wenn Paperless-AI das Feld nicht anfordert, antwortet der Dienst mit einem Profilfehler. Feldnamen und Werte werden aus dem Request-Schema gelesen. Numerische Paperless-Feld-IDs sind nicht fest verdrahtet. Erlaubte Enum-Werte werden beachtet, unbekannte optionale Werte nur als zulässiger Leerwert ausgegeben. Bei unsicherem Datum wird `document_date` ausdrücklich als leerer String gesendet; ein Profil ohne zulässigen Leerwert meldet `classification_profile_date_unavailable` mit HTTP 503. `created` wird vom Adapter nicht gesendet, sodass ein vorhandenes Paperless-Datum unverändert bleibt. `language` beschreibt die Dokumentsprache. Wenn `events` im Schema vorhanden ist, liefert der Dienst belegte Termine im geforderten Format oder bei fehlenden Terminen ein leeres Array.
+Profil 1 benötigt im übermittelten `response_format.json_schema` zwingend `title`, `document_date` und ein Textfeld `Aktenzeichen` in `custom_fields`. Diese Produktentscheidung hält die Fachzuordnung sichtbar und überprüfbar; wenn Paperless-AI das Feld nicht anfordert, antwortet der Dienst mit einem Profilfehler. Feldnamen und Werte werden aus dem Request-Schema gelesen. Numerische Paperless-Feld-IDs sind nicht fest verdrahtet. Erlaubte Enum-Werte werden beachtet, unbekannte optionale Werte nur als zulässiger Leerwert ausgegeben. Bei unsicherem Datum wird `document_date` ausdrücklich als leerer String gesendet; ein Profil ohne zulässigen Leerwert meldet seit V3.2.4 einen feldbezogenen `classification_profile_mismatch` mit HTTP 422 (siehe unten). `created` wird vom Adapter nicht gesendet, sodass ein vorhandenes Paperless-Datum unverändert bleibt. `language` beschreibt die Dokumentsprache. Wenn `events` im Schema vorhanden ist, liefert der Dienst belegte Termine im geforderten Format oder bei fehlenden Terminen ein leeres Array.
 
 ### Korrektur in V3.1.1 (Issue #7)
 
-`minItems` ist keine Zielanzahl: fehlendes `minItems` und `minItems: 0` liefern die geprüften Tags statt einer leeren Liste. Der Adapter übernimmt die Vorschläge des Klassifikators in ihrer Reihenfolge; ein vorhandenes `items.enum` legt nur die Schreibweise fest, während das tatsächliche 4.11.0-Profil mit `items: { type: 'string' }` ohne Enum ebenfalls unterstützt wird. `minItems` und `maxItems` werden geprüft: eine Mindestzahl wird nie durch erfundene Tags erfüllt, und Personen- oder ACL-Vorschläge werden weder durch Kürzung noch durch fehlende Enum-Werte stillschweigend verworfen. Kann das angeforderte Profil die geprüften Vorschläge nicht darstellen, antwortet der Dienst kontrolliert mit `classification_profile_unavailable` (HTTP 503). `ACL-Freigabe` bleibt in allen Schreibvarianten ausgeschlossen; Besitzerrechte, Workflows und manuelle Freigabe bleiben unberührt. Es gibt keine zusätzlichen Modellaufrufe und keine Änderung an der fachlichen Klassifikationspipeline.
+`minItems` ist keine Zielanzahl: fehlendes `minItems` und `minItems: 0` liefern die geprüften Tags statt einer leeren Liste. Der Adapter übernimmt die Vorschläge des Klassifikators in ihrer Reihenfolge; ein vorhandenes `items.enum` legt nur die Schreibweise fest, während das tatsächliche 4.11.0-Profil mit `items: { type: 'string' }` ohne Enum ebenfalls unterstützt wird. `minItems` und `maxItems` werden geprüft: eine Mindestzahl wird nie durch erfundene Tags erfüllt, und Personen- oder ACL-Vorschläge werden weder durch Kürzung noch durch fehlende Enum-Werte stillschweigend verworfen. Kann das angeforderte Profil die geprüften Vorschläge nicht darstellen, antwortet der Dienst kontrolliert mit einem feldbezogenen Profilfehler: `classification_profile_mismatch` (HTTP 422) bei fehlenden Enumwerten, `classification_profile_unavailable` (HTTP 400) bei einem generell unbrauchbaren Profil. `ACL-Freigabe` bleibt in allen Schreibvarianten ausgeschlossen; Besitzerrechte, Workflows und manuelle Freigabe bleiben unberührt. Es gibt keine zusätzlichen Modellaufrufe und keine Änderung an der fachlichen Klassifikationspipeline.
 
 Der Dienst hält je Anfrage genau eine `PlanService`-Referenz. Ein gleichzeitig eintreffender Push-Webhook kann einen neuen Stand aktivieren: die laufende Analyse bleibt konsistent, die nächste Anfrage verwendet den neuen Snapshot. Ohne gültigen Snapshot findet keine Modellanfrage statt.
 
@@ -228,6 +228,53 @@ Monatliche ELKW-Gehaltsmitteilungen enthalten häufig nur den Abrechnungsmonat. 
 | Snapshot ohne Regeldatei                                                                   | V3.2.2-Verhalten                                      |
 
 Paperless-AI-Antwort und Playground werden gemeinsam getestet; es werden ausschließlich synthetische Daten verwendet.
+
+## V3.2.4 – Dokumentbezogene Profilfehler (Issue #23)
+
+Ein Pilotlauf mit HTTP 503 und der Meldung „Das angeforderte Dokumentprofil ist für die Klassifikation nicht verfügbar." ließ Paperless-AI 4.11.0 den KI-Anbieter als unerreichbar melden und die gesamte Warteschlange pausieren. Ursache war ein einzelnes Dokument, dessen Wert das Profil nicht darstellen konnte. V3.2.4 trennt die Fehlerklassen und benennt das betroffene Feld. Details: [ADR 0014](adr/0014-dokumentbezogene-profilfehler.md).
+
+### HTTP-Vertrag
+
+| Situation                                                                    | Status | Code                                                                       | `type`                  |
+| ---------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------- | ----------------------- |
+| Ungültige Anfrage (Modell, Stream, Werkzeuge, Schemaform, Dokumentformat)    | 400    | `invalid_request` und weitere                                              | `invalid_request_error` |
+| Generell inkompatibles Profil (Titel, Datum oder Aktenzeichen fehlen)        | 400    | `classification_profile_unavailable`                                       | `invalid_request_error` |
+| Ansonsten gültiges Profil passt nicht zum konkreten Dokument                 | 422    | `classification_profile_mismatch`                                          | `classification_error`  |
+| Fachlicher Prüfbedarf / Mehrdeutigkeit                                       | 422    | `classification_review_required`                                           | `classification_error`  |
+| Kein aktiver Snapshot, Abbruch, Anbieter nicht erreichbar, ungültige Antwort | 503    | `service_unavailable`, `upstream_unavailable`, `invalid_model_response`, … | `server_error`          |
+| Parallelitätsgrenze, Modellkontingent, Rate-Limit                            | 429    | `rate_limit_exceeded`                                                      | `rate_limit_error`      |
+
+Die Antwort behält das OpenAI-kompatible Format:
+
+```json
+{
+  "error": {
+    "message": "Das Feld document_type lässt den ermittelten Wert nicht zu.",
+    "type": "classification_error",
+    "param": "document_type",
+    "code": "classification_profile_mismatch",
+    "reason": "enum_value_missing"
+  }
+}
+```
+
+`param` ist ein sicherer Feldbezeichner aus einer festen Menge, `reason` einer der festen Gründe `enum_value_missing`, `empty_value_not_allowed`, `empty_date_not_allowed`, `value_altered`, `array_size_constraint`, `field_type_unsupported`, `unsupported_schema`, `custom_field_unavailable`, `required_field_unrepresentable` oder `profile_incomplete`. Es werden keine Werte, Enum-Listen, OCR-Auszüge, Modellantworten oder Zugangsdaten übermittelt. Die Diagnosekennung wird aus dem `x-request-id`-Header übernommen, sofern dieser höchstens 128 Zeichen lang ist; anderenfalls erzeugt der Dienst eine `chatcmpl-…`-Kennung.
+
+Jeder Profilfehler wird außerdem strukturiert protokolliert: `requestId`, `snapshotCommit`, `errorCode`, `field`, `reason`, `status` und `durationMs`. Die Meldung ist eine feste deutsche Vorlage je Grund; es erscheinen keine Dokumentinhalte oder Feldwerte im Log. Ein vom Anbieter als `Modellkontingent …` gemeldetes Limit wird unabhängig von der Groß-/Kleinschreibung als HTTP 429 erkannt.
+
+### Reproduzierbarer Nachtest mit Paperless-AI 4.11.0
+
+Der Test verwendet ausschließlich neu eingehende, eigentümerlose synthetische Dokumente in einer isolierten Testinstanz; Bestandsdokumente und Produktivarchive bleiben unberührt.
+
+1. In Paperless-AI „OpenAI-kompatibel" mit Basis-URL `https://aktenplan.christoph-fischer.de/v1`, Modell `aktenplan-classifier` und dem eigenen `CLASSIFIER_TOKEN` konfigurieren. Automatik bleibt aus. Titel, Dokumentdatum und das Textfeld `Aktenzeichen` sind aktiviert; als Dokumenttyp wird in der Paperless-Feldkonfiguration ausschließlich `Gehaltsabrechnung` zugelassen und das Feld als Pflichtfeld gesetzt.
+2. Modellliste und Verbindungstest (`Reply with "OK".`) prüfen. Beide Antworten müssen HTTP 200 sein; der Verbindungstest darf kein Dokument klassifizieren.
+3. Dokument A mit eindeutigem synthetischem Inhalt einer `Rechnung` manuell analysieren. Erwartung: Die Antwort ist HTTP 422 mit `classification_profile_mismatch`, `param: document_type` und `reason: enum_value_missing`; der Meldungstext nennt das Feld, aber keinen Dokumentwert. Paperless-AI zeigt einen Dokumentfehler, **keinen** „Anbieter nicht erreichbar"-Hinweis. Die Warteschlange bleibt aktiv.
+4. Unmittelbar danach Dokument B mit demselben Profil und eindeutiger `Gehaltsabrechnung` analysieren. Erwartung: HTTP 200, `document_type: "Gehaltsabrechnung"` in der Antwort, keine vorherige Anbieter-Pause und keine Verzögerung durch den Fehler von A.
+5. Zusätzlich ein Dokument ohne belegtes Datum mit einem Profil ohne leeren `document_date`-Enumwert analysieren. Erwartung: HTTP 422 mit `param: document_date` und `reason: empty_date_not_allowed`; weiterhin HTTP 200 für das nächste kompatible Dokument.
+6. In den Aktenplan-Logs die strukturierte Diagnosezeile prüfen: `requestId` (Header oder `chatcmpl-…`), `snapshotCommit`, `errorCode`, `field`, `reason`, `status` und `durationMs` vorhanden; keine OCR-Texte, Feldwerte oder Zugangsdaten.
+7. Nach dem Speichern Titel, Datum, Textfeld `Aktenzeichen`, Tags und Workflows in der isolierten Paperless-Instanz erneut auslesen. Der Adapter ändert keine ACL-Regeln und vergibt nie `ACL-Freigabe`.
+
+Die automatisierten API-Tests bilden Schritt 3 und 4 mit zwei aufeinanderfolgenden Anfragen nach; ein echter Upstream-Ausfall wird weiterhin als HTTP 503 und ein Kontingent als HTTP 429 geprüft. Ohne echten Live-Modellzugang bleibt Schritt 2–6 eine manuelle Betriebsprüfung.
 
 ## Verbleibende Einschränkungen
 

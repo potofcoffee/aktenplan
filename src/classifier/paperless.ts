@@ -5,6 +5,78 @@ export interface PaperlessSchema {
   readonly required: readonly string[];
 }
 
+/**
+ * Nur feste, unkritische Feldbezeichner dürfen in Fehlermeldungen und Logs
+ * erscheinen. Schemaeigene Feldnamen oder Werte werden nie übernommen.
+ */
+export type PaperlessField =
+  | 'classification_profile'
+  | 'title'
+  | 'document_date'
+  | 'correspondent'
+  | 'document_type'
+  | 'language'
+  | 'tags'
+  | 'custom_fields'
+  | 'custom_fields.value'
+  | 'events'
+  | `events[${number}].title`
+  | `events[${number}].date`
+  | `events[${number}].time`
+  | `events[${number}].kind`
+  | 'required_field';
+
+/** Feste, maschinenlesbare Gründe; niemals Freitexte oder Feldwerte. */
+export type PaperlessMismatchReason =
+  | 'profile_incomplete'
+  | 'field_type_unsupported'
+  | 'unsupported_schema'
+  | 'custom_field_unavailable'
+  | 'enum_value_missing'
+  | 'empty_value_not_allowed'
+  | 'empty_date_not_allowed'
+  | 'value_altered'
+  | 'array_size_constraint'
+  | 'required_field_unrepresentable';
+
+export type PaperlessMismatchCode =
+  'classification_profile_unavailable' | 'classification_profile_mismatch';
+
+/**
+ * `profile` betrifft jedes Dokument (ein generell unbrauchbares Profil),
+ * `document` nur das konkrete Dokument (ein ansonsten gültiges Profil).
+ */
+export interface PaperlessMismatch {
+  readonly code: PaperlessMismatchCode;
+  readonly scope: 'profile' | 'document';
+  readonly field: PaperlessField;
+  readonly reason: PaperlessMismatchReason;
+}
+
+export type PaperlessValueResult =
+  | { readonly ok: true; readonly value: Record<string, unknown> }
+  | { readonly ok: false; readonly mismatch: PaperlessMismatch };
+
+type FieldOutcome<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly mismatch: PaperlessMismatch };
+
+function accepted<T>(value: T): FieldOutcome<T> {
+  return { ok: true, value };
+}
+
+function rejected<T>(mismatch: PaperlessMismatch): FieldOutcome<T> {
+  return { ok: false, mismatch };
+}
+
+function profileIssue(field: PaperlessField, reason: PaperlessMismatchReason): PaperlessMismatch {
+  return { code: 'classification_profile_unavailable', scope: 'profile', field, reason };
+}
+
+function documentIssue(field: PaperlessField, reason: PaperlessMismatchReason): PaperlessMismatch {
+  return { code: 'classification_profile_mismatch', scope: 'document', field, reason };
+}
+
 export function readDocumentSchema(value: unknown): PaperlessSchema | null {
   if (
     !isRecord(value) ||
@@ -72,94 +144,118 @@ export function hasClassificationProfile(schema: PaperlessSchema): boolean {
   );
 }
 
+/**
+ * Baut den Paperless-AI-Wert oder liefert einen typisierten Fehler mit
+ * sicherem Feldpfad und festem Grund. Es wird nie ein undifferenziertes `null`
+ * für fachlich verschiedene Inkompatibilitäten verwendet.
+ */
 export function buildPaperlessValue(
   result: ClassificationResult,
   schema: PaperlessSchema,
-): Record<string, unknown> | null {
-  if (result.kind !== 'classified' || !hasClassificationProfile(schema)) return null;
+): PaperlessValueResult {
+  if (result.kind !== 'classified' || !hasClassificationProfile(schema))
+    return {
+      ok: false,
+      mismatch: profileIssue('classification_profile', 'profile_incomplete'),
+    };
   const output: Record<string, unknown> = {};
   const required = new Set(schema.required);
   for (const [field, raw] of Object.entries(schema.properties)) {
     if (field === 'created') continue;
-    if (field === 'title') output[field] = enumValue(raw, result.title, required.has(field));
-    else if (field === 'document_date')
-      output[field] = documentDateValue(raw, result.documentDate, required.has(field));
-    else if (field === 'correspondent')
-      output[field] = enumValue(raw, result.correspondent, required.has(field));
-    else if (field === 'document_type')
-      output[field] = enumValue(raw, result.documentType, required.has(field));
-    else if (field === 'language')
-      output[field] =
-        enumValue(
-          raw,
-          result.language === 'unknown' ? null : result.language,
-          required.has(field),
-        ) ?? emptyValue(raw);
-    else if (field === 'tags') {
+    if (field === 'title') {
+      const outcome = enumValue(raw, result.title, required.has(field), 'title');
+      if (!outcome.ok) return { ok: false, mismatch: outcome.mismatch };
+      output[field] = outcome.value;
+    } else if (field === 'document_date') {
+      const outcome = documentDateValue(raw, result.documentDate, required.has(field));
+      if (!outcome.ok) return { ok: false, mismatch: outcome.mismatch };
+      output[field] = outcome.value;
+    } else if (field === 'correspondent') {
+      const outcome = enumValue(raw, result.correspondent, required.has(field), 'correspondent');
+      if (!outcome.ok) return { ok: false, mismatch: outcome.mismatch };
+      output[field] = outcome.value;
+    } else if (field === 'document_type') {
+      const outcome = enumValue(raw, result.documentType, required.has(field), 'document_type');
+      if (!outcome.ok) return { ok: false, mismatch: outcome.mismatch };
+      output[field] = outcome.value;
+    } else if (field === 'language') {
+      const language = result.language === 'unknown' ? null : result.language;
+      const outcome = enumValue(raw, language, required.has(field), 'language');
+      if (!outcome.ok) return { ok: false, mismatch: outcome.mismatch };
+      output[field] = outcome.value ?? emptyValue(raw);
+    } else if (field === 'tags') {
       const tags = tagsFor(raw, result.tags);
-      if (tags === null) return null;
-      output[field] = tags;
+      if (!tags.ok) return { ok: false, mismatch: tags.mismatch };
+      output[field] = tags.value;
     } else if (field === 'custom_fields') {
       const fields = customFields(raw, result.code);
-      if (fields === null) return null;
-      output[field] = fields;
+      if (!fields.ok) return { ok: false, mismatch: fields.mismatch };
+      output[field] = fields.value;
     } else if (field === 'events') {
       const events = mapEvents(raw, result.events);
-      if (events === null) return null;
-      output[field] = events;
-    } else if (required.has(field)) output[field] = emptyValue(raw);
+      if (!events.ok) return { ok: false, mismatch: events.mismatch };
+      output[field] = events.value;
+    } else if (required.has(field)) {
+      // Der Schema-Feldname ist nicht vertrauenswürdig und wird nie übernommen.
+      return {
+        ok: false,
+        mismatch: profileIssue('required_field', 'required_field_unrepresentable'),
+      };
+    }
   }
-  for (const name of required) if (!(name in output)) return null;
-  for (const name of required) if (output[name] === undefined) return null;
-  if (output['title'] !== result.title || output['document_date'] !== result.documentDate)
-    return null;
-  return output;
+  for (const name of required)
+    if (!(name in output) || output[name] === undefined)
+      return {
+        ok: false,
+        mismatch: profileIssue('required_field', 'required_field_unrepresentable'),
+      };
+  if (output['title'] !== result.title)
+    return { ok: false, mismatch: documentIssue('title', 'value_altered') };
+  if (output['document_date'] !== result.documentDate)
+    return { ok: false, mismatch: documentIssue('document_date', 'value_altered') };
+  return { ok: true, value: output };
 }
 
 /**
  * Ein unbekanntes Dokumentdatum wird ausdrücklich als leerer String gesendet. Nur
- * ein Enum ohne leeren Wert macht das Profil inkompatibel; es wird keine globale
- * Schemalockerung und kein anderer Datumswert erfunden.
+ * ein Enum ohne leeren Wert macht das Profil für dieses Dokument inkompatibel;
+ * es wird keine globale Schemalockerung und kein anderer Datumswert erfunden.
  */
 function documentDateValue(
   rule: unknown,
   value: string,
   required: boolean,
-): string | null | undefined {
+): FieldOutcome<string | null | undefined> {
   if (!value) {
     if (isRecord(rule) && Array.isArray(rule['enum']))
-      return rule['enum'].includes('') ? '' : undefined;
+      return rule['enum'].includes('')
+        ? accepted('')
+        : rejected(documentIssue('document_date', 'empty_date_not_allowed'));
     if (
       isRecord(rule) &&
       rule['type'] !== undefined &&
       rule['type'] !== 'string' &&
       !(Array.isArray(rule['type']) && rule['type'].includes('string'))
     )
-      return undefined;
-    return '';
+      return rejected(profileIssue('document_date', 'field_type_unsupported'));
+    return accepted('');
   }
-  return enumValue(rule, value, required);
+  return enumValue(rule, value, required, 'document_date');
 }
 
-/** Prüft, ob das angeforderte Profil einen leeren `document_date`-Wert darstellen kann. */
-export function documentDateAllowsEmpty(schema: PaperlessSchema): boolean {
-  const rule = schema.properties['document_date'];
-  if (!isRecord(rule)) return false;
-  if (Array.isArray(rule['enum'])) return rule['enum'].includes('');
-  return (
-    rule['type'] === undefined ||
-    rule['type'] === 'string' ||
-    (Array.isArray(rule['type']) && rule['type'].includes('string'))
-  );
+function eventField(index: number, name: string): PaperlessField {
+  if (name === 'title' || name === 'date' || name === 'time' || name === 'kind')
+    return `events[${index}].${name}`;
+  return 'events';
 }
 
 function mapEvents(
   raw: unknown,
   events: readonly { title: string; date: string; time: string; kind: string }[],
-): unknown[] | null {
-  if (!events.length) return [];
+): FieldOutcome<unknown[]> {
+  if (!events.length) return accepted([]);
   if (!isRecord(raw) || !isRecord(raw['items']) || !isRecord(raw['items']['properties']))
-    return null;
+    return rejected(profileIssue('events', 'unsupported_schema'));
   const properties = raw['items']['properties'];
   const required = new Set(
     Array.isArray(raw['items']['required'])
@@ -167,7 +263,7 @@ function mapEvents(
       : [],
   );
   const mapped: Array<Record<string, unknown>> = [];
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
     const source: Record<string, string> = {
       title: event.title,
       date: event.date,
@@ -176,20 +272,29 @@ function mapEvents(
     };
     const item: Record<string, unknown> = {};
     for (const [field, rule] of Object.entries(properties)) {
+      const path: PaperlessField = eventField(index, field);
       const value = source[field];
-      if (value !== undefined) {
-        const allowed = enumValue(rule, value, required.has(field));
-        if (allowed === undefined && required.has(field)) return null;
-        if (allowed !== undefined) item[field] = allowed;
-      } else if (required.has(field)) return null;
+      if (value === undefined) {
+        if (required.has(field))
+          return rejected(documentIssue(path, 'required_field_unrepresentable'));
+        continue;
+      }
+      const outcome = enumValue(rule, value, required.has(field), path);
+      if (!outcome.ok) return rejected(outcome.mismatch);
+      if (outcome.value === undefined && required.has(field))
+        return rejected(documentIssue(path, 'required_field_unrepresentable'));
+      if (outcome.value !== undefined) item[field] = outcome.value;
     }
     mapped.push(item);
   }
-  return mapped;
+  return accepted(mapped);
 }
 
-function customFields(raw: unknown, code: string): unknown[] | Record<string, unknown> | null {
-  if (!isRecord(raw)) return null;
+function customFields(
+  raw: unknown,
+  code: string,
+): FieldOutcome<unknown[] | Record<string, unknown>> {
+  if (!isRecord(raw)) return rejected(profileIssue('custom_fields', 'unsupported_schema'));
   if (raw['type'] === 'array' && isRecord(raw['items']) && isRecord(raw['items']['properties'])) {
     const props = raw['items']['properties'];
     const nameRule = props['field_name'];
@@ -202,31 +307,35 @@ function customFields(raw: unknown, code: string): unknown[] | Record<string, un
       (valueRule['type'] !== 'string' &&
         !(Array.isArray(valueRule['type']) && valueRule['type'].includes('string')))
     )
-      return null;
-    if (Array.isArray(valueRule['enum']) && !valueRule['enum'].includes(code)) return null;
-    return [{ field_name: 'Aktenzeichen', value: code }];
+      return rejected(profileIssue('custom_fields', 'custom_field_unavailable'));
+    if (Array.isArray(valueRule['enum']) && !valueRule['enum'].includes(code))
+      return rejected(documentIssue('custom_fields.value', 'enum_value_missing'));
+    return accepted([{ field_name: 'Aktenzeichen', value: code }]);
   }
   if (isRecord(raw['properties']) && isRecord(raw['properties']['Aktenzeichen'])) {
     const rule = raw['properties']['Aktenzeichen'];
-    if (rule['type'] !== 'string' || (Array.isArray(rule['enum']) && !rule['enum'].includes(code)))
-      return null;
-    return { Aktenzeichen: code };
+    if (rule['type'] !== 'string')
+      return rejected(profileIssue('custom_fields', 'custom_field_unavailable'));
+    if (Array.isArray(rule['enum']) && !rule['enum'].includes(code))
+      return rejected(documentIssue('custom_fields.value', 'enum_value_missing'));
+    return accepted({ Aktenzeichen: code });
   }
-  return null;
+  return rejected(profileIssue('custom_fields', 'unsupported_schema'));
 }
 
 function enumValue(
   rule: unknown,
   value: string | null,
   required: boolean,
-): string | null | undefined {
+  field: PaperlessField,
+): FieldOutcome<string | null | undefined> {
   if (
     isRecord(rule) &&
     rule['type'] !== undefined &&
     rule['type'] !== 'string' &&
     !(Array.isArray(rule['type']) && rule['type'].includes('string'))
   )
-    return undefined;
+    return rejected(profileIssue(field, 'field_type_unsupported'));
   if (value) {
     if (isRecord(rule) && Array.isArray(rule['enum'])) {
       const enumValues = rule['enum'] as unknown[];
@@ -235,12 +344,18 @@ function enumValue(
           typeof candidate === 'string' &&
           candidate.toLocaleLowerCase('de') === value.toLocaleLowerCase('de'),
       );
-      if (typeof match === 'string') return match;
-      return required ? undefined : emptyEnum(rule['enum']);
+      if (typeof match === 'string') return accepted(match);
+      return required
+        ? rejected(documentIssue(field, 'enum_value_missing'))
+        : accepted(emptyEnum(rule['enum']));
     }
-    return value;
+    return accepted(value);
   }
-  return required ? emptyEnum(isRecord(rule) ? rule['enum'] : undefined) : undefined;
+  if (!required) return accepted(undefined);
+  const empty = emptyEnum(isRecord(rule) ? rule['enum'] : undefined);
+  return empty !== undefined
+    ? accepted(empty)
+    : rejected(documentIssue(field, 'empty_value_not_allowed'));
 }
 
 function emptyEnum(value: unknown): string | undefined {
@@ -263,19 +378,21 @@ function emptyValue(rule: unknown): unknown {
 /**
  * Übernimmt die vom Klassifikator bereits validierten Tags. Ein vorhandenes Enum
  * legt nur die Schreibweise fest; es wird nichts hinzugefügt. Vorschläge, die das
- * Schema nicht darstellen kann, machen es inkompatibel statt sie stillschweigend
+ * Schema nicht darstellen kann, machen das Profil inkompatibel statt sie stillschweigend
  * zu verlieren – insbesondere Personen- und ACL-Tags.
  */
-function tagsFor(rule: unknown, proposed: readonly string[]): string[] | null {
-  if (!isRecord(rule) || rule['type'] !== 'array') return null;
+function tagsFor(rule: unknown, proposed: readonly string[]): FieldOutcome<string[]> {
+  if (!isRecord(rule) || rule['type'] !== 'array')
+    return rejected(profileIssue('tags', 'field_type_unsupported'));
   const items = rule['items'];
-  if (!isRecord(items) || !stringType(items['type'])) return null;
+  if (!isRecord(items) || !stringType(items['type']))
+    return rejected(profileIssue('tags', 'field_type_unsupported'));
   const minimum = optionalLimit(rule['minItems']);
   const maximum = optionalLimit(rule['maxItems']);
-  if (minimum === null || maximum === null) return null;
   const lower = minimum ?? 0;
   const upper = maximum ?? Number.POSITIVE_INFINITY;
-  if (upper < lower) return null;
+  if (minimum === null || maximum === null || upper < lower)
+    return rejected(profileIssue('tags', 'unsupported_schema'));
   const allowed = Array.isArray(items['enum'])
     ? items['enum'].filter((value): value is string => typeof value === 'string')
     : null;
@@ -286,7 +403,7 @@ function tagsFor(rule: unknown, proposed: readonly string[]): string[] | null {
     let value = tag;
     if (allowed) {
       const match = allowed.find((candidate) => tagKey(candidate) === tagKey(tag));
-      if (match === undefined) return null;
+      if (match === undefined) return rejected(documentIssue('tags', 'enum_value_missing'));
       value = match;
     }
     if (isAclFreigabe(value)) continue;
@@ -295,7 +412,9 @@ function tagsFor(rule: unknown, proposed: readonly string[]): string[] | null {
     seen.add(key);
     selected.push(value);
   }
-  return selected.length >= lower && selected.length <= upper ? selected : null;
+  return selected.length >= lower && selected.length <= upper
+    ? accepted(selected)
+    : rejected(documentIssue('tags', 'array_size_constraint'));
 }
 
 function stringType(value: unknown): boolean {

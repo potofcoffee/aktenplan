@@ -89,6 +89,25 @@ const tagsContract = {
   required: [...contract.required, 'tags'],
 } as const;
 
+// Selbes gültiges Profil für zwei aufeinanderfolgende Dokumente: nur der
+// ermittelte Dokumenttyp ist nicht darstellbar (Issue #23).
+const restrictedTypeContract = {
+  ...contract,
+  properties: {
+    ...contract.properties,
+    document_type: { type: 'string', enum: ['Gehaltsabrechnung', ''] },
+  },
+  required: [...contract.required, 'document_type'],
+} as const;
+
+const restrictedTagsContract = {
+  ...tagsContract,
+  properties: {
+    ...tagsContract.properties,
+    tags: { type: 'array', items: { type: 'string', enum: ['dienstlich'] } },
+  },
+} as const;
+
 const chatBody = {
   model: 'aktenplan-classifier',
   stream: false,
@@ -388,7 +407,7 @@ describe('OpenAI-kompatible Klassifikationsrouten', () => {
         },
       },
     });
-    expect(response.statusCode).toBe(503);
+    expect(response.statusCode).toBe(400);
     expect(responseBody(response).error?.code).toBe('classification_profile_unavailable');
     expect(fetchMock).not.toHaveBeenCalled();
     await app.close();
@@ -497,6 +516,233 @@ describe('OpenAI-kompatible Klassifikationsrouten', () => {
     });
     expect(response.statusCode).toBe(503);
     expect(fetchMock).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('behandelt zwei aufeinanderfolgende Dokumente unabhängig: A 422, B 200', async () => {
+    const incompatibleFacts = { ...classifierFacts, documentType: 'Rechnung' };
+    const compatibleFacts = { ...classifierFacts, documentType: 'Gehaltsabrechnung' };
+    const replies = [incompatibleFacts, compatibleFacts].flatMap((facts) => [
+      facts,
+      { candidateId: 'c1', reason: 'Entgeltabrechnung' },
+    ]);
+    let index = 0;
+    const fetchMock = vi.fn(() => {
+      const reply = replies[Math.min(index, replies.length - 1)] ?? {};
+      index += 1;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: JSON.stringify(reply) } }],
+            usage: { prompt_tokens: 100, completion_tokens: 50 },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const app = Fastify({ logger: false });
+    registerClassifierRoutes(app, appConfig(true), () => plan);
+    const payload = {
+      ...chatBody,
+      response_format: {
+        type: 'json_schema',
+        json_schema: {
+          name: 'document_analysis',
+          strict: false,
+          schema: restrictedTypeContract,
+        },
+      },
+    };
+
+    const a = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      headers: authorization(),
+      payload,
+    });
+    expect(a.statusCode, a.body).toBe(422);
+    const error = (
+      JSON.parse(a.body) as {
+        error: { code: string; message: string; type: string; param: string; reason: string };
+      }
+    ).error;
+    expect(error.code).toBe('classification_profile_mismatch');
+    expect(error.type).toBe('classification_error');
+    expect(error.param).toBe('document_type');
+    expect(error.reason).toBe('enum_value_missing');
+    expect(error.message).toContain('document_type');
+    expect(a.body).not.toContain('Rechnung');
+    expect(a.body).not.toContain('Gehaltsmitteilung Juni 2026');
+
+    const b = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      headers: authorization(),
+      payload,
+    });
+    expect(b.statusCode, b.body).toBe(200);
+    const content = JSON.parse(
+      (
+        JSON.parse(b.body) as {
+          choices: Array<{ message: { content: string } }>;
+        }
+      ).choices[0]?.message.content ?? '{}',
+    ) as Record<string, unknown>;
+    expect(content['document_type']).toBe('Gehaltsabrechnung');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    await app.close();
+  });
+
+  it('meldet einen fehlenden Tag-Enumwert als Dokumentfehler ohne Wert oder Enum-Liste', async () => {
+    stubMistral({
+      ...classifierFacts,
+      documentType: 'Gehaltsabrechnung',
+      affectedPersons: ['Emma Muster'],
+      jointContext: 'none',
+    });
+    const app = Fastify({ logger: false });
+    registerClassifierRoutes(
+      app,
+      appConfig(true, {
+        CLASSIFIER_PERSONS: JSON.stringify([
+          {
+            id: 'emma',
+            tag: 'Person-Emma',
+            display: 'Muster, Emma',
+            names: ['Emma Muster'],
+            aclTag: 'ACL-Emma',
+          },
+        ]),
+      }),
+      () => plan,
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      headers: authorization(),
+      payload: {
+        ...chatBody,
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'document_analysis',
+            strict: false,
+            schema: restrictedTagsContract,
+          },
+        },
+      },
+    });
+    expect(response.statusCode, response.body).toBe(422);
+    const error = (
+      JSON.parse(response.body) as {
+        error: { code: string; param: string; reason: string; message: string };
+      }
+    ).error;
+    expect(error.code).toBe('classification_profile_mismatch');
+    expect(error.param).toBe('tags');
+    expect(error.reason).toBe('enum_value_missing');
+    expect(response.body).not.toContain('Person-Emma');
+    expect(response.body).not.toContain('dienstlich');
+    await app.close();
+  });
+
+  it('protokolliert Profilfehler strukturiert und ohne Dokumentinhalte', async () => {
+    const incompatibleFacts = { ...classifierFacts, documentType: 'Rechnung' };
+    const replies = [incompatibleFacts, { candidateId: 'c1', reason: 'Entgeltabrechnung' }];
+    let index = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => {
+        const reply = replies[Math.min(index, replies.length - 1)] ?? {};
+        index += 1;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              choices: [{ message: { content: JSON.stringify(reply) } }],
+              usage: { prompt_tokens: 10, completion_tokens: 5 },
+            }),
+            { status: 200 },
+          ),
+        );
+      }),
+    );
+    const entries: Array<Record<string, unknown>> = [];
+    const app = Fastify({
+      logger: {
+        level: 'info',
+        stream: {
+          write: (line: string) => {
+            try {
+              const parsed: unknown = JSON.parse(line);
+              if (typeof parsed === 'object' && parsed !== null)
+                entries.push(parsed as Record<string, unknown>);
+            } catch {
+              // Nicht-JSON-Zeilen werden nicht ausgewertet.
+            }
+          },
+        },
+      },
+    });
+    registerClassifierRoutes(app, appConfig(true), () => plan);
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      headers: { ...authorization(), 'x-request-id': 'synthetic-request-23' },
+      payload: {
+        ...chatBody,
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'document_analysis',
+            strict: false,
+            schema: restrictedTypeContract,
+          },
+        },
+      },
+    });
+    expect(response.statusCode).toBe(422);
+    const serialized = JSON.stringify(entries);
+    expect(serialized).toContain('synthetic-request-23');
+    expect(serialized).toContain('synthetic-commit');
+    expect(serialized).toContain('classification_profile_mismatch');
+    expect(serialized).toContain('document_type');
+    expect(serialized).toContain('enum_value_missing');
+    for (const secret of ['Gehaltsmitteilung Juni 2026', 'Beispielwerk', 'Rechnung', 'P64.4'])
+      expect(serialized).not.toContain(secret);
+    await app.close();
+  });
+
+  it('behält 503 für echte Ausfälle und 429 für Kontingente', async () => {
+    const app = Fastify({ logger: false });
+    registerClassifierRoutes(app, appConfig(true), () => plan);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(new Response('{}', { status: 503 }))),
+    );
+    const outage = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      headers: authorization(),
+      payload: chatBody,
+    });
+    expect(outage.statusCode).toBe(503);
+    expect(responseBody(outage).error?.code).toBe('upstream_unavailable');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(new Response('{}', { status: 429 }))),
+    );
+    const limited = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      headers: authorization(),
+      payload: chatBody,
+    });
+    expect(limited.statusCode).toBe(429);
+    expect(responseBody(limited).error?.code).toBe('rate_limit_exceeded');
+    expect(limited.headers['retry-after']).toBe('30');
     await app.close();
   });
 });

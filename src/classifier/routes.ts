@@ -5,9 +5,9 @@ import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
 import {
   buildPaperlessValue,
-  documentDateAllowsEmpty,
   hasClassificationProfile,
   readDocumentSchema,
+  type PaperlessMismatch,
   type PaperlessSchema,
 } from './paperless.js';
 import { parsePaperlessInput } from './prompt.js';
@@ -49,8 +49,38 @@ function errorBody(
   message: string,
   code: string,
   type = 'invalid_request_error',
+  param: string | null = null,
+  details: Record<string, unknown> = {},
 ): Record<string, unknown> {
-  return { error: { message, type, param: null, code } };
+  // OpenAI-kompatibles Grundformat; `param` trägt den sicheren Feldpfad.
+  // Zusätzliche, fest codierte Schlüssel sind für Clients ignorerbar.
+  return { error: { message, type, param, code, ...details } };
+}
+
+/** Feste deutsche Texte ohne Feldwerte, Enum-Listen oder Modellantworten. */
+function mismatchMessage(mismatch: PaperlessMismatch): string {
+  switch (mismatch.reason) {
+    case 'enum_value_missing':
+      return `Das Feld ${mismatch.field} lässt den ermittelten Wert nicht zu.`;
+    case 'empty_value_not_allowed':
+      return `Das Feld ${mismatch.field} benötigt einen Leerwert, den das Profil nicht zulässt.`;
+    case 'empty_date_not_allowed':
+      return `Das Feld document_date lässt einen unbekannten Wert nicht zu; das Profil erfordert ein belegtes Datum.`;
+    case 'value_altered':
+      return `Das Feld ${mismatch.field} darf den ermittelten Wert nicht verändern.`;
+    case 'array_size_constraint':
+      return `Das Feld ${mismatch.field} verletzt die Anzahlbegrenzung des Profils.`;
+    case 'field_type_unsupported':
+      return `Das Feld ${mismatch.field} hat einen für die Klassifikation ungeeigneten Typ.`;
+    case 'unsupported_schema':
+      return `Das Feld ${mismatch.field} verwendet ein nicht unterstütztes Schema.`;
+    case 'custom_field_unavailable':
+      return 'Das Profil muss das Textfeld Aktenzeichen als Zeichenkette anfordern.';
+    case 'required_field_unrepresentable':
+      return `Das Feld ${mismatch.field} ist erforderlich, aber nicht darstellbar.`;
+    case 'profile_incomplete':
+      return 'Das Dokumentprofil muss Titel, Dokumentdatum und das Textfeld Aktenzeichen anfordern.';
+  }
 }
 
 function authorized(header: string | undefined, expected: string): boolean {
@@ -210,13 +240,14 @@ export function registerClassifierRoutes(
         .send(errorBody('Das angeforderte Modell ist nicht verfügbar.', 'model_not_found'));
     const suppliedSchema = readSchema(body);
     if (suppliedSchema && !hasClassificationProfile(suppliedSchema))
+      // Ein generell unbrauchbares Profil ist keine Dienststörung: 503 würde
+      // Paperless-AI 4.11.0 die gesamte Warteschlange pausieren.
       return reply
-        .code(503)
+        .code(400)
         .send(
           errorBody(
             'Das Dokumentprofil muss Titel, Dokumentdatum und das Textfeld Aktenzeichen anfordern.',
             'classification_profile_unavailable',
-            'server_error',
           ),
         );
     if (active >= MAX_PARALLEL)
@@ -338,26 +369,50 @@ export function registerClassifierRoutes(
         );
         return reply.code(503).send(errorBody(result.message, result.code, 'server_error'));
       }
-      const output = buildPaperlessValue(result, validated.schema);
-      if (!output) {
-        const dateIncompatible =
-          result.kind === 'classified' &&
-          result.dateUncertain &&
-          !documentDateAllowsEmpty(validated.schema);
+      const built = buildPaperlessValue(result, validated.schema);
+      if (!built.ok) {
+        const mismatch = built.mismatch;
+        const diagnosis = {
+          requestId,
+          snapshotCommit: plan.snapshot.commit,
+          errorCode: mismatch.code,
+          field: mismatch.field,
+          reason: mismatch.reason,
+          durationMs: Date.now() - started,
+        };
+        if (mismatch.scope === 'profile') {
+          request.log.warn(
+            { ...diagnosis, status: 400 },
+            'Dokumentprofil ist für die Klassifikation nicht geeignet',
+          );
+          return reply
+            .code(400)
+            .send(
+              errorBody(
+                mismatchMessage(mismatch),
+                mismatch.code,
+                'invalid_request_error',
+                mismatch.field,
+                { reason: mismatch.reason },
+              ),
+            );
+        }
+        // Nur das konkrete Dokument ist inkompatibel. 422 bleibt eine
+        // Dokumentfehlermeldung, ohne die Anbieter-Warteschlange zu pausieren.
+        request.log.warn({ ...diagnosis, status: 422 }, 'Dokumentprofil passt nicht zum Dokument');
         return reply
-          .code(503)
+          .code(422)
           .send(
             errorBody(
-              dateIncompatible
-                ? 'Das Dokumentprofil muss ein unbekanntes Dokumentdatum als leeres document_date zulassen.'
-                : 'Das angeforderte Dokumentprofil ist für die Klassifikation nicht verfügbar.',
-              dateIncompatible
-                ? 'classification_profile_date_unavailable'
-                : 'classification_profile_unavailable',
-              'server_error',
+              mismatchMessage(mismatch),
+              mismatch.code,
+              'classification_error',
+              mismatch.field,
+              { reason: mismatch.reason },
             ),
           );
       }
+      const output = built.value;
       request.log.info(
         {
           durationMs: Date.now() - started,
@@ -385,7 +440,7 @@ export function registerClassifierRoutes(
               'server_error',
             ),
           );
-      if (message.includes('Kontingent'))
+      if (/kontingent/iu.test(message))
         return reply
           .code(429)
           .header('Retry-After', '30')

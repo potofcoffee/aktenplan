@@ -3,8 +3,10 @@ import {
   buildPaperlessValue,
   hasClassificationProfile,
   readDocumentSchema,
+  type PaperlessMismatch,
 } from '../../src/classifier/paperless.js';
 import type { ClassificationResult } from '../../src/classifier/types.js';
+import { paperlessValue } from './paperless-value.js';
 import { paperlessAi411Schema } from '../fixtures/classifier/paperless-ai-v4.11-schema.js';
 
 const schema = {
@@ -78,7 +80,7 @@ describe('Vertrag für Paperless-AI', () => {
     };
     const parsed = readDocumentSchema(tagSchema);
     expect(parsed).not.toBeNull();
-    const value = buildPaperlessValue(
+    const value = paperlessValue(
       { ...result, tags: ['Person-Emma', 'ACL-Emma', 'ACL-Freigabe'] },
       parsed!,
     );
@@ -91,7 +93,7 @@ describe('Vertrag für Paperless-AI', () => {
     expect(parsed?.required).toEqual(['title', 'document_date', 'language']);
     expect(hasClassificationProfile(parsed!)).toBe(true);
 
-    const value = buildPaperlessValue(result, parsed!);
+    const value = paperlessValue(result, parsed!);
     expect(value).toEqual({
       title: 'P64.4_20260601 Muster, Erika Gehaltsmitteilung Juni 2026',
       document_date: '2026-06-01',
@@ -140,7 +142,7 @@ describe('Vertrag für Paperless-AI', () => {
 
   it('liefert nur konfigurierte Felder, erlaubte Enum-Werte und das Textfeld Aktenzeichen', () => {
     const parsed = readDocumentSchema(schema)!;
-    const value = buildPaperlessValue(result, parsed);
+    const value = paperlessValue(result, parsed);
     expect(value).toEqual({
       title: result.title,
       document_date: '2026-06-01',
@@ -152,7 +154,7 @@ describe('Vertrag für Paperless-AI', () => {
       events: [],
     });
     expect(
-      buildPaperlessValue(
+      paperlessValue(
         result,
         readDocumentSchema({
           ...schema,
@@ -168,11 +170,11 @@ describe('Vertrag für Paperless-AI', () => {
       ...result,
       events: [{ title: 'Besprechung', date: '2026-08-03', time: '10:30', kind: 'Termin' }],
     };
-    const value = buildPaperlessValue(withEvent, parsed);
+    const value = paperlessValue(withEvent, parsed);
     expect(value?.['events']).toEqual([
       { title: 'Besprechung', date: '2026-08-03', time: '10:30', kind: 'Termin' },
     ]);
-    const wrongKind = buildPaperlessValue(
+    const wrongKind = paperlessValue(
       { ...withEvent, events: [{ ...withEvent.events[0]!, kind: 'Unbekannt' }] },
       parsed,
     );
@@ -192,7 +194,7 @@ describe('Tag-Adapter V3.1.1 (Issue #7)', () => {
       properties: { ...schema.properties, tags: rule },
     });
     expect(parsed).not.toBeNull();
-    const value = buildPaperlessValue({ ...result, tags: suggestions }, parsed!);
+    const value = paperlessValue({ ...result, tags: suggestions }, parsed!);
     return value === null ? null : (value['tags'] as string[]);
   }
 
@@ -280,5 +282,164 @@ describe('Tag-Adapter V3.1.1 (Issue #7)', () => {
     expect(
       tagsOf({ type: 'array', minItems: 1.5, items: { type: 'string' } }, proposed),
     ).toBeNull();
+  });
+});
+
+describe('Typisierte Profilfehler (Issue #23)', () => {
+  function mismatchFor(
+    parsedSchema: NonNullable<ReturnType<typeof readDocumentSchema>>,
+    override: Record<string, unknown> = {},
+  ): PaperlessMismatch {
+    const outcome = buildPaperlessValue({ ...result, ...override }, parsedSchema);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) throw new Error('Fehler erwartet');
+    return outcome.mismatch;
+  }
+
+  it('weist einen fehlenden Dokumenttyp-Enumwert mit Feld und Grund aus', () => {
+    const parsed = readDocumentSchema({
+      ...schema,
+      properties: {
+        ...schema.properties,
+        document_type: { type: 'string', enum: ['Bescheid', ''] },
+      },
+      required: [...schema.required, 'document_type'],
+    })!;
+    expect(mismatchFor(parsed, { documentType: 'Rechnung' })).toEqual({
+      code: 'classification_profile_mismatch',
+      scope: 'document',
+      field: 'document_type',
+      reason: 'enum_value_missing',
+    });
+  });
+
+  it('weist einen fehlenden Tag-Enumwert als Dokumentfehler aus', () => {
+    const parsed = readDocumentSchema({
+      ...schema,
+      properties: {
+        ...schema.properties,
+        tags: { type: 'array', items: { type: 'string', enum: ['dienstlich'] } },
+      },
+    })!;
+    expect(mismatchFor(parsed, { tags: ['Person-Emma'] })).toEqual({
+      code: 'classification_profile_mismatch',
+      scope: 'document',
+      field: 'tags',
+      reason: 'enum_value_missing',
+    });
+  });
+
+  it('weist ein nicht darstellbares leeres Datum mit Feldpfad aus', () => {
+    const parsed = readDocumentSchema({
+      ...schema,
+      properties: {
+        ...schema.properties,
+        document_date: { type: 'string', enum: ['2026-06-01'] },
+      },
+    })!;
+    expect(mismatchFor(parsed, { documentDate: '', dateUncertain: true })).toEqual({
+      code: 'classification_profile_mismatch',
+      scope: 'document',
+      field: 'document_date',
+      reason: 'empty_date_not_allowed',
+    });
+  });
+
+  it('weist einen fehlenden Enumwert im Aktenzeichenfeld aus', () => {
+    const parsed = readDocumentSchema({
+      ...schema,
+      properties: {
+        ...schema.properties,
+        custom_fields: {
+          ...schema.properties.custom_fields,
+          items: {
+            ...schema.properties.custom_fields.items,
+            properties: {
+              ...schema.properties.custom_fields.items.properties,
+              value: { type: 'string', enum: ['P99.9'] },
+            },
+          },
+        },
+      },
+    })!;
+    expect(mismatchFor(parsed)).toEqual({
+      code: 'classification_profile_mismatch',
+      scope: 'document',
+      field: 'custom_fields.value',
+      reason: 'enum_value_missing',
+    });
+  });
+
+  it('weist einen fehlenden Enumwert in Terminen mit indexiertem Feldpfad aus', () => {
+    const parsed = readDocumentSchema({
+      ...schema,
+      properties: {
+        ...schema.properties,
+        events: {
+          ...schema.properties.events,
+          items: {
+            ...schema.properties.events.items,
+            properties: {
+              ...schema.properties.events.items.properties,
+              kind: { type: 'string', enum: ['Sonstiges'] },
+            },
+          },
+        },
+      },
+    })!;
+    const mismatch = mismatchFor(parsed, {
+      events: [{ title: 'Besprechung', date: '2026-08-03', time: '10:30', kind: 'Termin' }],
+    });
+    expect(mismatch).toEqual({
+      code: 'classification_profile_mismatch',
+      scope: 'document',
+      field: 'events[0].kind',
+      reason: 'enum_value_missing',
+    });
+  });
+
+  it('weist eine verletzte Anzahlbegrenzung mit festem Grund aus', () => {
+    const parsed = readDocumentSchema({
+      ...schema,
+      properties: {
+        ...schema.properties,
+        tags: { type: 'array', maxItems: 0, items: { type: 'string' } },
+      },
+    })!;
+    expect(mismatchFor(parsed, { tags: ['dienstlich'] })).toEqual({
+      code: 'classification_profile_mismatch',
+      scope: 'document',
+      field: 'tags',
+      reason: 'array_size_constraint',
+    });
+  });
+
+  it('unterscheidet ein generell unbrauchbares Profil vom Dokumentfehler', () => {
+    const parsed = readDocumentSchema(schema)!;
+    expect(
+      buildPaperlessValue(result, {
+        ...parsed,
+        properties: { ...parsed.properties, title: { type: 'number' } },
+      }),
+    ).toMatchObject({
+      ok: false,
+      mismatch: { code: 'classification_profile_unavailable', scope: 'profile' },
+    });
+  });
+
+  it('gibt keine Feldwerte, unbekannten Schemafelder oder Enum-Listen weiter', () => {
+    const parsed = readDocumentSchema({
+      ...schema,
+      properties: {
+        ...schema.properties,
+        vertrauliches_feld: { type: 'string' },
+        document_type: { type: 'string', enum: ['GEHEIMER_WERT'] },
+      },
+      required: [...schema.required, 'vertrauliches_feld'],
+    })!;
+    const serialized = JSON.stringify(mismatchFor(parsed, { documentType: 'GEHEIMER_WERT!' }));
+    expect(serialized).not.toContain('GEHEIMER_WERT');
+    expect(serialized).not.toContain('vertrauliches_feld');
+    expect(serialized).not.toContain('P64.4');
   });
 });

@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadSnapshot } from '../../src/data/loader.js';
 import { createPlanService, type PlanService } from '../../src/data/index.js';
 import { classifyDocument } from '../../src/classifier/pipeline.js';
-import { buildPaperlessValue } from '../../src/classifier/paperless.js';
+import { paperlessValue } from './paperless-value.js';
 import { sanitizeDiagnosticTrace } from '../../src/classifier/diagnostics.js';
 import { titleFor } from '../../src/classifier/persons.js';
 import { registerClassifierRoutes } from '../../src/classifier/routes.js';
@@ -390,7 +390,7 @@ describe('Issue #18 – Titelvarianten und Paperless-AI-Vertrag', () => {
       snapshotCommit: 'synthetisch',
       candidates: [],
     } satisfies ClassificationResult;
-    const value = buildPaperlessValue(result, paperlessAi411Schema);
+    const value = paperlessValue(result, paperlessAi411Schema);
     expect(value).not.toBeNull();
     expect(value?.['document_date']).toBe('');
     expect(value).not.toHaveProperty('created');
@@ -403,7 +403,7 @@ describe('Issue #18 – Titelvarianten und Paperless-AI-Vertrag', () => {
         document_date: { type: 'string', enum: ['', '2026-01-01'] },
       },
     };
-    expect(buildPaperlessValue(result, withEnum)?.['document_date']).toBe('');
+    expect(paperlessValue(result, withEnum)?.['document_date']).toBe('');
     const withoutEmpty = {
       ...withEnum,
       properties: {
@@ -411,7 +411,7 @@ describe('Issue #18 – Titelvarianten und Paperless-AI-Vertrag', () => {
         document_date: { type: 'string', enum: ['2026-01-01'] },
       },
     };
-    expect(buildPaperlessValue(result, withoutEmpty)).toBeNull();
+    expect(paperlessValue(result, withoutEmpty)).toBeNull();
   });
 });
 
@@ -613,10 +613,15 @@ describe('Issue #18 – HTTP-Vertrag', () => {
       headers: { authorization: `Bearer ${token}` },
       payload: body(incompatible),
     });
-    expect(response.statusCode).toBe(503);
-    expect((JSON.parse(response.body) as { error: { code: string } }).error.code).toBe(
-      'classification_profile_date_unavailable',
-    );
+    expect(response.statusCode).toBe(422);
+    const error = (
+      JSON.parse(response.body) as {
+        error: { code: string; param: string; reason: string };
+      }
+    ).error;
+    expect(error.code).toBe('classification_profile_mismatch');
+    expect(error.param).toBe('document_date');
+    expect(error.reason).toBe('empty_date_not_allowed');
     await app.close();
   });
 });
