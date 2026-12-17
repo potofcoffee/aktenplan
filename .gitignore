@@ -6,6 +6,7 @@ public/bootstrap.min.css
 public/passkey.js
 public/classifier-playground.js
 public/learning.js
+public/asn.js
 coverage/
 *.sqlite
 *.sqlite-shm

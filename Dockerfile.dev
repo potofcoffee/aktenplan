@@ -1,4 +1,4 @@
 FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 WORKDIR /workspace
-RUN apt-get update && apt-get install -y --no-install-recommends age git openssh-client && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends age git openssh-client poppler-utils && rm -rf /var/lib/apt/lists/*
 CMD ["sleep", "infinity"]

@@ -12,6 +12,7 @@ export type NavKey =
   | 'auftraege'
   | 'postfaecher'
   | 'aktenansicht'
+  | 'asn'
   | 'konto'
   | 'druck';
 
@@ -61,6 +62,7 @@ const ICONS = {
   postfaecher:
     '<rect x="3" y="6" width="18" height="12" rx="2"></rect><path d="m3 8 9 6 9-6"></path>',
   aktenansicht: '<path d="M5 4h14v16H5z"></path><path d="M8 8h8M8 12h8M8 16h5"></path>',
+  asn: '<rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><path d="M14 14h7v7h-7z"></path>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"></path>',
   schliessen: '<path d="m6 6 12 12M18 6 6 18"></path>',
   benutzer:
@@ -85,6 +87,7 @@ const CONTEXT: Record<NavKey, string> = {
   auftraege: 'Ablage-Aufträge',
   postfaecher: 'E-Mail-Postfächer',
   aktenansicht: 'Aktenansicht',
+  asn: 'ASN-Etiketten',
   konto: 'Konto',
   druck: 'Druckansicht',
 };
@@ -98,7 +101,8 @@ type LinkKey =
   | 'lernzentrum'
   | 'auftraege'
   | 'postfaecher'
-  | 'aktenansicht';
+  | 'aktenansicht'
+  | 'asn';
 
 interface NavItem {
   readonly key: LinkKey;
@@ -119,6 +123,7 @@ const TOOL_LINKS: readonly NavItem[] = [
   { key: 'auftraege', label: 'Ablage-Aufträge', href: '/auftraege' },
   { key: 'postfaecher', label: 'E-Mail-Postfächer', href: '/postfaecher' },
   { key: 'aktenansicht', label: 'Aktenansicht', href: '/aktenansicht' },
+  { key: 'asn', label: 'ASN-Etiketten', href: '/asn' },
 ];
 
 export function canUseLearningCenter(config: LayoutConfig, user: UserSession): boolean {

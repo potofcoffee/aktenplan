@@ -28,6 +28,7 @@ test('anonyme Anfragen erreichen keine Fachinhalte oder Exporte', async ({ reque
     '/az/A11/teilbaum.md',
     '/druck/A11',
     '/druck/A11?format=etikett',
+    '/asn',
   ];
   for (const path of paths) {
     const response = await request.get(path, { maxRedirects: 0 });

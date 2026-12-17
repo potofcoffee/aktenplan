@@ -68,6 +68,12 @@ describe('gemeinsame Oberfläche', () => {
     );
   });
 
+  it('verlinkt die ASN-Etiketten als Werkzeug', () => {
+    const html = page({ active: 'asn' });
+    expect(html).toContain('href="/asn"');
+    expect(html).toContain('ASN-Etiketten');
+  });
+
   it('stellt Topbar-Aktionen und das Benutzermenü bereit', () => {
     const html = page({ actions: '<button type="button" data-print>Drucken</button>' });
     expect(html).toContain(
