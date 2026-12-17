@@ -84,6 +84,17 @@ async function submit(
   }
 }
 
+/** Klicks und Tastatureingaben auf der Markierung dürfen das Akkordeon nicht umschalten. */
+function bindSelectionControls(): void {
+  const stop = (event: Event): void => {
+    const target = event.target;
+    if (target instanceof Element && target.closest('[data-learning-select]'))
+      event.stopPropagation();
+  };
+  document.addEventListener('click', stop);
+  document.addEventListener('keydown', stop);
+}
+
 function bindSelectAll(): void {
   const button = document.querySelector<HTMLButtonElement>('#batch-select-all');
   if (!button) return;
@@ -117,3 +128,4 @@ function bindForms(): void {
 
 bindForms();
 bindSelectAll();
+bindSelectionControls();

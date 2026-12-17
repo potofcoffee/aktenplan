@@ -340,6 +340,19 @@ body {
   background: var(--bs-tertiary-bg);
 }
 
+.app-learning-select {
+  cursor: default;
+  margin-bottom: 0;
+}
+
+.app-learning-select .form-check-input {
+  margin-top: 0;
+}
+
+.app-learning-select .form-check-label {
+  cursor: pointer;
+}
+
 .app-learning-summary::after {
   border: solid currentColor;
   border-width: 0 0.15em 0.15em 0;

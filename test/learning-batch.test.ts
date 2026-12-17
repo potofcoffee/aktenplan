@@ -71,7 +71,7 @@ async function setup(): Promise<Fixture> {
   const plan = {
     snapshot: {
       commit: 'a'.repeat(40),
-      byCode: new Map([['P31', {}]]),
+      byCode: new Map([['P31', { title: 'Synthetische Zielposition' }]]),
       sourceFiles: [],
     },
   } as unknown as PlanService;
@@ -212,7 +212,13 @@ describe('Lernzentrum: Stapelaktionen für markierte und offene Vorschläge', ()
       cookies: { aktenplan_session: fixture.token },
     });
     expect(response.statusCode).toBe(200);
-    expect(response.body).toContain(`name="ids" value="${ids[0]}"`);
+    const summary = response.body.slice(
+      response.body.indexOf('<summary class="app-learning-summary card-header">'),
+      response.body.indexOf('</summary>', response.body.indexOf('data-learning-select')),
+    );
+    expect(summary).toContain('data-learning-select');
+    expect(summary).toContain(`name="ids" value="${ids[0]}"`);
+    expect(response.body).toContain('P31</code> – Synthetische Zielposition');
     expect(response.body).toContain('id="batch-select-all"');
     expect(response.body).toContain('name="alleOffen" value="true"');
     expect(response.body).toContain('name="aktion" value="ablehnen"');
