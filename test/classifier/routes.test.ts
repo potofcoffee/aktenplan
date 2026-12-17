@@ -22,7 +22,8 @@ const appConfig = (enabled: boolean, overrides: Record<string, unknown> = {}): A
   ({
     CLASSIFIER_ENABLED: enabled,
     CLASSIFIER_TOKEN: enabled ? token : '',
-    MISTRAL_API_KEY: enabled ? 'synthetic-mistral-key' : '',
+    KI_API_KEY: enabled ? 'synthetic-ki-key' : '',
+    KI_BASE_URL: 'https://api.mistral.ai/v1',
     CLASSIFIER_MODEL: 'mistral-small-latest',
     CLASSIFIER_MAX_CANDIDATES: 12,
     CLASSIFIER_ARCHIVE_MEMBERS: '["Erika Muster"]',

@@ -8,18 +8,19 @@ Die Umsetzung umfasst den gemeinsamen Klassifikationskern, die Auftragsverwaltun
 
 ```dotenv
 ABLAGE_ENABLED=true
-MISTRAL_API_KEY=<Upstreamschlüssel>
+KI_BASE_URL=https://api.mistral.ai/v1
+KI_API_KEY=<Upstreamschlüssel>
 ABLAGE_STRATEGIE=nur-klassifizieren
 ABLAGE_MAX_PARALLEL=1
 ```
 
-| Quelle           | Aktivierung                                                           | Verhalten                                                                                                              |
-| ---------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Manuell          | immer verfügbar                                                       | Titel und Text werden nur transient im Arbeitsspeicher gehalten.                                                       |
-| Datei/NAS        | `ABLAGE_DATEI_QUELLE`, optional `ABLAGE_DATEI_ZIEL`                   | Text, Markdown, CSV, E-Mail-Dateien und – bei `ABLAGE_PDF_TEXT=true` – PDF-Dateien aus einem absoluten Eingangsordner. |
-| Gmail            | Google-OAuth-Client und `ABLAGE_CREDENTIAL_SECRET`                    | Archivierte Nachrichten ohne INBOX oder ausdrücklich benannte Eingangslabels.                                          |
-| IMAP             | `ABLAGE_IMAP_HOST`, Benutzer, Passwort und `ABLAGE_CREDENTIAL_SECRET` | TLS-Verbindung, konfigurierbarer Archivordner, UIDVALIDITY-Prüfung.                                                    |
-| Paperless (Ziel) | `ABLAGE_PAPERLESS_URL` und Token                                      | Rest-API; keine direkten Schreibzugriffe auf den Medienbestand.                                                        |
+| Quelle           | Aktivierung                                                             | Verhalten                                                                                                              |
+| ---------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Manuell          | immer verfügbar                                                         | Titel und Text werden nur transient im Arbeitsspeicher gehalten.                                                       |
+| Datei/NAS        | `ABLAGE_DATEI_QUELLE`, optional `ABLAGE_DATEI_ZIEL`                     | Text, Markdown, CSV, E-Mail-Dateien und – bei `ABLAGE_PDF_TEXT=true` – PDF-Dateien aus einem absoluten Eingangsordner. |
+| Gmail            | Postfach unter `/postfaecher` oder Google-OAuth-Client aus der Umgebung | Archivierte Nachrichten ohne INBOX oder ausdrücklich benannte Eingangslabels.                                          |
+| IMAP             | Postfach unter `/postfaecher` oder `ABLAGE_IMAP_*` aus der Umgebung     | TLS-Verbindung, konfigurierbarer Archivordner, UIDVALIDITY-Prüfung.                                                    |
+| Paperless (Ziel) | `ABLAGE_PAPERLESS_URL` und Token                                        | Rest-API; keine direkten Schreibzugriffe auf den Medienbestand.                                                        |
 
 Zugangsdaten werden mit AES-256-GCM verschlüsselt, wobei der Schlüssel über HKDF aus `ABLAGE_CREDENTIAL_SECRET` abgeleitet wird. Es wird keine eigene Kryptografie entworfen. Tokens erscheinen weder in der Datenbank im Klartext noch in Logs, Aufträgen oder Exporten.
 
@@ -49,7 +50,9 @@ Idempotenz ergibt sich aus der eindeutigen Quellreferenz plus Zweck. Checkpoints
 
 ## Gmail und IMAP
 
-Gmail-OAuth läuft über Authorization Code mit PKCE und `access_type=offline`. Nur Administratoren dürfen ein Postfach verbinden oder trennen. Der Modus `archiviert` schließt INBOX, Spam, Papierkorb und Entwürfe aus; der Modus `labels` nutzt `ABLAGE_GMAIL_LABELS`. Nachrichten werden auf Nachrichtenebene mit stabiler ID und Synchronisationszustand verarbeitet. Der aktuelle Zustand wird vor jeder Änderung erneut gelesen. Es gibt keine Löschung und keine eigenmächtige INBOX-Bereinigung; die Entscheidung über „erledigt" bleibt beim Menschen.
+Beliebig viele Postfächer werden von Administration unter `/postfaecher` angelegt; die Umgebungsvariablen bleiben nur als Rückfall für ein einzelnes Postfach erhalten. Quelle und Ziel werden je Quellkennung (`kind:sourceId`) aufgelöst, sodass zwei Gmail- oder IMAP-Konten sicher nebeneinander laufen. Eine vollständige Funktionliste und die Sicherheitsinvarianten stehen in [E-Mail-Klassifizierung](e-mail-klassifizierung.md); die Architekturentscheidung in [ADR 0012](adr/0012-postfaecher-und-konfiguration.md).
+
+Gmail-OAuth läuft über Authorization Code mit PKCE und `access_type=offline`. Der OAuth-State trägt die Postfachkennung; das Trennen einer Freigabe wirkt nur auf dieses Postfach. Nur Administratoren dürfen ein Postfach verbinden oder trennen. Der Modus `archiviert` schließt INBOX, Spam, Papierkorb und Entwürfe aus; der Modus `labels` nutzt `ABLAGE_GMAIL_LABELS`. Nachrichten werden auf Nachrichtenebene mit stabiler ID und Synchronisationszustand verarbeitet. Der aktuelle Zustand wird vor jeder Änderung erneut gelesen. Es gibt keine Löschung und keine eigenmächtige INBOX-Bereinigung; die Entscheidung über „erledigt" bleibt beim Menschen.
 
 Hierarchische Labels werden aus Code und Klartextbezeichnung des Aktenplans gebildet und nur hinzugefügt. Bestehende Labels bleiben erhalten. Paperless-Statuslabels aus `ABLAGE_PAPERLESS_STATUS_LABELS` verhindern eine erneute Bearbeitung bereits erledigter Nachrichten. Archivwürdige Anhänge werden nur nach Dublettenprüfung per Hash und bestätigtem Import an Paperless übergeben; die Quelle bleibt erhalten.
 

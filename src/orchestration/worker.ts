@@ -204,7 +204,7 @@ export async function processJob(dependencies: WorkerDependencies, job: Job): Pr
     recordOutcome(dependencies, job, object, plan.code, 'erledigt', 'Trockenlauf');
     return { jobId: job.id, status: 'erledigt', code: plan.code };
   }
-  const attachments = sources.attachment(job.reference.kind);
+  const attachments = sources.attachment(job.reference);
   for (const [index, action] of plan.actions.entries()) {
     if (getJob(database, job.id)?.cancelRequested) {
       finishJob(database, job.id, { status: 'abgebrochen', code: plan.code });

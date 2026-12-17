@@ -8,7 +8,7 @@ import { getUserSession, type UserSession } from '../security/auth.js';
 import { renderLayout } from '../ui/layout.js';
 import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
-import { MistralClient } from './mistral.js';
+import { KiClient } from './ki-client.js';
 import { classifyDocument } from './pipeline.js';
 import { parsePersonIdentities } from './persons.js';
 import { createClassificationTrace, type ClassificationTrace } from './types.js';
@@ -194,10 +194,11 @@ export function registerPlaygroundRoutes(
             config.CLASSIFIER_MODEL,
             plan.snapshot.commit,
           );
-          const client = new MistralClient(
-            config.MISTRAL_API_KEY,
+          const client = new KiClient(
+            config.KI_API_KEY,
             config.CLASSIFIER_MODEL,
             config.CLASSIFIER_TEMPERATURE ?? 0,
+            config.KI_BASE_URL,
           );
           let result: ClassificationResult;
           try {

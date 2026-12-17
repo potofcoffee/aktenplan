@@ -60,6 +60,14 @@ describe('gemeinsame Oberfläche', () => {
     ).toBe(true);
   });
 
+  it('zeigt die Postfach-Verwaltung nur bei aktivierter Ablage', () => {
+    expect(page({ config: config({ ABLAGE_ENABLED: true }) })).toContain('href="/postfaecher"');
+    expect(page()).not.toContain('href="/postfaecher"');
+    expect(page({ active: 'postfaecher', config: config({ ABLAGE_ENABLED: true }) })).toContain(
+      'aria-current="page"',
+    );
+  });
+
   it('stellt Topbar-Aktionen und das Benutzermenü bereit', () => {
     const html = page({ actions: '<button type="button" data-print>Drucken</button>' });
     expect(html).toContain(

@@ -114,7 +114,7 @@ function renderJobsPage(
     `<section class="card mb-4" aria-labelledby="auftraege-heading"><div class="card-body"><h1 class="h3" id="auftraege-heading">Ablage-Aufträge</h1><p class="text-body-secondary">Klassifikation und Ablage laufen unabhängig von der Browser-Sitzung. Ein Trockenlauf verändert keine Zielsysteme; Änderungen brauchen eine ausdrückliche Freigabe.</p><ul class="list-unstyled d-flex flex-wrap gap-3">${summary}</ul></div></section>
     ${
       gmail && user.isAdmin
-        ? `<section class="card mb-4" aria-labelledby="gmail-heading"><div class="card-body"><h2 class="h4" id="gmail-heading">Gmail-Postfach</h2><p class="text-body-secondary">Die Freigabe erfolgt über Google OAuth mit PKCE. Zugangsdaten werden verschlüsselt gespeichert und können jederzeit getrennt werden.</p><a class="btn btn-outline-primary" href="/auftraege/quellen/gmail/verbinden">Postfach verbinden</a><form method="post" action="/auftraege/quellen/gmail/trennen" class="d-inline"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-outline-danger" type="submit">Freigabe trennen</button></form></div></section>`
+        ? `<section class="card mb-4" aria-labelledby="gmail-heading"><div class="card-body"><h2 class="h4" id="gmail-heading">E-Mail-Postfächer</h2><p class="text-body-secondary">Beliebig viele Gmail- und IMAP-Postfächer können in den Einstellungen angelegt, verbunden und getrennt werden. Zugangsdaten werden verschlüsselt gespeichert.</p><a class="btn btn-outline-primary" href="/postfaecher">Postfächer verwalten</a></div></section>`
         : ''
     }
     <section class="card mb-4" aria-labelledby="auftrag-neu-heading"><div class="card-body"><h2 class="h4" id="auftrag-neu-heading">Auftrag anlegen</h2><form method="post" action="/auftraege" class="row g-3"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><div class="col-md-4"><label class="form-label" for="quellart">Quellart</label><select class="form-select" id="quellart" name="quellart" required>${options(SOURCE_KINDS)}</select></div><div class="col-md-4"><label class="form-label" for="quellkennung">Quellkennung</label><input class="form-control" id="quellkennung" name="quellkennung" maxlength="64" required></div><div class="col-md-4"><label class="form-label" for="objektkennung">Objektkennung</label><input class="form-control" id="objektkennung" name="objektkennung" maxlength="256" required></div><div class="col-md-4"><label class="form-label" for="profil">Profil</label><select class="form-select" id="profil" name="profil" required>${options(INFORMATION_PROFILES)}</select></div><div class="col-md-4"><label class="form-label" for="zweck">Zweck</label><select class="form-select" id="zweck" name="zweck" required>${options(JOB_PURPOSES)}</select></div><div class="col-md-4"><label class="form-label" for="strategie">Strategie</label><select class="form-select" id="strategie" name="strategie" required>${options(FILING_STRATEGIES)}</select></div><div class="col-md-6"><label class="form-label" for="titel">Titel (nur manuelle Quelle)</label><input class="form-control" id="titel" name="titel" maxlength="500"></div><div class="col-md-6"><label class="form-label" for="inhalt">Text (nur manuelle Quelle)</label><textarea class="form-control" id="inhalt" name="inhalt" rows="2" maxlength="700000"></textarea></div><div class="col-12 form-check"><input class="form-check-input" type="checkbox" id="trockenlauf" name="trockenlauf" value="1" checked><label class="form-check-label" for="trockenlauf">Trockenlauf (keine Änderungen an Zielsystemen)</label></div><div class="col-12 form-check"><input class="form-check-input" type="checkbox" id="freigabe" name="freigabe" value="1"><label class="form-check-label" for="freigabe">Änderungen an Zielsystemen ausdrücklich freigeben (nur Administration)</label></div><div class="col-12"><button class="btn btn-primary" type="submit">Auftrag vormerken</button></div></form></div></section>
@@ -166,42 +166,6 @@ export function registerOrchestrationRoutes(
       config,
     );
     return reply.header('Cache-Control', 'no-store').type('text/html; charset=utf-8').send(content);
-  });
-
-  app.get('/auftraege/quellen/gmail/verbinden', async (request, reply) => {
-    if (!config.ABLAGE_ENABLED || !gmailOAuth)
-      return reply.code(404).send({ fehler: 'Nicht gefunden' });
-    const user = getUserSession(database, request, config.NODE_ENV === 'production');
-    if (!user || !user.isAdmin)
-      return reply
-        .header('Cache-Control', 'no-store')
-        .code(403)
-        .send({ fehler: 'Nicht berechtigt' });
-    const { url } = gmailOAuth.authorizationUrl(user.id);
-    return reply.header('Cache-Control', 'no-store').redirect(url, 302);
-  });
-
-  app.get('/oauth/gmail/callback', async (request, reply) => {
-    if (!gmailOAuth) return reply.code(404).send({ fehler: 'Nicht gefunden' });
-    const query = request.query as Record<string, unknown>;
-    const state = typeof query['state'] === 'string' ? query['state'] : '';
-    const code = typeof query['code'] === 'string' ? query['code'] : '';
-    if (!state || !code || state.length > 128 || code.length > 512)
-      return reply.code(400).send({ fehler: 'Ungültiger OAuth-Rückruf.' });
-    const connected = await gmailOAuth.complete(state, code);
-    return reply.redirect(`/auftraege?gmail=${connected ? 'verbunden' : 'fehlgeschlagen'}`, 303);
-  });
-
-  app.post('/auftraege/quellen/gmail/trennen', async (request, reply) => {
-    if (!config.ABLAGE_ENABLED || !gmailOAuth)
-      return reply.code(404).send({ fehler: 'Nicht gefunden' });
-    const user = getUserSession(database, request, config.NODE_ENV === 'production');
-    const body = request.body as Record<string, unknown> | undefined;
-    const csrf = typeof body?.['csrf'] === 'string' ? body['csrf'] : undefined;
-    if (!user || !user.isAdmin || !allowed(request, csrf, user, config))
-      return reply.code(403).send({ fehler: 'Nicht berechtigt' });
-    gmailOAuth.revoke();
-    return reply.redirect('/auftraege', 303);
   });
 
   app.get('/auftraege', async (request, reply) => {

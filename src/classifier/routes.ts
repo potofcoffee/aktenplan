@@ -13,7 +13,7 @@ import {
 import { parsePaperlessInput } from './prompt.js';
 import { classifyDocument } from './pipeline.js';
 import { parsePersonIdentities } from './persons.js';
-import { MistralClient } from './mistral.js';
+import { KiClient } from './ki-client.js';
 import { collectLearning } from '../learning/collector.js';
 import { createClassificationTrace } from './types.js';
 
@@ -245,10 +245,11 @@ export function registerClassifierRoutes(
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(new Error('timeout')), 60_000);
     request.raw.once('aborted', () => controller.abort(new Error('client disconnected')));
-    const client = new MistralClient(
-      config.MISTRAL_API_KEY,
+    const client = new KiClient(
+      config.KI_API_KEY,
       config.CLASSIFIER_MODEL,
       config.CLASSIFIER_TEMPERATURE ?? 0,
+      config.KI_BASE_URL,
     );
     try {
       if (validated.test) {

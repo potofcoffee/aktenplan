@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
-import { MistralClient } from '../classifier/mistral.js';
+import { KiClient } from '../classifier/ki-client.js';
 import { parsePersonIdentities } from '../classifier/persons.js';
 import type { ClassifierOptions, ModelClient } from '../classifier/types.js';
 import type { AppConfig } from '../config/env.js';
@@ -15,6 +15,13 @@ import {
 import { classifyInformationObject } from './classification.js';
 import { GmailOAuth, GmailQuelle, GmailZiel, type GmailConfig } from './gmail.js';
 import { ImapQuelle, ImapZiel, type ImapConfig } from './imap.js';
+import {
+  buildMailboxAdapters,
+  getMailbox,
+  listMailboxes,
+  type MailboxConfig,
+} from './mailboxes.js';
+import { registerMailboxRoutes } from './mailbox-routes.js';
 import { PaperlessZiel } from './paperless.js';
 import { registerOrchestrationRoutes } from './routes.js';
 import { hasHash, markHash, recoverOrchestrationJobs } from './store.js';
@@ -30,6 +37,7 @@ export interface Orchestration {
   tick(maxJobs?: number): Promise<JobResult[]>;
   enqueue(): Promise<number>;
   readonly gmailOAuth: GmailOAuth | null;
+  readonly mailboxOAuth: (sourceId: string) => GmailOAuth | null;
   classify(
     object: InformationObject,
     signal: AbortSignal,
@@ -135,6 +143,34 @@ export function createOrchestration(
     sources.register('imap', new ImapQuelle(database, config.ABLAGE_CREDENTIAL_SECRET, imapConfig));
     targets.register(new ImapZiel(database, config.ABLAGE_CREDENTIAL_SECRET, imapConfig));
   }
+
+  const secret = config.ABLAGE_CREDENTIAL_SECRET;
+  const activeMailboxes = (): readonly MailboxConfig[] =>
+    listMailboxes(database, secret).filter((mailbox) => mailbox.aktiv);
+  const mailboxFor = (kind: 'gmail' | 'imap', sourceId: string): MailboxConfig | null => {
+    const mailbox = getMailbox(database, secret, sourceId);
+    return mailbox && mailbox.aktiv && mailbox.typ === kind ? mailbox : null;
+  };
+  sources.setResolver(
+    (kind, sourceId) => {
+      if (kind !== 'gmail' && kind !== 'imap') return null;
+      const mailbox = mailboxFor(kind, sourceId);
+      return mailbox ? buildMailboxAdapters(database, secret, mailbox).source : null;
+    },
+    () => activeMailboxes().map((mailbox) => ({ kind: mailbox.typ, sourceId: mailbox.id })),
+  );
+  targets.setResolver((kind, sourceId) => {
+    if (kind !== 'gmail' && kind !== 'imap') return null;
+    const mailbox = mailboxFor(kind, sourceId);
+    return mailbox ? buildMailboxAdapters(database, secret, mailbox).target : null;
+  });
+  const mailboxOAuth = (sourceId: string): GmailOAuth | null => {
+    const mailbox = mailboxFor('gmail', sourceId);
+    return mailbox && mailbox.typ === 'gmail'
+      ? buildMailboxAdapters(database, secret, mailbox).oauth
+      : null;
+  };
+
   if (config.ABLAGE_DATEI_ZIEL)
     targets.register(new DateiZiel(config.ABLAGE_DATEI_QUELLE, config.ABLAGE_DATEI_ZIEL));
   if (config.ABLAGE_PAPERLESS_URL && config.ABLAGE_PAPERLESS_TOKEN)
@@ -164,10 +200,11 @@ export function createOrchestration(
     defaultStrategy: config.ABLAGE_STRATEGIE,
     defaultDryRun: true,
     classify: (object, signal) => {
-      const model: ModelClient = new MistralClient(
-        config.MISTRAL_API_KEY,
+      const model: ModelClient = new KiClient(
+        config.KI_API_KEY,
         config.CLASSIFIER_MODEL,
         config.CLASSIFIER_TEMPERATURE ?? 0,
+        config.KI_BASE_URL,
       );
       return classifyInformationObject(
         object,
@@ -181,10 +218,13 @@ export function createOrchestration(
     manualSource,
     sources,
     targets,
-    registerRoutes: (app) =>
-      registerOrchestrationRoutes(app, database, config, getPlan, manualSource, gmailOAuth),
+    registerRoutes: (app): void => {
+      registerOrchestrationRoutes(app, database, config, getPlan, manualSource, gmailOAuth);
+      registerMailboxRoutes(app, database, config, secret, mailboxOAuth);
+    },
     recover: () => recoverOrchestrationJobs(database),
     gmailOAuth,
+    mailboxOAuth,
     tick: (maxJobs = config.ABLAGE_MAX_PARALLEL) => tick(dependencies, maxJobs),
     enqueue: () => enqueueFromSources(dependencies, config.ABLAGE_BATCH_GROESSE),
     classify: dependencies.classify,

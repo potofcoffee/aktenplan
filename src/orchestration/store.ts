@@ -148,6 +148,14 @@ export function initializeOrchestrationSchema(database: Database.Database): void
     );
     CREATE INDEX IF NOT EXISTS orchestration_mail_state_source
       ON orchestration_mail_state(source_id, zustand);
+    CREATE TABLE IF NOT EXISTS orchestration_mailboxes (
+      id TEXT PRIMARY KEY,
+      typ TEXT NOT NULL,
+      anzeige_name TEXT NOT NULL,
+      aktiv INTEGER NOT NULL DEFAULT 1,
+      konfiguration TEXT NOT NULL,
+      aktualisiert_am TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS orchestration_index (
       id TEXT PRIMARY KEY,
       source_kind TEXT NOT NULL,

@@ -1,0 +1,235 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import cookie from '@fastify/cookie';
+import formbody from '@fastify/formbody';
+import Fastify, { type FastifyInstance } from 'fastify';
+import type Database from 'better-sqlite3';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AppConfig } from '../../src/config/env.js';
+import type { GmailOAuth } from '../../src/orchestration/gmail.js';
+import { registerMailboxRoutes } from '../../src/orchestration/mailbox-routes.js';
+import { getMailbox, listMailboxes } from '../../src/orchestration/mailboxes.js';
+import { createInteractionCsrfToken } from '../../src/security/origin.js';
+import { openDatabase } from '../../src/security/database.js';
+
+const secret = 'c'.repeat(43);
+const directories: string[] = [];
+afterEach(async () => {
+  await Promise.all(
+    directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
+  );
+});
+
+interface Setup {
+  readonly app: FastifyInstance;
+  readonly database: Database.Database;
+  readonly config: AppConfig;
+  readonly adminToken: string;
+  readonly memberToken: string;
+  readonly oauth: ReturnType<typeof vi.fn>;
+}
+
+async function setup(): Promise<Setup> {
+  const directory = await mkdtemp(path.join(tmpdir(), 'aktenplan-mailbox-routes-'));
+  directories.push(directory);
+  const database = await openDatabase(directory);
+  const now = new Date().toISOString();
+  const adminToken = `admin-1${'t'.repeat(36)}`;
+  const memberToken = `member-1${'t'.repeat(35)}`;
+  for (const [id, admin, token] of [
+    ['admin-1', 1, adminToken],
+    ['member-1', 0, memberToken],
+  ] as const) {
+    database
+      .prepare('INSERT INTO users(id, display_name, is_admin, created_at) VALUES (?, ?, ?, ?)')
+      .run(id, id, admin, now);
+    database
+      .prepare('INSERT INTO sessions(id_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+      .run(
+        createHash('sha256').update(token).digest('hex'),
+        id,
+        new Date(Date.now() + 60_000).toISOString(),
+        now,
+      );
+  }
+  const config = {
+    NODE_ENV: 'test',
+    APP_URL: 'https://aktenplan.example',
+    APP_SECRET: 's'.repeat(43),
+    ABLAGE_ENABLED: true,
+    ABLAGE_CREDENTIAL_SECRET: secret,
+    ABLAGE_GMAIL_CLIENT_ID: '',
+  } as AppConfig;
+  const oauth = vi.fn(() => ({
+    authorizationUrl: (): { url: string; state: string } => ({
+      url: 'https://accounts.google.com/auth?state=postfach-eins.abc',
+      state: 'postfach-eins.abc',
+    }),
+    complete: (): Promise<boolean> => Promise.resolve(true),
+    revoke: (): void => undefined,
+  }));
+  const app = Fastify({ logger: false });
+  await app.register(cookie);
+  await app.register(formbody);
+  registerMailboxRoutes(
+    app,
+    database,
+    config,
+    secret,
+    oauth as unknown as (id: string) => GmailOAuth,
+  );
+  await app.ready();
+  return {
+    app,
+    database,
+    config,
+    adminToken,
+    memberToken,
+    oauth,
+  };
+}
+
+const session = (token: string): Record<string, string> => ({
+  cookie: `aktenplan_session=${token}`,
+});
+const csrfFor = (config: AppConfig, id: string): string =>
+  createInteractionCsrfToken('postfaecher', id, config.APP_SECRET);
+
+const gmailPayload = (config: AppConfig, id = 'postfach-eins'): URLSearchParams =>
+  new URLSearchParams({
+    id,
+    typ: 'gmail',
+    name: 'Evangelisches Postfach',
+    clientId: 'client-1',
+    clientSecret: 'geheimnis',
+    redirectUri: 'https://aktenplan.example/oauth/gmail/callback',
+    labels: 'Rechnungen, Gehalt',
+    statusLabels: 'Erledigt',
+    modus: 'archiviert',
+    csrf: csrfFor(config, 'admin-1'),
+  });
+
+describe('Postfach-Verwaltung in der Oberfläche', () => {
+  it('verlangt eine Sitzung und Administratorrecht', async () => {
+    const { app } = await setup();
+    expect((await app.inject({ method: 'GET', url: '/postfaecher' })).statusCode).toBe(403);
+    const { app: second, memberToken } = await setup();
+    expect(
+      (await second.inject({ method: 'GET', url: '/postfaecher', headers: session(memberToken) }))
+        .statusCode,
+    ).toBe(403);
+    await app.close();
+    await second.close();
+  });
+
+  it('zeigt die leere Liste und legt Gmail- und IMAP-Postfächer an', async () => {
+    const { app, config, adminToken, database } = await setup();
+    const initial = await app.inject({
+      method: 'GET',
+      url: '/postfaecher',
+      headers: session(adminToken),
+    });
+    expect(initial.statusCode).toBe(200);
+    expect(initial.body).toContain('E-Mail-Postfächer');
+    expect(initial.body).toContain('Noch keine Postfächer konfiguriert.');
+    const created = await app.inject({
+      method: 'POST',
+      url: '/postfaecher',
+      headers: {
+        ...session(adminToken),
+        origin: 'https://fremd.example',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      payload: gmailPayload(config).toString(),
+    });
+    expect(created.statusCode).toBe(303);
+    expect(listMailboxes(database, secret).map((entry) => entry.id)).toEqual(['postfach-eins']);
+    const imap = await app.inject({
+      method: 'POST',
+      url: '/postfaecher',
+      headers: { ...session(adminToken), 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({
+        id: 'imap-eins',
+        typ: 'imap',
+        name: 'IMAP-Postfach',
+        host: 'imap.example',
+        port: '993',
+        user: 'user@example',
+        password: 'geheim',
+        archivOrdner: 'Archiv',
+        eingangOrdner: 'INBOX',
+        csrf: csrfFor(config, 'admin-1'),
+      }).toString(),
+    });
+    expect(imap.statusCode).toBe(303);
+    expect(listMailboxes(database, secret)).toHaveLength(2);
+    await app.close();
+  });
+
+  it('weist fremde Herkunft ohne gültiges Token zurück', async () => {
+    const { app, adminToken } = await setup();
+    const response = await app.inject({
+      method: 'POST',
+      url: '/postfaecher',
+      headers: {
+        ...session(adminToken),
+        origin: 'https://fremd.example',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      payload: new URLSearchParams({
+        id: 'postfach-eins',
+        typ: 'imap',
+        name: 'Postfach',
+        host: 'imap.example',
+        port: '993',
+        user: 'user@example',
+        password: 'geheim',
+        archivOrdner: 'Archiv',
+        eingangOrdner: 'INBOX',
+      }).toString(),
+    });
+    expect(response.statusCode).toBe(403);
+    await app.close();
+  });
+
+  it('verbindet, trennt und löscht ein Postfach', async () => {
+    const { app, config, adminToken, database, oauth } = await setup();
+    await app.inject({
+      method: 'POST',
+      url: '/postfaecher',
+      headers: { ...session(adminToken), 'content-type': 'application/x-www-form-urlencoded' },
+      payload: gmailPayload(config).toString(),
+    });
+    const connect = await app.inject({
+      method: 'GET',
+      url: '/postfaecher/gmail/postfach-eins/verbinden',
+      headers: session(adminToken),
+    });
+    expect(connect.statusCode).toBe(302);
+    expect(connect.headers.location).toContain('accounts.google.com');
+    const callback = await app.inject({
+      method: 'GET',
+      url: '/oauth/gmail/callback?state=postfach-eins.abc&code=synthetic',
+    });
+    expect(callback.statusCode).toBe(303);
+    expect(oauth).toHaveBeenCalledWith('postfach-eins');
+    const disconnect = await app.inject({
+      method: 'POST',
+      url: '/postfaecher/gmail/postfach-eins/trennen',
+      headers: { ...session(adminToken), 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ csrf: csrfFor(config, 'admin-1') }).toString(),
+    });
+    expect(disconnect.statusCode).toBe(303);
+    const removed = await app.inject({
+      method: 'POST',
+      url: '/postfaecher/postfach-eins/loeschen',
+      headers: { ...session(adminToken), 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ csrf: csrfFor(config, 'admin-1') }).toString(),
+    });
+    expect(removed.statusCode).toBe(303);
+    expect(getMailbox(database, secret, 'postfach-eins')).toBeNull();
+    await app.close();
+  });
+});

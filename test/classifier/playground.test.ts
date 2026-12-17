@@ -19,7 +19,8 @@ const config = (enabled: boolean): AppConfig =>
     CLASSIFIER_MAX_CANDIDATES: 12,
     CLASSIFIER_ARCHIVE_MEMBERS: '[]',
     CLASSIFIER_ALIASES: '{}',
-    MISTRAL_API_KEY: 'test-key',
+    KI_API_KEY: 'test-key',
+    KI_BASE_URL: 'https://api.mistral.ai/v1',
   }) as AppConfig;
 
 describe('Klassifikations-Playground-Routen', () => {

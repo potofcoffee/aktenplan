@@ -195,19 +195,48 @@ export class DateiZiel implements TargetAdapter {
 
 export class SourceRegistry {
   private readonly adapters = new Map<string, SourceAdapter>();
+  private resolver: ((kind: SourceKind, sourceId: string) => SourceAdapter | null) | null = null;
+  private sourceEnumerator: (() => readonly { kind: SourceKind; sourceId: string }[]) | null = null;
 
-  public register(kind: SourceKind, adapter: SourceAdapter): void {
-    this.adapters.set(kind, adapter);
+  public register(kind: SourceKind, adapter: SourceAdapter, sourceId?: string): void {
+    this.adapters.set(sourceId ? `${kind}:${sourceId}` : kind, adapter);
+  }
+
+  /** Löst UI-konfigurierte Postfächer bei Bedarf auf, ohne dass ein Neustart nötig ist. */
+  public setResolver(
+    resolver: (kind: SourceKind, sourceId: string) => SourceAdapter | null,
+    sourceEnumerator?: () => readonly { kind: SourceKind; sourceId: string }[],
+  ): void {
+    this.resolver = resolver;
+    this.sourceEnumerator = sourceEnumerator ?? null;
+  }
+
+  private resolve(kind: SourceKind, sourceId: string): SourceAdapter | null {
+    const key = `${kind}:${sourceId}`;
+    const existing = this.adapters.get(key) ?? this.adapters.get(kind);
+    if (existing) return existing;
+    const resolved = this.resolver?.(kind, sourceId) ?? null;
+    if (resolved) this.adapters.set(key, resolved);
+    return resolved;
   }
 
   public async fetch(reference: SourceReference): Promise<InformationObject | null> {
-    const adapter = this.adapters.get(reference.kind);
+    const adapter = this.resolve(reference.kind, reference.sourceId);
     return adapter ? adapter.fetch(reference) : null;
   }
 
   public async listPending(limit: number): Promise<readonly SourceReference[]> {
     const references: SourceReference[] = [];
-    for (const adapter of this.adapters.values()) {
+    const sources = new Map<string, SourceAdapter>();
+    for (const [key, adapter] of this.adapters) sources.set(key, adapter);
+    for (const { kind, sourceId } of this.sourceEnumerator?.() ?? []) {
+      const key = `${kind}:${sourceId}`;
+      if (!sources.has(key)) {
+        const adapter = this.resolve(kind, sourceId);
+        if (adapter) sources.set(key, adapter);
+      }
+    }
+    for (const adapter of sources.values()) {
       if (!adapter.listPending) continue;
       references.push(...(await adapter.listPending(limit)));
       if (references.length >= limit) break;
@@ -215,21 +244,29 @@ export class SourceRegistry {
     return references.slice(0, limit);
   }
 
-  public attachment(kind: SourceKind): AttachmentProvider | null {
-    const adapter = this.adapters.get(kind);
+  public attachment(reference: SourceReference): AttachmentProvider | null {
+    const adapter = this.resolve(reference.kind, reference.sourceId);
     return adapter && 'fetchAttachment' in adapter ? (adapter as AttachmentProvider) : null;
   }
 }
 
 export class TargetRegistry {
-  private readonly adapters = new Map<TargetAdapter['kind'], TargetAdapter>();
+  private readonly adapters = new Map<string, TargetAdapter>();
+  private resolver:
+    ((kind: TargetAdapter['kind'], sourceId: string) => TargetAdapter | null) | null = null;
 
-  public register(adapter: TargetAdapter): void {
-    this.adapters.set(adapter.kind, adapter);
+  public register(adapter: TargetAdapter, sourceId?: string): void {
+    this.adapters.set(sourceId ? `${adapter.kind}:${sourceId}` : adapter.kind, adapter);
+  }
+
+  public setResolver(
+    resolver: (kind: TargetAdapter['kind'], sourceId: string) => TargetAdapter | null,
+  ): void {
+    this.resolver = resolver;
   }
 
   public has(kind: TargetAdapter['kind']): boolean {
-    return this.adapters.has(kind);
+    return [...this.adapters.keys()].some((key) => key === kind || key.startsWith(`${kind}:`));
   }
 
   public async apply(
@@ -245,7 +282,12 @@ export class TargetRegistry {
           : action.type === 'imap.move'
             ? 'imap'
             : 'datei';
-    const adapter = this.adapters.get(kind);
+    const sourceId = object.reference.sourceId;
+    const adapter =
+      this.adapters.get(`${kind}:${sourceId}`) ??
+      this.adapters.get(kind) ??
+      this.resolver?.(kind, sourceId) ??
+      null;
     if (!adapter) throw new Error(`Für ${kind} ist kein Ziel konfiguriert.`);
     return adapter.apply(action, object, attachments);
   }

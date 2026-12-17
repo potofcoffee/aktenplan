@@ -25,7 +25,9 @@ Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Sto
 | `WEBAUTHN_ORIGIN`                      | exakter Browser-Origin                                                        | `http://localhost:8080`            |
 | `CLASSIFIER_ENABLED`                   | optionale Paperless-AI-Routen                                                 | `false`                            |
 | `CLASSIFIER_TOKEN`                     | eigener Paperless-Dienstschlüssel                                             | leer                               |
-| `MISTRAL_API_KEY`                      | Mistral-Upstreamschlüssel                                                     | leer                               |
+| `KI_BASE_URL`                          | OpenAI-kompatible Basis-URL; `/chat/completions` wird angehängt               | `https://api.mistral.ai/v1`        |
+| `KI_API_KEY`                           | Schlüssel des KI-Upstreams                                                    | leer                               |
+| `KI_API_KEY`                           | veralteter Name, nur Fallback wenn `KI_API_KEY` leer ist                      | leer                               |
 | `CLASSIFIER_MODEL`                     | internes Modell                                                               | `mistral-small-latest`             |
 | `CLASSIFIER_MAX_CANDIDATES`            | Höchstzahl fachlicher Suchtreffer                                             | `12`                               |
 | `CLASSIFIER_ARCHIVE_MEMBERS`           | geschützte JSON-Liste zulässiger Namensbezüge                                 | `[]`                               |
@@ -87,7 +89,7 @@ Details zu Einrichtung, Rotation, Tests und Grenzen des optionalen Paperless-AI-
 
 ## Ablage-Orchestrierung (Issue #9)
 
-Die Ablage-Orchestrierung ist standardmäßig deaktiviert. Bei Aktivierung wird derselbe `MISTRAL_API_KEY` wie für den Klassifikationsdienst verwendet; `CLASSIFIER_ENABLED` ist dafür nicht nötig. Ohne `ABLAGE_DATEI_QUELLE` und `ABLAGE_DATEI_ZIEL` bleiben Dateiablage-Aufträge im Status `pruefung`.
+Die Ablage-Orchestrierung ist standardmäßig deaktiviert. Bei Aktivierung wird derselbe `KI_API_KEY` wie für den Klassifikationsdienst verwendet; `CLASSIFIER_ENABLED` ist dafür nicht nötig. Ohne `ABLAGE_DATEI_QUELLE` und `ABLAGE_DATEI_ZIEL` bleiben Dateiablage-Aufträge im Status `pruefung`.
 
 ```dotenv
 ABLAGE_ENABLED=true

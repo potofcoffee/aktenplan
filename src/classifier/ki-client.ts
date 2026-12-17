@@ -1,7 +1,14 @@
 import type { ModelClient } from './types.js';
 
-const MISTRAL_URL = 'https://api.mistral.ai/v1/chat/completions';
+export const DEFAULT_KI_BASE_URL = 'https://api.mistral.ai/v1';
 const MAX_RESPONSE_BYTES = 256 * 1024;
+
+/** OpenAI-kompatible Chat-Completion-URL aus der konfigurierten Basis-URL bilden. */
+export function chatCompletionUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/u, '');
+  if (!trimmed) throw new Error('KI-Basis-URL ist leer.');
+  return `${trimmed}/chat/completions`;
+}
 
 async function responseJson(response: Response): Promise<unknown> {
   const declared = Number(response.headers.get('content-length'));
@@ -17,15 +24,19 @@ async function responseJson(response: Response): Promise<unknown> {
   }
 }
 
-export class MistralClient implements ModelClient {
+export class KiClient implements ModelClient {
   private promptTokens = 0;
   private completionTokens = 0;
+  private readonly endpoint: string;
 
   constructor(
     private readonly apiKey: string,
     private readonly model: string,
     private readonly temperature = 0,
-  ) {}
+    baseUrl: string = DEFAULT_KI_BASE_URL,
+  ) {
+    this.endpoint = chatCompletionUrl(baseUrl);
+  }
 
   usage(): { promptTokens: number; completionTokens: number } {
     return { promptTokens: this.promptTokens, completionTokens: this.completionTokens };
@@ -34,7 +45,7 @@ export class MistralClient implements ModelClient {
   async probe(signal: AbortSignal): Promise<boolean> {
     let response: Response;
     try {
-      response = await fetch(MISTRAL_URL, {
+      response = await fetch(this.endpoint, {
         method: 'POST',
         headers: { authorization: `Bearer ${this.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -80,7 +91,7 @@ export class MistralClient implements ModelClient {
   ): Promise<{ content: string; promptTokens?: number; completionTokens?: number }> {
     let response: Response;
     try {
-      response = await fetch(MISTRAL_URL, {
+      response = await fetch(this.endpoint, {
         method: 'POST',
         headers: { authorization: `Bearer ${this.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({

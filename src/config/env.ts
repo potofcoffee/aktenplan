@@ -2,6 +2,14 @@ import path from 'node:path';
 import { z } from 'zod';
 import { FILING_STRATEGIES } from '../orchestration/types.js';
 
+/** Wirksamer KI-Schlüssel: neuer Name hat Vorrang, alter Name ist ein Übergangsfallback. */
+export function effectiveAiKey(value: {
+  readonly KI_API_KEY: string;
+  readonly MISTRAL_API_KEY: string;
+}): string {
+  return value.KI_API_KEY || value.MISTRAL_API_KEY;
+}
+
 /** Wandelt ein kompaktes Intervall (z. B. 24h) in Sekunden um; 0 bei ungültigem Wert. */
 export function learningIntervalSeconds(value: string): number {
   const match = /^(\d+)([smhd])$/u.exec(value);
@@ -44,6 +52,10 @@ const envSchema = z
     WEBAUTHN_ORIGIN: z.string().url().default('http://localhost:8080'),
     CLASSIFIER_ENABLED: z.stringbool().default(false),
     CLASSIFIER_TOKEN: z.string().default(''),
+    /** OpenAI-kompatible Basis-URL des KI-Anbieters; `/chat/completions` wird angehängt. */
+    KI_BASE_URL: z.string().url().default('https://api.mistral.ai/v1'),
+    KI_API_KEY: z.string().default(''),
+    /** Veralteter Name; wird nur als Fallback verwendet, wenn KI_API_KEY leer ist. */
     MISTRAL_API_KEY: z.string().default(''),
     CLASSIFIER_MODEL: z.string().min(1).max(100).default('mistral-small-latest'),
     CLASSIFIER_MAX_CANDIDATES: z.coerce.number().int().min(1).max(30).default(12),
@@ -153,12 +165,26 @@ const envSchema = z
         path: ['ABLAGE_SCHEDULER_INTERVALL'],
         message: 'Der Ablage-Scheduler läuft mindestens alle 60 Sekunden.',
       });
-    if (value.ABLAGE_ENABLED) {
-      if (value.MISTRAL_API_KEY.length < 1)
+    if (value.KI_BASE_URL) {
+      let parsed: URL | null = null;
+      try {
+        parsed = new URL(value.KI_BASE_URL);
+      } catch {
+        parsed = null;
+      }
+      if (!parsed || (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost'))
         context.addIssue({
           code: 'custom',
-          path: ['MISTRAL_API_KEY'],
-          message: 'Für die Ablage-Orchestrierung muss MISTRAL_API_KEY gesetzt sein.',
+          path: ['KI_BASE_URL'],
+          message: 'KI_BASE_URL muss HTTPS oder http://localhost verwenden.',
+        });
+    }
+    if (value.ABLAGE_ENABLED) {
+      if (!effectiveAiKey(value))
+        context.addIssue({
+          code: 'custom',
+          path: ['KI_API_KEY'],
+          message: 'Für die Ablage-Orchestrierung muss KI_API_KEY gesetzt sein.',
         });
       if (
         (value.ABLAGE_STRATEGIE === 'beides' || value.ABLAGE_STRATEGIE === 'nur-dateiablage') &&
@@ -205,11 +231,11 @@ const envSchema = z
         path: ['CLASSIFIER_TOKEN'],
         message: 'CLASSIFIER_TOKEN muss mindestens 32 Zeichen lang sein.',
       });
-    if (value.MISTRAL_API_KEY.length < 1)
+    if (!effectiveAiKey(value))
       context.addIssue({
         code: 'custom',
-        path: ['MISTRAL_API_KEY'],
-        message: 'MISTRAL_API_KEY muss gesetzt sein.',
+        path: ['KI_API_KEY'],
+        message: 'KI_API_KEY muss gesetzt sein.',
       });
     try {
       const persons: unknown = JSON.parse(value.CLASSIFIER_PERSONS);
@@ -267,5 +293,9 @@ const envSchema = z
     }
   });
 
-export const config = envSchema.parse(process.env);
+const parsedConfig = envSchema.parse(process.env);
+export const config = {
+  ...parsedConfig,
+  KI_API_KEY: effectiveAiKey(parsedConfig),
+};
 export type AppConfig = typeof config;

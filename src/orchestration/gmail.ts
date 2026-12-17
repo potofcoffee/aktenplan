@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { decryptSecret, encryptSecret } from './crypto.js';
-import { loadMailState, loadCredential, storeCredential } from './store.js';
+import { deleteCredential, loadMailState, loadCredential, storeCredential } from './store.js';
 import type { SourceAdapter } from './adapters.js';
 import type { Attachment, FilingAction, InformationObject, SourceReference } from './types.js';
 import type { HttpFetch } from './paperless.js';
@@ -68,12 +68,12 @@ export class GmailOAuth {
   ) {}
 
   public authorizationUrl(userId: string): { url: string; state: string } {
-    const state = randomBytes(32).toString('base64url');
+    const state = `${this.config.sourceId}.${randomBytes(32).toString('base64url')}`;
     const verifier = randomBytes(32).toString('base64url');
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     storeCredential(
       this.database,
-      `gmail-state:${state}`,
+      `gmail-state:${this.config.sourceId}:${state}`,
       encryptSecret(
         this.secret,
         JSON.stringify({ userId, verifier, expiresAt: Date.now() + 600_000 }),
@@ -93,7 +93,8 @@ export class GmailOAuth {
   }
 
   public async complete(state: string, code: string): Promise<boolean> {
-    const id = `gmail-state:${state}`;
+    if (!state.startsWith(`${this.config.sourceId}.`)) return false;
+    const id = `gmail-state:${this.config.sourceId}:${state}`;
     const raw = loadCredential(this.database, id);
     if (!raw) return false;
     const stored = decryptSecret(this.secret, raw);
@@ -137,7 +138,7 @@ export class GmailOAuth {
   }
 
   public revoke(): void {
-    this.database.prepare("DELETE FROM orchestration_credentials WHERE id LIKE 'gmail:%'").run();
+    deleteCredential(this.database, `gmail:${this.config.sourceId}`);
   }
 }
 

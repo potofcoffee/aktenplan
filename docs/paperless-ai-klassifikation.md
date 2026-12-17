@@ -2,9 +2,9 @@
 
 ## Zweck und Grenzen
 
-Die optionale Integration stellt Paperless-AI 4.11.0 unter `/v1` einen eng begrenzten OpenAI-kompatiblen Anbieter bereit. Aktenplan analysiert den übergebenen OCR-Text mit Mistral und dem aktiven, validierten YAML-Snapshot. Paperless-AI bleibt für Dokumentzugriff, Vorschau und Speicherung zuständig. Aktenplan benötigt dafür weder Paperless-Zugangsdaten noch Git-Schreibrechte.
+Die optionale Integration stellt Paperless-AI 4.11.0 unter `/v1` einen eng begrenzten OpenAI-kompatiblen Anbieter bereit. Aktenplan analysiert den übergebenen OCR-Text mit dem konfigurierten OpenAI-kompatiblen KI-Anbieter und dem aktiven, validierten YAML-Snapshot. Paperless-AI bleibt für Dokumentzugriff, Vorschau und Speicherung zuständig. Aktenplan benötigt dafür weder Paperless-Zugangsdaten noch Git-Schreibrechte.
 
-Die Funktion ist standardmäßig aus. Sie verarbeitet bei jeder Analyse den vollständigen empfangenen OCR-Text im Arbeitsspeicher. OCR, Dateiname, Prompts und Antworten werden nicht gespeichert. An Mistral werden ausschließlich strukturierte, datenminimierte Fakten und eine kleine Liste gültiger Aktenplankandidaten gesendet; der vollständige Aktenplan und der vollständige OCR-Text gehen nicht in die zweite KI-Stufe. Technische Logs enthalten Laufzeit, Tokenzahlen, Kandidatenzahl, Status und Snapshot-Commit, keine Dokumentinhalte oder Modellantworten.
+Die Funktion ist standardmäßig aus. Sie verarbeitet bei jeder Analyse den vollständigen empfangenen OCR-Text im Arbeitsspeicher. OCR, Dateiname, Prompts und Antworten werden nicht gespeichert. An den KI-Anbieter werden ausschließlich strukturierte, datenminimierte Fakten und eine kleine Liste gültiger Aktenplankandidaten gesendet; der vollständige Aktenplan und der vollständige OCR-Text gehen nicht in die zweite KI-Stufe. Technische Logs enthalten Laufzeit, Tokenzahlen, Kandidatenzahl, Status und Snapshot-Commit, keine Dokumentinhalte oder Modellantworten.
 
 Die Eingabeform und das Modellprofil richten sich nach dem getesteten Paperless-AI-Vertrag 4.11.0 und dessen [Dokumentation](https://github.com/clusterzx/paperless-ai/tree/v4.11.0/docs/guide). Der Aktenplan selbst folgt dem tatsächlichen YAML-Schema aus [yaml-schema.md](yaml-schema.md); er wird nicht aus Beispielen oder Dokumenttexten ergänzt.
 
@@ -14,25 +14,26 @@ Der Adapter deckt nur Modellliste, Verbindungstest und nicht streamende Dokument
 
 Die Konfiguration gehört in die geschützte `.env` des Aktenplan-Dienstes. `.env.example` enthält leere Geheimnisse. Niemals Schlüssel in Git, Tickets, Prompts oder Logs eintragen.
 
-| Variable                     | Bedeutung                                                                                 |
-| ---------------------------- | ----------------------------------------------------------------------------------------- |
-| `CLASSIFIER_ENABLED`         | `true` registriert `/v1/models` und `/v1/chat/completions`; Standard `false`              |
-| `CLASSIFIER_TOKEN`           | Eigenständiger Paperless-Dienstschlüssel, mindestens 32 Zeichen                           |
-| `MISTRAL_API_KEY`            | Schlüssel für den fest vorgegebenen Upstream `https://api.mistral.ai/v1/chat/completions` |
-| `CLASSIFIER_MODEL`           | Internes Mistral-Modell; Standard `mistral-small-latest`                                  |
-| `CLASSIFIER_MAX_CANDIDATES`  | Obergrenze fachlicher Kandidaten; Standard `12`, zulässig `1` bis `30`                    |
-| `CLASSIFIER_ARCHIVE_MEMBERS` | Geschützte JSON-Liste zulässiger Personen-/Familienbezeichnungen, z. B. `[]`              |
-| `CLASSIFIER_ALIASES`         | Geschütztes JSON-Objekt von belegter Eingabebezeichnung zum Titelnamen, z. B. `{}`        |
-| `CLASSIFIER_ARCHIVE_FAMILY`  | Name der Archivfamilie für gemeinsame Familienbezüge; Standard leer                       |
-| `CLASSIFIER_TEMPERATURE`     | Explizite Temperatur beider KI-Stufen; Standard `0`, zulässig `0` bis `2`                 |
+| Variable                     | Bedeutung                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------- |
+| `CLASSIFIER_ENABLED`         | `true` registriert `/v1/models` und `/v1/chat/completions`; Standard `false`          |
+| `CLASSIFIER_TOKEN`           | Eigenständiger Paperless-Dienstschlüssel, mindestens 32 Zeichen                       |
+| `KI_BASE_URL`                | OpenAI-kompatible Basis-URL; `/chat/completions` wird angehängt; HTTPS oder localhost |
+| `KI_API_KEY`                 | Schlüssel des KI-Upstreams; `KI_API_KEY` gilt nur als veralteter Fallback             |
+| `CLASSIFIER_MODEL`           | Internes KI-Modell des gewählten Anbieters; Standard `mistral-small-latest`           |
+| `CLASSIFIER_MAX_CANDIDATES`  | Obergrenze fachlicher Kandidaten; Standard `12`, zulässig `1` bis `30`                |
+| `CLASSIFIER_ARCHIVE_MEMBERS` | Geschützte JSON-Liste zulässiger Personen-/Familienbezeichnungen, z. B. `[]`          |
+| `CLASSIFIER_ALIASES`         | Geschütztes JSON-Objekt von belegter Eingabebezeichnung zum Titelnamen, z. B. `{}`    |
+| `CLASSIFIER_ARCHIVE_FAMILY`  | Name der Archivfamilie für gemeinsame Familienbezüge; Standard leer                   |
+| `CLASSIFIER_TEMPERATURE`     | Explizite Temperatur beider KI-Stufen; Standard `0`, zulässig `0` bis `2`             |
 
-Erzeuge einen eigenen Zufallsschlüssel, etwa mit `openssl rand -hex 32`, und trage ihn ausschließlich als `CLASSIFIER_TOKEN` ein. Bewahre ihn in einem Secret-Store auf. Für Rotation einen neuen Schlüssel in beiden Diensten gleichzeitig eintragen, Aktenplan neu starten und danach den alten Schlüssel verwerfen. Zum Deaktivieren `CLASSIFIER_ENABLED=false` setzen, den Container neu starten und den Paperless-Schlüssel widerrufen. Den Mistral-Schlüssel danach aus dem Dienst-Secret entfernen, wenn keine andere Funktion ihn nutzt.
+Erzeuge einen eigenen Zufallsschlüssel, etwa mit `openssl rand -hex 32`, und trage ihn ausschließlich als `CLASSIFIER_TOKEN` ein. Bewahre ihn in einem Secret-Store auf. Für Rotation einen neuen Schlüssel in beiden Diensten gleichzeitig eintragen, Aktenplan neu starten und danach den alten Schlüssel verwerfen. Zum Deaktivieren `CLASSIFIER_ENABLED=false` setzen, den Container neu starten und den Paperless-Schlüssel widerrufen. Den KI-Schlüssel danach aus dem Dienst-Secret entfernen, wenn keine andere Funktion ihn nutzt.
 
-Bei aktivierter Funktion prüft der Start Token und Mistral-Schlüssel sowie die JSON-Konfiguration. Der Dienst verwendet keine Request-URL oder frei übermittelten JSON-Schemas für den Mistral-Aufruf. Ein geheimer Token für Export, Anmeldung, MCP oder OAuth ist nicht gleichberechtigt und funktioniert hier nicht.
+Bei aktivierter Funktion prüft der Start Token und KI-Schlüssel sowie die JSON-Konfiguration. Der Dienst verwendet keine Request-URL oder frei übermittelten JSON-Schemas für den KI-Aufruf. Ein geheimer Token für Export, Anmeldung, MCP oder OAuth ist nicht gleichberechtigt und funktioniert hier nicht.
 
 ## Temperatur und Reproduzierbarkeit
 
-`CLASSIFIER_TEMPERATURE` gilt ausdrücklich für beide KI-Stufen und wird in jeder tatsächlich ausgehenden Mistral-Anfrage als Feld `temperature` gesetzt; der Standard ist `0`. Die von Paperless-AI im Chat-Request übermittelte Temperatur wird nicht übernommen und nicht an den Provider weitergeleitet. Ein Test prüft den tatsächlichen Request-Body und verhindert, dass eine Temperatureinstellung nur angenommen wird. Temperatur `0` verbessert die Reproduzierbarkeit, garantiert aber keine identischen Antworten; deshalb bleiben Wiederholungen im Playground möglich.
+`CLASSIFIER_TEMPERATURE` gilt ausdrücklich für beide KI-Stufen und wird in jeder tatsächlich ausgehenden KI-Anfrage als Feld `temperature` gesetzt; der Standard ist `0`. Die von Paperless-AI im Chat-Request übermittelte Temperatur wird nicht übernommen und nicht an den Provider weitergeleitet. Ein Test prüft den tatsächlichen Request-Body und verhindert, dass eine Temperatureinstellung nur angenommen wird. Temperatur `0` verbessert die Reproduzierbarkeit, garantiert aber keine identischen Antworten; deshalb bleiben Wiederholungen im Playground möglich.
 
 ## Fachlicher Ablauf
 
@@ -92,8 +93,8 @@ Der Trace weist eine grobe Schätzung (`Zeichen / 4`) und die vom Provider gemel
 
 Nach einer gesonderten Betreiberfreigabe für einen Praxistest:
 
-1. Aktenplan mit eigenem `CLASSIFIER_TOKEN` und `MISTRAL_API_KEY` aktivieren. Vor Freigabe den HTTPS-Reverse-Proxy und Zertifikat prüfen.
-2. In Paperless-AI „OpenAI-kompatibel“ wählen; Basis-URL `https://aktenplan.christoph-fischer.de/v1`, Modell `aktenplan-classifier` und als Schlüssel ausschließlich den eigenen Aktenplan-Dienstschlüssel setzen. Der Mistral-Schlüssel gehört nur in Aktenplan.
+1. Aktenplan mit eigenem `CLASSIFIER_TOKEN` und `KI_API_KEY` aktivieren. Vor Freigabe den HTTPS-Reverse-Proxy und Zertifikat prüfen.
+2. In Paperless-AI „OpenAI-kompatibel“ wählen; Basis-URL `https://aktenplan.christoph-fischer.de/v1`, Modell `aktenplan-classifier` und als Schlüssel ausschließlich den eigenen Aktenplan-Dienstschlüssel setzen. Der KI-Schlüssel gehört nur in Aktenplan.
 3. Externe Daten in Paperless-AI ausschalten. Titel, Dokumentdatum und das Textfeld `Aktenzeichen` aktivieren. Automatik ausgeschaltet lassen.
 4. Modellliste und Verbindungstest prüfen. Der Verbindungstest ist eine einzelne User-Nachricht `Reply with "OK".` mit `max_tokens=16`; Aktenplan macht dabei genau einen kleinen echten Upstream-Aufruf und klassifiziert kein Dokument.
 5. In Aktenplan unter **Klassifikations-Playground** mit freigegebenen Beispielen und gleicher Feldkonfiguration testen. Je Fall Sollwert, Ergebnis, Prüfbedarf, Laufzeit und Tokenverbrauch dokumentieren. Mehrfachläufe und verschiedene Dokumentarten aufnehmen. Falsche gültige Codes, erfundene Codes und Enthaltungen getrennt zählen.
@@ -244,8 +245,8 @@ Paperless-AI-Antwort und Playground werden gemeinsam getestet; es werden ausschl
 
 Ein späterer Pilot soll ausschließlich neu eingehende, eigentümerlose Dokumente mit eigenem Eingangstag verarbeiten. Vor Analyse bei bereits gesetztem Aktenzeichen überspringen, sofern der konkrete Auslöseweg diese Vorprüfung durchläuft. Explizite Prompts und Workflow-Aufträge können diese normale Vorprüfung umgehen. Den tatsächlichen Auslöseweg zuerst in der installierten Paperless-AI-Version prüfen. Die Sichtbarkeit der rund 1.650 Bestandsdokumente für den Dienstbenutzer grenzt den Eingang nicht ein. Dieser Auftrag schaltet Automatik nicht ein und stößt keinen Bestandslauf an.
 
-Rückweg: Automatik ausschalten, vorherige Anbieter- und Promptkonfiguration wiederherstellen, `CLASSIFIER_ENABLED=false` setzen und Aktenplan neu starten, Dienstschlüssel in Paperless-AI widerrufen und nicht mehr benötigte Mistral-Secrets entfernen. Den temporären Patch zur Erhöhung externer Tokenlimits benötigt diese Integration nicht.
+Rückweg: Automatik ausschalten, vorherige Anbieter- und Promptkonfiguration wiederherstellen, `CLASSIFIER_ENABLED=false` setzen und Aktenplan neu starten, Dienstschlüssel in Paperless-AI widerrufen und nicht mehr benötigte KI-Secrets entfernen. Den temporären Patch zur Erhöhung externer Tokenlimits benötigt diese Integration nicht.
 
 ## Lokale Abnahme und offene Live-Prüfungen
 
-Die lokalen Tests verwenden ausschließlich synthetische YAML-Daten und simulierte Modellantworten. Der vollständige Vollcheck `./aktenplan check` umfasst Formatprüfung, Lint, Typprüfung, Unit-Tests und Build; `./aktenplan npm audit --audit-level=high` meldet keine Schwachstellen; das Produktionsimage lässt sich bauen. Die Browserprüfungen umfassen weiterhin axe und mobile Darstellung des Playgrounds im Passkey-Lauf; der kombinierte Passkey-OAuth-Lauf erreicht nach Consent weiterhin nicht den Callback. Die lokalen Prüfungen belegen weder Zugriff auf das Mistral-Konto noch Modellqualität. Vor echtem Betrieb bleiben offen: HTTPS-/Reverse-Proxy-Prüfung, Live-Verbindungstest einschließlich Kontingent, Paperless-AI-4.11.0-Einstellungstest, repräsentative Playground-Stichprobe, isolierter Paperless-ngx-Speichertest und die tatsächliche Auslöseweg-Prüfung. Es erfolgte in diesem Auftrag keine automatische Bestandsverarbeitung und keine Änderung am produktiven Paperless-Archiv.
+Die lokalen Tests verwenden ausschließlich synthetische YAML-Daten und simulierte Modellantworten. Der vollständige Vollcheck `./aktenplan check` umfasst Formatprüfung, Lint, Typprüfung, Unit-Tests und Build; `./aktenplan npm audit --audit-level=high` meldet keine Schwachstellen; das Produktionsimage lässt sich bauen. Die Browserprüfungen umfassen weiterhin axe und mobile Darstellung des Playgrounds im Passkey-Lauf; der kombinierte Passkey-OAuth-Lauf erreicht nach Consent weiterhin nicht den Callback. Die lokalen Prüfungen belegen weder Zugriff auf das KI-Konto noch Modellqualität. Vor echtem Betrieb bleiben offen: HTTPS-/Reverse-Proxy-Prüfung, Live-Verbindungstest einschließlich Kontingent, Paperless-AI-4.11.0-Einstellungstest, repräsentative Playground-Stichprobe, isolierter Paperless-ngx-Speichertest und die tatsächliche Auslöseweg-Prüfung. Es erfolgte in diesem Auftrag keine automatische Bestandsverarbeitung und keine Änderung am produktiven Paperless-Archiv.
