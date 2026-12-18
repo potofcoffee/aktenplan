@@ -28,6 +28,19 @@ import {
 import { LearningService, istBearbeiter } from '../learning/service.js';
 import { createLearningTools, lernSchemas } from './learning.js';
 
+/**
+ * Leitet die vom kanonischen Connector initial vorgeschlagenen Fachscopes aus
+ * den aktivierten Funktionsbereichen ab. Die Anfrage ist nur ein Vorschlag an
+ * den Client: Erteilte Rechte bleiben weiterhin von Consent, Rolle und
+ * Freigabe im eigentlichen Autorisierungsablauf abhängig.
+ */
+function kanonischeMcpScopes(config: AppConfig): string {
+  const scopes = ['aktenplan.read'];
+  if (config.ABLAGE_ENABLED && config.ABLAGE_MCP_SCHREIBEN) scopes.push('aktenplan.verwalten');
+  if (config.CLASSIFIER_LEARNING_ENABLED) scopes.push(LERNZENTRUM_SCOPE);
+  return scopes.join(' ');
+}
+
 /** Ordered bounded map from access token to account for write-tool attribution. */
 const tokenAccounts = new Map<string, string>();
 
@@ -39,7 +52,20 @@ async function authentifiziereMcpAnfrage(
   scope: string,
 ): Promise<AuthInfo | Response> {
   try {
-    return await authenticate(request);
+    const ergebnis = await authenticate(request);
+    if (!(ergebnis instanceof Response)) return ergebnis;
+    // Das SDK baut die Challenge bei ungültigem Token ohne Scope-Vorschlag.
+    // Ergänzt werden nur Challenges, die noch keinen Scope enthalten; die
+    // engen Legacy-Adapter behalten ihren eigenen Wert unverändert.
+    const challenge = ergebnis.headers.get('WWW-Authenticate');
+    if (!challenge || /scope="/iu.test(challenge)) return ergebnis;
+    const headers = new Headers(ergebnis.headers);
+    headers.set('WWW-Authenticate', `${challenge}, scope="${scope}"`);
+    return new Response(ergebnis.body, {
+      status: ergebnis.status,
+      statusText: ergebnis.statusText,
+      headers,
+    });
   } catch (error) {
     if (!(error instanceof OAuthError)) throw error;
     return new Response(null, {
@@ -237,7 +263,7 @@ export function registerMcpHttp(
       ? LERNZENTRUM_SCOPE
       : pathname.endsWith('/verwaltung')
         ? 'aktenplan.verwalten'
-        : 'aktenplan.read';
+        : kanonischeMcpScopes(config);
     reply
       .header('WWW-Authenticate', `Bearer resource_metadata="${metadata}", scope="${scope}"`)
       .code(401)
@@ -347,6 +373,7 @@ export function registerMcpHttp(
   const handlerFuer = (
     scopes: readonly string[],
     userId: string | null,
+    darfLernen: boolean,
   ): ReturnType<typeof createMcpHandler> =>
     createMcpHandler(() => {
       const server = new McpServer({ name: 'aktenplan', version: '0.1.0' });
@@ -496,6 +523,7 @@ export function registerMcpHttp(
       if (
         scopes.includes(LERNZENTRUM_SCOPE) &&
         userId &&
+        darfLernen &&
         config.CLASSIFIER_LEARNING_ENABLED &&
         plan
       ) {
@@ -575,7 +603,7 @@ export function registerMcpHttp(
           request,
           reply,
           `${issuer}/.well-known/oauth-protected-resource/mcp`,
-          'aktenplan.read',
+          kanonischeMcpScopes(config),
         )
       )
         return reply;
@@ -596,7 +624,7 @@ export function registerMcpHttp(
         authenticate,
         webRequest,
         `${issuer}/.well-known/oauth-protected-resource/mcp`,
-        'aktenplan.read',
+        kanonischeMcpScopes(config),
       );
       if (authInfo instanceof Response) {
         for (const [name, value] of authInfo.headers) reply.header(name, value);
@@ -613,14 +641,17 @@ export function registerMcpHttp(
           .code(403)
           .send({ error: 'Keine MCP-Berechtigung freigegeben.' });
       const userId = tokenAccounts.get(authInfo.token) ?? null;
-      if (
+      // Ein Lernzentrum-Scope ohne passende Rolle blendet nur die
+      // Lernwerkzeuge aus; die übrigen freigegebenen Fachbereiche bleiben nutzbar.
+      const darfLernen =
         scopes.includes(LERNZENTRUM_SCOPE) &&
-        (!userId || !istBearbeiter(database, config, userId))
-      )
-        return reply.code(403).send({ error: 'Keine Berechtigung für das Lernzentrum.' });
+        userId !== null &&
+        istBearbeiter(database, config, userId);
       if (scopes.includes('aktenplan.read') && !getPlan())
         return reply.code(503).send({ error: 'Datenbestand nicht verfügbar.' });
-      const response = await handlerFuer(scopes, userId).fetch(webRequest, { authInfo });
+      const response = await handlerFuer(scopes, userId, darfLernen).fetch(webRequest, {
+        authInfo,
+      });
       for (const [name, value] of response.headers) reply.header(name, value);
       reply.hijack();
       reply.raw.writeHead(response.status);

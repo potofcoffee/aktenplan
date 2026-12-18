@@ -60,6 +60,7 @@ async function aufbau(
     readonly audience?: string;
     readonly grantResource?: string;
     readonly userId?: string;
+    readonly userIsAdmin?: boolean;
     readonly gesperrt?: boolean;
     readonly lernenAktiv?: boolean;
     readonly ablageAktiv?: boolean;
@@ -71,7 +72,7 @@ async function aufbau(
   });
   umgebungen.push(env);
   const userId = optionen.userId ?? 'editor';
-  benutzer(env.database, userId);
+  benutzer(env.database, userId, optionen.userIsAdmin === false ? 0 : 1);
   const resource = optionen.grantResource ?? lernzentrumResource(env.config.APP_URL);
   const token = 'synthetischer-oauth-token';
   const grantId = 'synthetische-freigabe';
@@ -174,6 +175,69 @@ function extrahiere(body: string): AntwortDaten {
 }
 
 describe('Lernzentrum über echte MCP-Aufrufe', () => {
+  it('fragt am kanonischen Endpunkt nur aktivierte Fachscopes an', async () => {
+    const alleAktiv = await aufbau({ ablageAktiv: true });
+    const alleScopes = await alleAktiv.app.inject({ method: 'POST', url: '/mcp' });
+    expect(alleScopes.statusCode).toBe(401);
+    expect(alleScopes.headers['www-authenticate']).toContain(
+      'scope="aktenplan.read aktenplan.verwalten aktenplan.lernzentrum"',
+    );
+
+    const ohneLernzentrum = await aufbau({ lernenAktiv: false, ablageAktiv: true });
+    const verwaltung = await ohneLernzentrum.app.inject({ method: 'POST', url: '/mcp' });
+    expect(verwaltung.headers['www-authenticate']).toContain(
+      'scope="aktenplan.read aktenplan.verwalten"',
+    );
+
+    const ohneOptionaleFunktionen = await aufbau({ lernenAktiv: false });
+    const lesen = await ohneOptionaleFunktionen.app.inject({ method: 'POST', url: '/mcp' });
+    expect(lesen.headers['www-authenticate']).toContain('scope="aktenplan.read"');
+  });
+
+  it('nennt alle aktivierten Fachscopes auch bei ungültigem Token am kanonischen Endpunkt', async () => {
+    const test = await aufbau({ ablageAktiv: true });
+    const antwort = await test.app.inject({
+      method: 'POST',
+      url: '/mcp',
+      headers: {
+        authorization: 'Bearer unbekanntes-token',
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      },
+      payload: { jsonrpc: '2.0', id: 6, method: 'tools/list', params: {} },
+    });
+    expect(antwort.statusCode).toBe(401);
+    expect(antwort.headers['www-authenticate']).toContain('error="invalid_token"');
+    expect(antwort.headers['www-authenticate']).toContain(
+      'scope="aktenplan.read aktenplan.verwalten aktenplan.lernzentrum"',
+    );
+  });
+
+  it('blockiert lesende MCP-Werkzeuge nicht wegen eines Lernzentrum-Scopes ohne passende Rolle', async () => {
+    const test = await aufbau({
+      scopes: `aktenplan.read ${LERNZENTRUM_SCOPE}`,
+      audience: 'https://aktenplan.example/mcp',
+      grantResource: 'https://aktenplan.example/mcp',
+      userId: 'leser',
+      userIsAdmin: false,
+    });
+    const antwort = await test.app.inject({
+      method: 'POST',
+      url: '/mcp',
+      headers: {
+        authorization: `Bearer ${test.token}`,
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      },
+      payload: { jsonrpc: '2.0', id: 5, method: 'tools/list', params: {} },
+    });
+    expect(antwort.statusCode).toBe(200);
+    const werkzeuge =
+      extrahiere(antwort.body).result?.tools?.map((werkzeug) => werkzeug.name) ?? [];
+    expect(werkzeuge).toContain('search_aktenplan');
+    expect(werkzeuge).not.toContain('lernvorschlaege_auflisten');
+  });
+
   it('liefert bei fehlendem Bearer-Header eine OAuth-Challenge vor dem Content-Type-Parser', async () => {
     const test = await aufbau();
     const response = await test.app.inject({
