@@ -23,6 +23,7 @@ import { registerLearningRoutes } from './learning/routes.js';
 import { registerAsnRoutes } from './asn/routes.js';
 import { LearningStore } from './learning/store.js';
 import { createOrchestration } from './orchestration/index.js';
+import { createAutoArchivierung } from './autoarchive/index.js';
 import { automaticKeywordChanges, publishLearningChange } from './learning/publisher.js';
 import { normalizeTerm } from './learning/normalize.js';
 import {
@@ -215,6 +216,9 @@ registerAsnRoutes(app, database, config);
 const orchestration = createOrchestration(config, database, currentPlan);
 orchestration?.registerRoutes(app);
 const recoveredOrchestrationJobs = orchestration?.recover() ?? 0;
+const autoarchivierung = createAutoArchivierung(config, database, currentPlan);
+autoarchivierung?.registerRoutes(app);
+const recoveredAutoArchiveJobs = autoarchivierung?.recover() ?? 0;
 registerOAuthInteractionRoutes(app, database, config, oauthProvider);
 registerMcpHttp(app, database, config, currentPlan, oauthProvider);
 
@@ -335,6 +339,11 @@ if (recoveredOrchestrationJobs > 0)
     { count: recoveredOrchestrationJobs },
     'Unterbrochene Ablage-Aufträge wieder aufgenommen.',
   );
+if (recoveredAutoArchiveJobs > 0)
+  app.log.info(
+    { count: recoveredAutoArchiveJobs },
+    'Unterbrochene Autoarchivierungs-Aufträge wieder aufgenommen.',
+  );
 try {
   await repository.initialize();
   if (config.AKTENPLAN_SYNC_INTERVAL > 0)
@@ -361,6 +370,19 @@ if (orchestration) {
     setInterval(() => {
       void orchestration.enqueue();
     }, config.ABLAGE_SCHEDULER_INTERVALL * 1000).unref();
+}
+
+if (autoarchivierung) {
+  const intervall = Math.max(autoarchivierung.config.intervallSekunden, 60) * 1000;
+  setInterval(() => {
+    void autoarchivierung.enqueue().catch(() => undefined);
+  }, intervall).unref();
+  setInterval(() => {
+    void autoarchivierung.tick().catch(() => undefined);
+  }, 2_000).unref();
+  setInterval(() => {
+    autoarchivierung.reclassify();
+  }, intervall).unref();
 }
 
 const stop = async (): Promise<void> => {

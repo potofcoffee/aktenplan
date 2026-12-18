@@ -107,6 +107,25 @@ const envSchema = z
     ABLAGE_IMAP_EINGANG_ORDNER: z.string().default('INBOX'),
     ABLAGE_PDF_TEXT: z.stringbool().default(true),
     ABLAGE_INDEX_ENABLED: z.stringbool().default(false),
+    AUTOARCHIVE_ENABLED: z.stringbool().default(false),
+    AUTOARCHIVE_PAPERLESS_URL: z.string().default(''),
+    AUTOARCHIVE_PAPERLESS_TOKEN: z.string().default(''),
+    AUTOARCHIVE_TRIGGER_TAG: z.string().min(1).max(80).default('Inbox'),
+    AUTOARCHIVE_SUCCESS_TAG: z.string().min(1).max(80).default('AI-Verarbeitet'),
+    AUTOARCHIVE_TEST_TAG: z.string().min(1).max(80).default('AI-Test'),
+    AUTOARCHIVE_REVIEW_TAG: z.string().min(1).max(80).default('Zuordnung prüfen'),
+    AUTOARCHIVE_ACL_PRUEFEN_TAG: z.string().min(1).max(80).default('ACL-Prüfen'),
+    AUTOARCHIVE_ACL_FREIGABE_TAG: z.string().min(1).max(80).default('ACL-Freigabe'),
+    AUTOARCHIVE_INTERVALL_SEKUNDEN: z.coerce.number().int().min(0).max(86_400).default(300),
+    AUTOARCHIVE_MAX_PARALLEL: z.coerce.number().int().min(1).max(4).default(1),
+    AUTOARCHIVE_MAX_VERSUCHE: z.coerce.number().int().min(1).max(8).default(3),
+    AUTOARCHIVE_BACKOFF_SEKUNDEN: z.coerce.number().int().min(1).max(3600).default(60),
+    AUTOARCHIVE_BATCH_GROESSE: z.coerce.number().int().min(1).max(100).default(10),
+    AUTOARCHIVE_TROCKENLAUF: z.stringbool().default(true),
+    AUTOARCHIVE_SELBST_KLASSIFIZIEREN: z.stringbool().default(false),
+    AUTOARCHIVE_ACL_ZUORDNUNG: z.string().default('{}'),
+    AUTOARCHIVE_TEST_GRUPPE: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
+    AUTOARCHIVE_AKTENZEICHEN_FELD: z.string().min(1).max(80).default('Aktenzeichen'),
   })
   .superRefine((value, context) => {
     for (const key of ['ABLAGE_DATEI_QUELLE', 'ABLAGE_DATEI_ZIEL'] as const) {
@@ -225,6 +244,104 @@ const envSchema = z
         path: ['CLASSIFIER_LEARNING_MIN_EVIDENCE'],
         message: 'Für die automatische Übernahme sind mindestens drei Belege erforderlich.',
       });
+    if (value.AUTOARCHIVE_ENABLED) {
+      if (!value.AUTOARCHIVE_PAPERLESS_URL || !value.AUTOARCHIVE_PAPERLESS_TOKEN)
+        context.addIssue({
+          code: 'custom',
+          path: ['AUTOARCHIVE_PAPERLESS_URL'],
+          message:
+            'Für die Autoarchivierung müssen AUTOARCHIVE_PAPERLESS_URL und AUTOARCHIVE_PAPERLESS_TOKEN gesetzt sein.',
+        });
+      if (value.AUTOARCHIVE_PAPERLESS_URL) {
+        let parsed: URL | null = null;
+        try {
+          parsed = new URL(value.AUTOARCHIVE_PAPERLESS_URL);
+        } catch {
+          parsed = null;
+        }
+        if (!parsed || (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost'))
+          context.addIssue({
+            code: 'custom',
+            path: ['AUTOARCHIVE_PAPERLESS_URL'],
+            message: 'AUTOARCHIVE_PAPERLESS_URL muss HTTPS oder http://localhost verwenden.',
+          });
+      }
+      if (value.AUTOARCHIVE_SELBST_KLASSIFIZIEREN && !effectiveAiKey(value))
+        context.addIssue({
+          code: 'custom',
+          path: ['KI_API_KEY'],
+          message: 'Für die Klassifikation durch Aktenplan muss KI_API_KEY gesetzt sein.',
+        });
+      if (value.AUTOARCHIVE_INTERVALL_SEKUNDEN > 0 && value.AUTOARCHIVE_INTERVALL_SEKUNDEN < 60)
+        context.addIssue({
+          code: 'custom',
+          path: ['AUTOARCHIVE_INTERVALL_SEKUNDEN'],
+          message: 'Der Autoarchivierungs-Intervall muss mindestens 60 Sekunden betragen.',
+        });
+      const steuerTags = [
+        value.AUTOARCHIVE_TRIGGER_TAG,
+        value.AUTOARCHIVE_SUCCESS_TAG,
+        value.AUTOARCHIVE_TEST_TAG,
+        value.AUTOARCHIVE_REVIEW_TAG,
+        value.AUTOARCHIVE_ACL_PRUEFEN_TAG,
+        value.AUTOARCHIVE_ACL_FREIGABE_TAG,
+      ];
+      const normalized = (tag: string): string =>
+        tag
+          .normalize('NFKD')
+          .replace(/[\u0300-\u036f]/gu, '')
+          .toLocaleLowerCase('de')
+          .replace(/[^\p{L}\p{N}]/gu, '');
+      if (new Set(steuerTags.map(normalized)).size !== steuerTags.length)
+        context.addIssue({
+          code: 'custom',
+          path: ['AUTOARCHIVE_SUCCESS_TAG'],
+          message: 'Die Steuerungs-Tags müssen eindeutig sein.',
+        });
+      if (steuerTags.slice(0, 5).some((tag) => normalized(tag).includes('freigabe')))
+        context.addIssue({
+          code: 'custom',
+          path: ['AUTOARCHIVE_ACL_FREIGABE_TAG'],
+          message: 'ACL-Freigabe darf kein Steuerungs-Tag der Autoarchivierung sein.',
+        });
+      try {
+        const zuordnung: unknown = JSON.parse(value.AUTOARCHIVE_ACL_ZUORDNUNG);
+        if (
+          typeof zuordnung !== 'object' ||
+          zuordnung === null ||
+          Array.isArray(zuordnung) ||
+          Object.entries(zuordnung).some(([tag, ziel]) => {
+            if (!/^ACL-[A-Za-z0-9_-]{1,60}$/u.test(tag)) return true;
+            if (normalized(tag) === normalized(value.AUTOARCHIVE_ACL_FREIGABE_TAG)) return true;
+            if (typeof ziel !== 'object' || ziel === null || Array.isArray(ziel)) return true;
+            const entry = ziel as Record<string, unknown>;
+            return ['users', 'groups'].some((key) => {
+              const side = entry[key];
+              if (side === undefined) return false;
+              if (!Array.isArray(side)) return true;
+              return side.some((item: unknown) => {
+                if (typeof item !== 'object' || item === null || Array.isArray(item)) return true;
+                const candidate = item as Record<string, unknown>;
+                const idKey = key === 'users' ? 'userId' : 'groupId';
+                return (
+                  typeof candidate[idKey] !== 'number' ||
+                  !Number.isSafeInteger(candidate[idKey]) ||
+                  typeof candidate['permission'] !== 'number'
+                );
+              });
+            });
+          })
+        )
+          throw new Error('Ungültiges Format');
+      } catch {
+        context.addIssue({
+          code: 'custom',
+          path: ['AUTOARCHIVE_ACL_ZUORDNUNG'],
+          message:
+            'AUTOARCHIVE_ACL_ZUORDNUNG muss ein gültiges JSON-Objekt mit ACL-Zielen enthalten.',
+        });
+      }
+    }
     if (!value.CLASSIFIER_ENABLED) return;
     if (value.CLASSIFIER_TOKEN.length < 32)
       context.addIssue({

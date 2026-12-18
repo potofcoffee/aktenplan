@@ -10,6 +10,7 @@ export type NavKey =
   | 'playground'
   | 'lernzentrum'
   | 'auftraege'
+  | 'autoarchivierung'
   | 'postfaecher'
   | 'aktenansicht'
   | 'asn'
@@ -23,6 +24,7 @@ type LayoutConfig = Pick<
   | 'CLASSIFIER_LEARNING_EDITORS'
   | 'ABLAGE_ENABLED'
   | 'ABLAGE_INDEX_ENABLED'
+  | 'AUTOARCHIVE_ENABLED'
 >;
 
 export interface LayoutOptions {
@@ -59,6 +61,8 @@ const ICONS = {
   lernzentrum:
     '<path d="m3 9 9-5 9 5-9 5-9-5Z"></path><path d="M7 11.5V16c0 1.5 2.3 3 5 3s5-1.5 5-3v-4.5"></path>',
   auftraege: '<path d="M4 6h16M4 12h16M4 18h10"></path><path d="m16 16 2 2 3-3"></path>',
+  autoarchivierung:
+    '<path d="M4 7h11v10H4z"></path><path d="M15 10h3l2 3v4h-5z"></path><circle cx="7.5" cy="18" r="1.8"></circle><circle cx="17" cy="18" r="1.8"></circle>',
   postfaecher:
     '<rect x="3" y="6" width="18" height="12" rx="2"></rect><path d="m3 8 9 6 9-6"></path>',
   aktenansicht: '<path d="M5 4h14v16H5z"></path><path d="M8 8h8M8 12h8M8 16h5"></path>',
@@ -85,6 +89,7 @@ const CONTEXT: Record<NavKey, string> = {
   playground: 'Klassifikations-Playground',
   lernzentrum: 'Lernzentrum',
   auftraege: 'Ablage-Aufträge',
+  autoarchivierung: 'Autoarchivierung',
   postfaecher: 'E-Mail-Postfächer',
   aktenansicht: 'Aktenansicht',
   asn: 'ASN-Etiketten',
@@ -100,6 +105,7 @@ type LinkKey =
   | 'playground'
   | 'lernzentrum'
   | 'auftraege'
+  | 'autoarchivierung'
   | 'postfaecher'
   | 'aktenansicht'
   | 'asn';
@@ -121,6 +127,7 @@ const TOOL_LINKS: readonly NavItem[] = [
   { key: 'playground', label: 'Klassifikations-Playground', href: '/klassifikations-playground' },
   { key: 'lernzentrum', label: 'Lernzentrum', href: '/lernzentrum' },
   { key: 'auftraege', label: 'Ablage-Aufträge', href: '/auftraege' },
+  { key: 'autoarchivierung', label: 'Autoarchivierung', href: '/autoarchivierung' },
   { key: 'postfaecher', label: 'E-Mail-Postfächer', href: '/postfaecher' },
   { key: 'aktenansicht', label: 'Aktenansicht', href: '/aktenansicht' },
   { key: 'asn', label: 'ASN-Etiketten', href: '/asn' },
@@ -155,6 +162,8 @@ function sidebar(options: LayoutOptions, active: NavKey): string {
       (item.key !== 'playground' || options.config.CLASSIFIER_ENABLED) &&
       (item.key !== 'lernzentrum' || canUseLearningCenter(options.config, options.user)) &&
       (item.key !== 'auftraege' || options.config.ABLAGE_ENABLED) &&
+      (item.key !== 'autoarchivierung' ||
+        (options.config.AUTOARCHIVE_ENABLED && options.user.isAdmin)) &&
       (item.key !== 'postfaecher' || options.config.ABLAGE_ENABLED) &&
       (item.key !== 'aktenansicht' ||
         (options.config.ABLAGE_ENABLED && options.config.ABLAGE_INDEX_ENABLED)),
