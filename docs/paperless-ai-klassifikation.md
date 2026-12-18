@@ -302,6 +302,26 @@ Bei praktisch unleserlichem OCR ersetzt eine Modellbehauptung keinen fehlenden T
 
 Paperless-AI-Vertrag, ACL-Schutzregeln, höchstens zwei Modellaufrufe und bestehende Freigaberegeln bleiben unverändert. Details in [ADR 0016](adr/0016-issue25-private-erstattungsnachweise.md); Beispiele für den Datenrepo in [YAML-Datenvertrag](yaml-schema.md#fachkonvention-für-private-erstattungen-issue-25). Der Nachtest ist in [Diagnose und Nachtest](betrieb/diagnose-paperless-ai.md) ergänzt.
 
+## V3.2.7 – Unbekannter Korrespondent und Profil-Leerwerte (Issue #31)
+
+Produktive Klassifizierungen scheiterten bei allgemeinen AGB, Merkblättern und Dokumenten ohne eindeutig erkennbaren Aussteller mit `HTTP 422: Das Feld correspondent benötigt einen Leerwert, den das Profil nicht zulässt.` Ursache war nicht das Paperless-AI-Profil, sondern die Leerwertprüfung des Adapters: Für ein Pflichtfeld ohne Enum prüfte `emptyEnum()` ausschließlich ein Enum-String `''` und verwarf auch ein offenes `{ "type": "string" }`, obwohl dieses Schema den leeren String zulässt. Paperless-AI 4.11.0 erzeugt in `buildJsonSchema()` für einen nicht eingeschränkten Korrespondenten genau dieses Pflichtfeld `{ "type": "string", "description": "Sender/institution in the shortest form, empty if unknown" }`; bei eingeschränkten Korrespondenten ergänzt es `''` als Enum-Wert (bis 400 bestehende Korrespondenten), darüber fällt es wieder auf den offenen String zurück. Der Applier `planAutomaticUpdate()` prüft vor dem Schreiben `if (p.functions.correspondent && s.correspondent)` und wendet damit weder `""` noch `null` an; ein vorhandener Korrespondent bleibt erhalten, und es wird kein Korrespondent angelegt oder aufgelöst. Titel, Dokumentdatum, Dokumenttyp und Aktenzeichen werden weiterhin übertragen, sofern die jeweiligen Felder gültig sind.
+
+Der Adapter leitet einen fehlenden Wert jetzt ausdrücklich aus dem Feld-Schema ab und erfindet keinen Ersatzwert:
+
+- **Optionales Feld:** Bei fehlendem Wert wird das Feld weggelassen; es entsteht auch kein Objektschlüssel mit `undefined`.
+- **Nullable Pflichtfeld:** Erlaubt das Schema ausdrücklich `null` (`type: ["string", "null"]`, `type: "null"` oder `nullable: true`) und steht `null` im Enum oder es gibt kein Enum, wird `null` gesendet.
+- **Zulässiger leerer String:** Erlaubt ein Pflichtfeld eine Zeichenkette ohne Enum oder enthält das Enum `''`, wird `""` gesendet – für Paperless-AI 4.11.0 ist dies der normale offene Korrespondent und eine Nichtänderung.
+- **Pflicht-Enum ohne Leerwert:** Enthält ein Pflicht-Enum weder `''` noch `null`, bleibt es beim präzisen Dokumentfehler HTTP 422 `classification_profile_mismatch` mit `param: correspondent` und `reason: empty_value_not_allowed`. Es werden weder ein vorhandenes Enum-Element oder ein Platzhalter noch eine stillschweigende Schemalockerung verwendet.
+- **Bekannter Korrespondent:** Ein eindeutig ermittelter Wert wird unverändert übertragen; ein vorhandenes Enum bestimmt weiterhin nur die Schreibweise. Korrespondenten bleiben ein offenes Vokabular, es gibt keine pauschale Beschränkung auf bestehende Einträge.
+
+Dieselbe Schemaableitung gilt für `document_type` und `language`: Ein fehlender optionaler Dokumenttyp oder eine unbekannte optionale Sprache wird weggelassen; bei Pflichtfeldern werden nur zulässige Leerwerte gesendet. `document_date` behält seine getrennte Prüfung aus V3.2.2 (ausdrücklich `""` bei unbekanntem Datum, sonst `empty_date_not_allowed`). Ein leeres `events`-Array bleibt bei vorhandenem Terminschema die schema-konforme Nichtänderung. Tags, Aktenzeichen und bestehende ACL-Regeln bleiben unverändert.
+
+### Kompatible Paperless-AI-Konfiguration
+
+In Paperless-AI 4.11.0 ist die Funktion **Korrespondent** ohne Einschränkung auf bestehende Korrespondenten die passende offene Konfiguration. Wird die Korrespondentenauswahl eingeschränkt, muss das erzeugte Profil im Pflicht-Enum `''` enthalten (die Standard-Schemaerzeugung von 4.11.0 tut dies) oder `null` ausdrücklich zulassen. Ein manuell erzeugtes oder abweichend konfiguriertes Pflicht-Enum ohne Leerwert ist mit dem Adapter unvereinbar; die Korrektur gehört dann in das Profil bzw. dessen Schemaerzeugung (Leerwert zulassen oder Einschränkung aufheben), nicht in eine Lockerung der Schemaprüfung. Die Anwendung ändert keine produktiven Paperless-AI-Profile, Dokumente, Berechtigungen oder Workflows.
+
+Regressions- und Integrationstests in `test/classifier/issue31.test.ts` decken fehlenden Korrespondenten bei optionalem Feld, nullable Pflichtfeld, zulässigen leeren String, Pflicht-Enum ohne Leerwert und bekannte Korrespondenten ab. Ein realistisches 4.11.0-Schema mit nachgebildetem Applier-Verhalten prüft, dass AGB ohne Aussteller Titel und Aktenzeichen erhalten, ein vorhandener Korrespondent unverändert bleibt und keine unerwünschte Metadatenanlage erfolgt. Fehlermeldung und strukturierte Logs enthalten weiterhin nur feste Feldpfade und Gründe, keine Dokumentinhalte, Werte oder Enum-Listen. Details in [ADR 0022](adr/0022-issue31-unbekannter-korrespondent.md); der Nachtest steht in [Diagnose und Nachtest](betrieb/diagnose-paperless-ai.md).
+
 ## Verbleibende Einschränkungen
 
 1. Lokale simulierte Modellantworten belegen weder einen Live-Modellzugang noch die tatsächliche Klassifikationsgüte.

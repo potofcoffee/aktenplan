@@ -173,16 +173,16 @@ export function buildPaperlessValue(
     } else if (field === 'correspondent') {
       const outcome = enumValue(raw, result.correspondent, required.has(field), 'correspondent');
       if (!outcome.ok) return { ok: false, mismatch: outcome.mismatch };
-      output[field] = outcome.value;
+      if (outcome.value !== undefined) output[field] = outcome.value;
     } else if (field === 'document_type') {
       const outcome = enumValue(raw, result.documentType, required.has(field), 'document_type');
       if (!outcome.ok) return { ok: false, mismatch: outcome.mismatch };
-      output[field] = outcome.value;
+      if (outcome.value !== undefined) output[field] = outcome.value;
     } else if (field === 'language') {
       const language = result.language === 'unknown' ? null : result.language;
       const outcome = enumValue(raw, language, required.has(field), 'language');
       if (!outcome.ok) return { ok: false, mismatch: outcome.mismatch };
-      output[field] = outcome.value ?? emptyValue(raw);
+      if (outcome.value !== undefined) output[field] = outcome.value;
     } else if (field === 'tags') {
       const tags = tagsFor(raw, result.tags);
       if (!tags.ok) return { ok: false, mismatch: tags.mismatch };
@@ -323,20 +323,44 @@ function customFields(
   return rejected(profileIssue('custom_fields', 'unsupported_schema'));
 }
 
+/**
+ * Leerer Wert, den das Feld-Schema tatsächlich zulässt und den der
+ * Paperless-AI-Applier als Nichtänderung behandelt. Bevorzugt wird `null` nur,
+ * wenn das Profil ihn ausdrücklich erlaubt; sonst der zulässige leere String.
+ * Ein Enum ohne Leerwert liefert bewusst keinen Ersatzwert.
+ */
+function emptyRepresentation(rule: unknown): { readonly value: string | null } | null {
+  if (!isRecord(rule)) return { value: '' };
+  const enumValues = Array.isArray(rule['enum']) ? rule['enum'] : null;
+  const allowsString = stringType(rule['type']);
+  const allowsNull = nullType(rule['type']) || rule['nullable'] === true;
+  if (enumValues) {
+    if (allowsNull && enumValues.includes(null)) return { value: null };
+    if (allowsString && enumValues.includes('')) return { value: '' };
+    return null;
+  }
+  if (allowsNull) return { value: null };
+  if (allowsString) return { value: '' };
+  return null;
+}
+
+function nullType(value: unknown): boolean {
+  return value === 'null' || (Array.isArray(value) && value.includes('null'));
+}
+
 function enumValue(
   rule: unknown,
   value: string | null,
   required: boolean,
   field: PaperlessField,
 ): FieldOutcome<string | null | undefined> {
-  if (
-    isRecord(rule) &&
-    rule['type'] !== undefined &&
-    rule['type'] !== 'string' &&
-    !(Array.isArray(rule['type']) && rule['type'].includes('string'))
-  )
+  const allowsString = !isRecord(rule) || stringType(rule['type']);
+  const allowsNull = isRecord(rule) && (nullType(rule['type']) || rule['nullable'] === true);
+  if (isRecord(rule) && rule['type'] !== undefined && !allowsString && !allowsNull)
     return rejected(profileIssue(field, 'field_type_unsupported'));
   if (value) {
+    if (!allowsString)
+      return required ? rejected(documentIssue(field, 'enum_value_missing')) : accepted(undefined);
     if (isRecord(rule) && Array.isArray(rule['enum'])) {
       const enumValues = rule['enum'] as unknown[];
       const match = enumValues.find(
@@ -345,34 +369,17 @@ function enumValue(
           candidate.toLocaleLowerCase('de') === value.toLocaleLowerCase('de'),
       );
       if (typeof match === 'string') return accepted(match);
-      return required
-        ? rejected(documentIssue(field, 'enum_value_missing'))
-        : accepted(emptyEnum(rule['enum']));
+      if (required) return rejected(documentIssue(field, 'enum_value_missing'));
+      const optionalEmpty = emptyRepresentation(rule);
+      return accepted(optionalEmpty ? optionalEmpty.value : undefined);
     }
     return accepted(value);
   }
   if (!required) return accepted(undefined);
-  const empty = emptyEnum(isRecord(rule) ? rule['enum'] : undefined);
-  return empty !== undefined
-    ? accepted(empty)
+  const empty = emptyRepresentation(rule);
+  return empty !== null
+    ? accepted(empty.value)
     : rejected(documentIssue(field, 'empty_value_not_allowed'));
-}
-
-function emptyEnum(value: unknown): string | undefined {
-  return Array.isArray(value)
-    ? value.find((entry): entry is string => typeof entry === 'string' && entry === '')
-    : undefined;
-}
-
-function emptyValue(rule: unknown): unknown {
-  if (!isRecord(rule)) return '';
-  if (Array.isArray(rule['enum'])) return emptyEnum(rule['enum']);
-  if (rule['type'] === 'array') return [];
-  if (rule['type'] === 'boolean') return false;
-  if (rule['type'] === 'integer' || rule['type'] === 'number') return 0;
-  if (Array.isArray(rule['type']) && rule['type'].includes('null')) return null;
-  if (rule['type'] === 'string') return '';
-  return undefined;
 }
 
 /**
