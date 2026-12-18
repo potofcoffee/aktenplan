@@ -6,7 +6,6 @@ import {
   requireBearerAuth,
 } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { once } from 'node:events';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
@@ -27,6 +26,12 @@ import {
 } from '../security/oauth-provider.js';
 import { LearningService, istBearbeiter } from '../learning/service.js';
 import { createLearningTools, lernSchemas } from './learning.js';
+import {
+  bekannteProtokollversion,
+  jsonRpcMethodenname,
+  sendeMcpAntwort,
+  type McpDiagnoseStand,
+} from './http-adapter.js';
 
 /**
  * Leitet die vom kanonischen Connector initial vorgeschlagenen Fachscopes aus
@@ -43,6 +48,44 @@ function kanonischeMcpScopes(config: AppConfig): string {
 
 /** Ordered bounded map from access token to account for write-tool attribution. */
 const tokenAccounts = new Map<string, string>();
+
+const mcpDiagnosen = new WeakMap<FastifyRequest, McpDiagnoseStand>();
+
+function diagnoseFuer(request: FastifyRequest): McpDiagnoseStand {
+  let diagnose = mcpDiagnosen.get(request);
+  if (!diagnose) {
+    diagnose = {};
+    mcpDiagnosen.set(request, diagnose);
+  }
+  return diagnose;
+}
+
+function sicherheitsMeta(scope: string): Record<string, unknown> {
+  return { securitySchemes: [{ type: 'oauth2', scopes: [scope] }] };
+}
+
+function anzahlRegistrierterWerkzeuge(server: McpServer): number {
+  const intern = server as unknown as { _registeredTools?: Record<string, unknown> };
+  return intern._registeredTools ? Object.keys(intern._registeredTools).length : 0;
+}
+
+function erlaubteKanonischeScopes(
+  scopes: readonly string[],
+  darfLernen: boolean,
+  config: AppConfig,
+): string[] {
+  const erlaubt = new Set<string>();
+  if (scopes.includes('aktenplan.read')) erlaubt.add('aktenplan.read');
+  if (
+    scopes.includes('aktenplan.verwalten') &&
+    config.ABLAGE_ENABLED &&
+    config.ABLAGE_MCP_SCHREIBEN
+  )
+    erlaubt.add('aktenplan.verwalten');
+  if (scopes.includes(LERNZENTRUM_SCOPE) && darfLernen && config.CLASSIFIER_LEARNING_ENABLED)
+    erlaubt.add(LERNZENTRUM_SCOPE);
+  return MCP_RESOURCE_SCOPES.filter((scope) => erlaubt.has(scope));
+}
 
 /** Übersetzt fehlgeschlagene Tokenprüfung in eine RFC-6750-Antwort. */
 async function authentifiziereMcpAnfrage(
@@ -90,6 +133,7 @@ function registriereLernwerkzeuge(
   server: McpServer,
   tools: ReturnType<typeof createLearningTools>,
 ): void {
+  const meta = sicherheitsMeta(LERNZENTRUM_SCOPE);
   const lesend = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
   const schreibend = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
   server.registerTool(
@@ -98,6 +142,7 @@ function registriereLernwerkzeuge(
       description: 'Listet Lernvorschläge mit Filtern und Versionen.',
       inputSchema: lernSchemas.lernvorschlaege_auflisten,
       annotations: lesend,
+      _meta: meta,
     },
     (input) => tools.lernvorschlaege_auflisten(input),
   );
@@ -107,6 +152,7 @@ function registriereLernwerkzeuge(
       description: 'Liefert Belege, Alternativen und Freigabehindernisse eines Vorschlags.',
       inputSchema: lernSchemas.lernvorschlag_details,
       annotations: lesend,
+      _meta: meta,
     },
     (input) => tools.lernvorschlag_details(input),
   );
@@ -116,6 +162,7 @@ function registriereLernwerkzeuge(
       description: 'Korrigiert Begriff oder Ziel eines Vorschlags.',
       inputSchema: lernSchemas.lernvorschlag_bearbeiten,
       annotations: schreibend,
+      _meta: meta,
     },
     (input) => tools.lernvorschlag_bearbeiten(input),
   );
@@ -125,6 +172,7 @@ function registriereLernwerkzeuge(
       description: 'Lehnt Vorschläge ab, ignoriert sie oder öffnet sie wieder.',
       inputSchema: lernSchemas.lernvorschlaege_entscheiden,
       annotations: schreibend,
+      _meta: meta,
     },
     (input) => tools.lernvorschlaege_entscheiden(input),
   );
@@ -134,6 +182,7 @@ function registriereLernwerkzeuge(
       description: 'Löst einen Zielkonflikt ohne Commit auf.',
       inputSchema: lernSchemas.lernkonflikt_aufloesen,
       annotations: schreibend,
+      _meta: meta,
     },
     (input) => tools.lernkonflikt_aufloesen(input),
   );
@@ -143,6 +192,7 @@ function registriereLernwerkzeuge(
       description: 'Zeigt konkrete Änderungen und Blocker ohne zu schreiben.',
       inputSchema: lernSchemas.lernvorschlaege_vorschau,
       annotations: lesend,
+      _meta: meta,
     },
     (input) => tools.lernvorschlaege_vorschau(input),
   );
@@ -152,6 +202,7 @@ function registriereLernwerkzeuge(
       description: 'Veröffentlicht explizit ausgewählte freigabefähige Stichwörter.',
       inputSchema: lernSchemas.lernvorschlaege_uebernehmen,
       annotations: schreibend,
+      _meta: meta,
     },
     (input) => tools.lernvorschlaege_uebernehmen(input),
   );
@@ -275,11 +326,19 @@ export function registerMcpHttp(
       done();
       return;
     }
-    const boundedHeader = (value: string | string[] | undefined): string | undefined => {
-      const selected = Array.isArray(value) ? value.join(', ') : value;
-      return selected?.replace(/[\u0000-\u001f\u007f]/gu, '').slice(0, 160);
+    const boundedHeader = (value: string | string[] | number | undefined): string | undefined => {
+      if (value === undefined) return undefined;
+      const selected = Array.isArray(value) ? value.join(', ') : String(value);
+      return selected.replace(/[\u0000-\u001f\u007f]/gu, '').slice(0, 160);
     };
+    const diagnose = mcpDiagnosen.get(request);
+    const replyHeaders = reply.getHeaders();
     const status = reply.statusCode;
+    const mcpProtocolVersion = boundedHeader(request.headers['mcp-protocol-version']);
+    const negotiatedProtocolVersion =
+      diagnose?.negotiatedProtocolVersion ?? bekannteProtokollversion(mcpProtocolVersion);
+    const responseContentType =
+      diagnose?.responseContentType ?? boundedHeader(replyHeaders['content-type']);
     request.log.info(
       {
         requestId: request.id,
@@ -287,8 +346,15 @@ export function registerMcpHttp(
         pathname: url.pathname,
         contentType: boundedHeader(request.headers['content-type']),
         accept: boundedHeader(request.headers.accept),
-        mcpProtocolVersion: boundedHeader(request.headers['mcp-protocol-version']),
+        mcpProtocolVersion,
+        jsonRpcMethod: jsonRpcMethodenname(request.body),
+        negotiatedProtocolVersion,
+        allowedScopes: diagnose?.allowedScopes,
+        toolCount: diagnose?.toolCount,
         status,
+        responseContentType,
+        jsonRpcResult: diagnose?.jsonRpcResult,
+        jsonRpcErrorCode: diagnose?.jsonRpcErrorCode,
         errorCode:
           status === 415
             ? 'unsupported_media_type'
@@ -308,6 +374,7 @@ export function registerMcpHttp(
       },
       'MCP HTTP-Diagnose',
     );
+    mcpDiagnosen.delete(request);
     done();
   });
   app.get('/.well-known/oauth-authorization-server', async (_request, reply) =>
@@ -374,6 +441,7 @@ export function registerMcpHttp(
     scopes: readonly string[],
     userId: string | null,
     darfLernen: boolean,
+    diagnose: McpDiagnoseStand,
   ): ReturnType<typeof createMcpHandler> =>
     createMcpHandler(() => {
       const server = new McpServer({ name: 'aktenplan', version: '0.1.0' });
@@ -382,6 +450,7 @@ export function registerMcpHttp(
         // Fachwerkzeuge für andere explizite Scopes werden weiter unten ergänzt.
       } else {
         const tools = createAktenplanTools(plan);
+        const meta = sicherheitsMeta('aktenplan.read');
         const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
         server.registerTool(
           'search_aktenplan',
@@ -392,6 +461,7 @@ export function registerMcpHttp(
               limit: z.number().int().min(1).max(50).optional(),
             },
             annotations,
+            _meta: meta,
           },
           ({ query, limit }) => ({
             content: [{ type: 'text', text: JSON.stringify(tools.search_aktenplan(query, limit)) }],
@@ -403,6 +473,7 @@ export function registerMcpHttp(
             description: 'Liefert einen Aktenplaneintrag und seine Beziehungen.',
             inputSchema: { code: z.string().min(1) },
             annotations,
+            _meta: meta,
           },
           ({ code }) => ({
             content: [{ type: 'text', text: JSON.stringify(tools.get_aktenzeichen(code)) }],
@@ -414,6 +485,7 @@ export function registerMcpHttp(
             description: 'Listet die direkten Untereinträge eines Aktenzeichens.',
             inputSchema: { code: z.string().min(1) },
             annotations,
+            _meta: meta,
           },
           ({ code }) => ({
             content: [{ type: 'text', text: JSON.stringify(tools.list_children(code)) }],
@@ -425,6 +497,7 @@ export function registerMcpHttp(
             description: 'Liefert alle übergeordneten Einträge eines Aktenzeichens.',
             inputSchema: { code: z.string().min(1) },
             annotations,
+            _meta: meta,
           },
           ({ code }) => ({
             content: [{ type: 'text', text: JSON.stringify(tools.get_ancestors(code)) }],
@@ -439,6 +512,7 @@ export function registerMcpHttp(
               limit: z.number().int().min(1).max(50).optional(),
             },
             annotations,
+            _meta: meta,
           },
           ({ query, limit }) => ({
             content: [
@@ -459,6 +533,7 @@ export function registerMcpHttp(
               limit: z.number().int().min(1).max(20).optional(),
             },
             annotations,
+            _meta: meta,
           },
           ({ query, limit }) => ({
             content: [
@@ -472,6 +547,7 @@ export function registerMcpHttp(
             description: 'Liefert Status und Umfang des aktuell geladenen Aktenplans.',
             inputSchema: z.object({}),
             annotations,
+            _meta: meta,
           },
           () => ({
             content: [{ type: 'text', text: JSON.stringify(tools.get_aktenplan_info()) }],
@@ -486,6 +562,7 @@ export function registerMcpHttp(
                 'Listet Ablage-Aufträge mit Status und Fortschritt; nur für autorisierte Clients.',
               inputSchema: { limit: z.number().int().min(1).max(50).optional() },
               annotations,
+              _meta: meta,
             },
             ({ limit }) => ({
               content: [{ type: 'text', text: JSON.stringify(auftraege.liste_auftraege(limit)) }],
@@ -497,6 +574,7 @@ export function registerMcpHttp(
               description: 'Liefert einen Auftrag, seine geplanten Aktionen und seinen Stand.',
               inputSchema: { id: z.string().min(1).max(36) },
               annotations,
+              _meta: meta,
             },
             ({ id }) => ({
               content: [{ type: 'text', text: JSON.stringify(auftraege.auftrag_details(id)) }],
@@ -511,6 +589,7 @@ export function registerMcpHttp(
                 limit: z.number().int().min(1).max(100).optional(),
               },
               annotations,
+              _meta: meta,
             },
             ({ id, limit }) => ({
               content: [
@@ -540,6 +619,7 @@ export function registerMcpHttp(
         config.ABLAGE_MCP_SCHREIBEN
       ) {
         const writeTools = createOrchestrationWriteTools(database, userId);
+        const meta = sicherheitsMeta('aktenplan.verwalten');
         const annotations = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
         server.registerTool(
           'auftrag_anlegen',
@@ -556,6 +636,7 @@ export function registerMcpHttp(
               freigabe: z.boolean().optional(),
             }),
             annotations,
+            _meta: meta,
           },
           (input) => ({
             content: [{ type: 'text', text: JSON.stringify(writeTools.auftrag_anlegen(input)) }],
@@ -568,6 +649,7 @@ export function registerMcpHttp(
             description: 'Pausiert einen fälligen Ablage-Auftrag.',
             inputSchema: idSchema,
             annotations,
+            _meta: meta,
           },
           ({ id }) => ({
             content: [{ type: 'text', text: JSON.stringify(writeTools.auftrag_pausieren(id)) }],
@@ -579,6 +661,7 @@ export function registerMcpHttp(
             description: 'Setzt einen pausierten Ablage-Auftrag fort.',
             inputSchema: idSchema,
             annotations,
+            _meta: meta,
           },
           ({ id }) => ({
             content: [{ type: 'text', text: JSON.stringify(writeTools.auftrag_fortsetzen(id)) }],
@@ -586,12 +669,18 @@ export function registerMcpHttp(
         );
         server.registerTool(
           'auftrag_abbrechen',
-          { description: 'Bricht einen Ablage-Auftrag ab.', inputSchema: idSchema, annotations },
+          {
+            description: 'Bricht einen Ablage-Auftrag ab.',
+            inputSchema: idSchema,
+            annotations,
+            _meta: meta,
+          },
           ({ id }) => ({
             content: [{ type: 'text', text: JSON.stringify(writeTools.auftrag_abbrechen(id)) }],
           }),
         );
       }
+      diagnose.toolCount = anzahlRegistrierterWerkzeuge(server);
       return server;
     });
   app.route({
@@ -649,18 +738,12 @@ export function registerMcpHttp(
         istBearbeiter(database, config, userId);
       if (scopes.includes('aktenplan.read') && !getPlan())
         return reply.code(503).send({ error: 'Datenbestand nicht verfügbar.' });
-      const response = await handlerFuer(scopes, userId, darfLernen).fetch(webRequest, {
+      const diagnose = diagnoseFuer(request);
+      diagnose.allowedScopes = erlaubteKanonischeScopes(scopes, darfLernen, config);
+      const response = await handlerFuer(scopes, userId, darfLernen, diagnose).fetch(webRequest, {
         authInfo,
       });
-      for (const [name, value] of response.headers) reply.header(name, value);
-      reply.hijack();
-      reply.raw.writeHead(response.status);
-      if (response.body) {
-        for await (const chunk of response.body) {
-          if (!reply.raw.write(Buffer.from(chunk))) await once(reply.raw, 'drain');
-        }
-      }
-      reply.raw.end();
+      await sendeMcpAntwort(reply, response, diagnose);
       return reply;
     },
   });
@@ -706,9 +789,12 @@ export function registerMcpHttp(
         return reply.code(415).send({ error: 'Nicht unterstützter Content-Type.' });
       const userId = tokenAccounts.get(authInfo.token);
       if (!userId) return reply.code(401).send({ error: 'Benutzerkonto nicht ermittelt.' });
+      const diagnose = diagnoseFuer(request);
+      diagnose.allowedScopes = ['aktenplan.verwalten'];
       const tools = createOrchestrationWriteTools(database, userId);
       const writeHandler = createMcpHandler(() => {
         const server = new McpServer({ name: 'aktenplan-verwaltung', version: '0.1.0' });
+        const meta = sicherheitsMeta('aktenplan.verwalten');
         const annotations = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
         server.registerTool(
           'auftrag_anlegen',
@@ -726,6 +812,7 @@ export function registerMcpHttp(
               freigabe: z.boolean().optional(),
             }),
             annotations,
+            _meta: meta,
           },
           (input) => ({
             content: [{ type: 'text', text: JSON.stringify(tools.auftrag_anlegen(input)) }],
@@ -738,6 +825,7 @@ export function registerMcpHttp(
             description: 'Pausiert einen fälligen Ablage-Auftrag.',
             inputSchema: idSchema,
             annotations,
+            _meta: meta,
           },
           ({ id }) => ({
             content: [{ type: 'text', text: JSON.stringify(tools.auftrag_pausieren(id)) }],
@@ -749,6 +837,7 @@ export function registerMcpHttp(
             description: 'Setzt einen pausierten Ablage-Auftrag fort.',
             inputSchema: idSchema,
             annotations,
+            _meta: meta,
           },
           ({ id }) => ({
             content: [{ type: 'text', text: JSON.stringify(tools.auftrag_fortsetzen(id)) }],
@@ -760,23 +849,17 @@ export function registerMcpHttp(
             description: 'Bricht einen Ablage-Auftrag ab.',
             inputSchema: idSchema,
             annotations,
+            _meta: meta,
           },
           ({ id }) => ({
             content: [{ type: 'text', text: JSON.stringify(tools.auftrag_abbrechen(id)) }],
           }),
         );
+        diagnose.toolCount = anzahlRegistrierterWerkzeuge(server);
         return server;
       });
       const response = await writeHandler.fetch(webRequest, { authInfo });
-      for (const [name, value] of response.headers) reply.header(name, value);
-      reply.hijack();
-      reply.raw.writeHead(response.status);
-      if (response.body) {
-        for await (const chunk of response.body) {
-          if (!reply.raw.write(Buffer.from(chunk))) await once(reply.raw, 'drain');
-        }
-      }
-      reply.raw.end();
+      await sendeMcpAntwort(reply, response, diagnose);
       return reply;
     },
   });
@@ -825,12 +908,15 @@ export function registerMcpHttp(
       if (!istBearbeiter(database, config, userId))
         return reply.code(403).send({ error: 'Keine Berechtigung für das Lernzentrum.' });
       if (!getPlan()) return reply.code(503).send({ error: 'Datenbestand nicht verfügbar.' });
+      const diagnose = diagnoseFuer(request);
+      diagnose.allowedScopes = [LERNZENTRUM_SCOPE];
       const tools = createLearningTools(new LearningService(database, config, getPlan), {
         id: userId,
         art: 'oauth',
       });
       const handler = createMcpHandler(() => {
         const server = new McpServer({ name: 'aktenplan-lernzentrum', version: '0.1.0' });
+        const meta = sicherheitsMeta(LERNZENTRUM_SCOPE);
         const lesend = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
         const schreibend = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
         server.registerTool(
@@ -840,6 +926,7 @@ export function registerMcpHttp(
               'Listet Lernvorschläge stabil mit Gesamtzahl, Filtern und Versionen; offene Konflikte sind auffindbar.',
             inputSchema: lernSchemas.lernvorschlaege_auflisten,
             annotations: lesend,
+            _meta: meta,
           },
           (input) => tools.lernvorschlaege_auflisten(input),
         );
@@ -850,6 +937,7 @@ export function registerMcpHttp(
               'Liefert Begriff, Ziel, Alternativen, Stichwortzuordnungen, Belege, Konfliktgrund und Freigabehindernisse.',
             inputSchema: lernSchemas.lernvorschlag_details,
             annotations: lesend,
+            _meta: meta,
           },
           (input) => tools.lernvorschlag_details(input),
         );
@@ -859,6 +947,7 @@ export function registerMcpHttp(
             description: 'Korrigiert Begriff oder Ziel eines Vorschlags unter erneuter Prüfung.',
             inputSchema: lernSchemas.lernvorschlag_bearbeiten,
             annotations: schreibend,
+            _meta: meta,
           },
           (input) => tools.lernvorschlag_bearbeiten(input),
         );
@@ -869,6 +958,7 @@ export function registerMcpHttp(
               'Lehnt Vorschläge ab, ignoriert sie dauerhaft oder öffnet sie atomar mit Begründung wieder.',
             inputSchema: lernSchemas.lernvorschlaege_entscheiden,
             annotations: schreibend,
+            _meta: meta,
           },
           (input) => tools.lernvorschlaege_entscheiden(input),
         );
@@ -879,6 +969,7 @@ export function registerMcpHttp(
               'Löst einen Zielkonflikt fachlich auf und meldet verbleibende Alternativen und Freigabefähigkeit; ohne Commit.',
             inputSchema: lernSchemas.lernkonflikt_aufloesen,
             annotations: schreibend,
+            _meta: meta,
           },
           (input) => tools.lernkonflikt_aufloesen(input),
         );
@@ -889,6 +980,7 @@ export function registerMcpHttp(
               'Zeigt konkrete Änderungen und Blocker für explizit ausgewählte Vorschläge, ohne zu schreiben.',
             inputSchema: lernSchemas.lernvorschlaege_vorschau,
             annotations: lesend,
+            _meta: meta,
           },
           (input) => tools.lernvorschlaege_vorschau(input),
         );
@@ -899,21 +991,15 @@ export function registerMcpHttp(
               'Veröffentlicht freigabefähige Stichwörter explizit ausgewählter IDs in genau einem Commit über den bestehenden Publisher.',
             inputSchema: lernSchemas.lernvorschlaege_uebernehmen,
             annotations: schreibend,
+            _meta: meta,
           },
           (input) => tools.lernvorschlaege_uebernehmen(input),
         );
+        diagnose.toolCount = anzahlRegistrierterWerkzeuge(server);
         return server;
       });
       const response = await handler.fetch(webRequest, { authInfo });
-      for (const [name, value] of response.headers) reply.header(name, value);
-      reply.hijack();
-      reply.raw.writeHead(response.status);
-      if (response.body) {
-        for await (const chunk of response.body) {
-          if (!reply.raw.write(Buffer.from(chunk))) await once(reply.raw, 'drain');
-        }
-      }
-      reply.raw.end();
+      await sendeMcpAntwort(reply, response, diagnose);
       return reply;
     },
   });

@@ -1,92 +1,113 @@
 import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
-async function werkzeugeAbrufen(
-  request: APIRequestContext,
-  endpoint: string,
-  accessToken: string,
-  id: number,
-): Promise<string> {
-  const headers: Record<string, string> = {
-    authorization: `Bearer ${accessToken}`,
-    accept: 'application/json, text/event-stream',
-  };
-  const initialize = await request.post(endpoint, {
-    headers,
-    data: {
-      jsonrpc: '2.0',
-      id,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-03-26',
-        capabilities: {},
-        clientInfo: { name: 'Synthetischer MCP-Test', version: '1.0.0' },
-      },
-    },
-  });
-  expect(initialize.status(), await initialize.text()).toBe(200);
-  const sessionId = initialize.headers()['mcp-session-id'];
-  if (sessionId) headers['mcp-session-id'] = sessionId;
-  headers['mcp-protocol-version'] = '2025-03-26';
-  const initialized = await request.post(endpoint, {
-    headers,
-    data: { jsonrpc: '2.0', method: 'notifications/initialized' },
-  });
-  expect([200, 202], await initialized.text()).toContain(initialized.status());
-  const listed = await request.post(endpoint, {
-    headers,
-    data: { jsonrpc: '2.0', id: id + 1, method: 'tools/list', params: {} },
-  });
-  expect(listed.status(), await listed.text()).toBe(200);
-  return listed.text();
+interface E2eNetzAntwort {
+  readonly status: number;
+  readonly contentType: string | null;
+  readonly xContentTypeOptions: string | null;
 }
 
-async function werkzeugAufrufen(
+type E2eFetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
+
+async function mitMcpClient<T>(
   request: APIRequestContext,
   endpoint: string,
   accessToken: string,
-  name: string,
-  argumente: Record<string, string>,
-  id: number,
-): Promise<string> {
-  const headers: Record<string, string> = {
-    authorization: `Bearer ${accessToken}`,
-    accept: 'application/json, text/event-stream',
-    'mcp-protocol-version': '2025-03-26',
-  };
-  const initialize = await request.post(endpoint, {
-    headers,
-    data: {
-      jsonrpc: '2.0',
-      id,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-03-26',
-        capabilities: {},
-        clientInfo: { name: 'Synthetischer MCP-Test', version: '1.0.0' },
+  aktion: (
+    client: Client,
+    transport: StreamableHTTPClientTransport,
+    netz: E2eNetzAntwort[],
+  ) => Promise<T>,
+): Promise<{ ergebnis: T; netz: E2eNetzAntwort[]; protokollVersion: string | undefined }> {
+  const netz: E2eNetzAntwort[] = [];
+  const fetchUeberRequest: E2eFetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.href;
+    const headers = new Headers(init?.headers);
+    const method = init?.method ?? 'GET';
+    const rawBody = init?.body;
+    const data =
+      typeof rawBody === 'string'
+        ? rawBody
+        : rawBody instanceof Uint8Array
+          ? Buffer.from(rawBody)
+          : undefined;
+    const antwort = await request.fetch(url, {
+      method,
+      headers: Object.fromEntries(headers.entries()),
+      ...(data !== undefined ? { data } : {}),
+      failOnStatusCode: false,
+      maxRedirects: 0,
+    });
+    const inhalt = await antwort.body();
+    const kopfzeilen = antwort.headers();
+    netz.push({
+      status: antwort.status(),
+      contentType: kopfzeilen['content-type'] ?? null,
+      xContentTypeOptions: kopfzeilen['x-content-type-options'] ?? null,
+    });
+    return new Response(
+      method === 'HEAD' || inhalt.length === 0 ? null : new Blob([new Uint8Array(inhalt)]),
+      {
+        status: antwort.status(),
+        headers: kopfzeilen,
       },
+    );
+  };
+  const transport = new StreamableHTTPClientTransport(
+    new URL(endpoint, 'https://aktenplan.test:8443'),
+    {
+      requestInit: { headers: { authorization: `Bearer ${accessToken}` } },
+      fetch: fetchUeberRequest,
     },
-  });
-  expect(initialize.status(), await initialize.text()).toBe(200);
-  const sessionId = initialize.headers()['mcp-session-id'];
-  if (sessionId) headers['mcp-session-id'] = sessionId;
-  await request.post(endpoint, {
-    headers,
-    data: { jsonrpc: '2.0', method: 'notifications/initialized' },
-  });
-  const called = await request.post(endpoint, {
-    headers,
-    data: {
-      jsonrpc: '2.0',
-      id: id + 1,
-      method: 'tools/call',
-      params: { name, arguments: argumente },
-    },
-  });
-  expect(called.status(), await called.text()).toBe(200);
-  return called.text();
+  );
+  const client = new Client({ name: 'Synthetischer MCP-E2E-Client', version: '1.0.0' });
+  await client.connect(transport);
+  let ergebnis: T;
+  let protokollVersion: string | undefined;
+  try {
+    ergebnis = await aktion(client, transport, netz);
+    protokollVersion = client.getNegotiatedProtocolVersion();
+  } finally {
+    await client.close();
+  }
+  return { ergebnis, netz, protokollVersion };
+}
+
+function pruefeE2eKopfzeilen(netz: readonly E2eNetzAntwort[]): void {
+  expect(netz.length).toBeGreaterThan(0);
+  for (const antwort of netz) {
+    expect(antwort.xContentTypeOptions).toBe('nosniff');
+    if (antwort.status === 200) {
+      expect(antwort.contentType).not.toBeNull();
+      expect(antwort.contentType).toMatch(/^(?:text\/event-stream|application\/json)\b/u);
+    } else if (antwort.status === 202 || antwort.status === 204) {
+      expect(antwort.contentType).toBeNull();
+    }
+  }
+}
+
+function pruefeE2eWerkzeugMetadaten(
+  tools: Array<{ readonly name: string; readonly _meta?: unknown }>,
+  erwarteterScopeFuer: (name: string) => string | undefined,
+): void {
+  expect(tools.length).toBeGreaterThan(0);
+  for (const tool of tools) {
+    const scope = erwarteterScopeFuer(tool.name);
+    expect(scope, tool.name).toBeDefined();
+    expect(
+      (tool._meta as { securitySchemes?: unknown } | undefined)?.securitySchemes,
+      tool.name,
+    ).toEqual([{ type: 'oauth2', scopes: [scope] }]);
+  }
+}
+
+function toolText(ergebnis: Awaited<ReturnType<Client['callTool']>>): string {
+  const inhalt = ergebnis.content[0];
+  expect(inhalt?.type).toBe('text');
+  return inhalt?.type === 'text' ? inhalt.text : '';
 }
 
 test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktionieren gemeinsam', async ({
@@ -563,27 +584,26 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   };
   expect(refreshed.refresh_token).toBeTruthy();
   expect(refreshed.refresh_token).not.toBe(token.refresh_token);
-  const leseWerkzeuge = await werkzeugeAbrufen(request, '/mcp', refreshed.access_token, 1);
-  expect(leseWerkzeuge).toContain('search_aktenplan');
-  const werkzeugAntwort = await werkzeugAufrufen(
-    request,
-    '/mcp',
-    refreshed.access_token,
-    'search_aktenplan',
-    { query: 'A11' },
-    70,
-  );
-  const toolEvent = werkzeugAntwort
-    .split('\n')
-    .find((line) => line.startsWith('data: '))
-    ?.slice('data: '.length);
-  const toolResult: {
-    result?: { isError?: boolean; content?: Array<{ text?: string }> };
-  } = JSON.parse(toolEvent ?? '{}') as {
-    result?: { isError?: boolean; content?: Array<{ text?: string }> };
-  };
-  expect(toolResult.result?.isError).not.toBe(true);
-  expect(JSON.stringify(toolResult.result?.content)).toContain('A11');
+  const leseLauf = await mitMcpClient(request, '/mcp', refreshed.access_token, async (client) => {
+    const tools = await client.listTools();
+    const call = await client.callTool({
+      name: 'search_aktenplan',
+      arguments: { query: 'A11' },
+    });
+    return { tools, call };
+  });
+  expect(leseLauf.protokollVersion).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+  pruefeE2eKopfzeilen(leseLauf.netz);
+  const leseNamen = leseLauf.ergebnis.tools.tools.map((tool) => tool.name);
+  expect(leseNamen).toContain('search_aktenplan');
+  expect(leseNamen).toContain('liste_auftraege');
+  expect(leseNamen).not.toContain('lernvorschlaege_auflisten');
+  expect(leseNamen).not.toContain('auftrag_anlegen');
+  pruefeE2eWerkzeugMetadaten(leseLauf.ergebnis.tools.tools, () => 'aktenplan.read');
+  expect(leseLauf.ergebnis.call.isError).not.toBe(true);
+  const suchtext = toolText(leseLauf.ergebnis.call);
+  const suche = JSON.parse(suchtext) as { treffer?: Array<{ aktenzeichen?: string }> };
+  expect(suche.treffer?.some((treffer) => treffer.aktenzeichen === 'A11')).toBe(true);
 
   const weitereTokens: Record<string, string> = { read: refreshed.access_token };
   for (const [name, scope, resource] of [
@@ -638,11 +658,60 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     expect(weitererTokenResponse.status(), await weitererTokenResponse.text()).toBe(200);
     const weitererToken = (await weitererTokenResponse.json()) as { access_token: string };
     weitereTokens[name] = weitererToken.access_token;
-    const tools = await werkzeugeAbrufen(request, '/mcp', weitererToken.access_token, 10);
-    expect(tools).toContain(
-      name === 'verwaltung' ? 'auftrag_anlegen' : 'lernvorschlaege_auflisten',
+    const weitererLauf = await mitMcpClient(
+      request,
+      '/mcp',
+      weitererToken.access_token,
+      async (client) => {
+        const tools = await client.listTools();
+        const call =
+          name === 'kombiniert'
+            ? await client.callTool({ name: 'get_aktenplan_info', arguments: {} })
+            : name === 'lernzentrum'
+              ? await client.callTool({ name: 'lernvorschlaege_auflisten', arguments: {} })
+              : undefined;
+        return { tools, call };
+      },
     );
-    if (name === 'kombiniert') expect(tools).toContain('search_aktenplan');
+    pruefeE2eKopfzeilen(weitererLauf.netz);
+    const namen = weitererLauf.ergebnis.tools.tools.map((tool) => tool.name);
+    if (name === 'verwaltung') {
+      expect(namen).toContain('auftrag_anlegen');
+      expect(namen).not.toContain('search_aktenplan');
+      pruefeE2eWerkzeugMetadaten(weitererLauf.ergebnis.tools.tools, () => 'aktenplan.verwalten');
+    } else if (name === 'lernzentrum') {
+      expect(namen).toContain('lernvorschlaege_auflisten');
+      expect(namen).not.toContain('search_aktenplan');
+      pruefeE2eWerkzeugMetadaten(weitererLauf.ergebnis.tools.tools, () => 'aktenplan.lernzentrum');
+      expect(weitererLauf.ergebnis.call?.isError).not.toBe(true);
+      const liste = JSON.parse(toolText(weitererLauf.ergebnis.call!)) as { ok?: boolean };
+      expect(liste.ok).toBe(true);
+    } else if (name === 'kombiniert') {
+      expect(namen).toEqual(
+        expect.arrayContaining([
+          'search_aktenplan',
+          'auftrag_anlegen',
+          'lernvorschlaege_auflisten',
+        ]),
+      );
+      pruefeE2eWerkzeugMetadaten(weitererLauf.ergebnis.tools.tools, (toolName) =>
+        toolName.startsWith('lern')
+          ? 'aktenplan.lernzentrum'
+          : [
+                'auftrag_anlegen',
+                'auftrag_pausieren',
+                'auftrag_fortsetzen',
+                'auftrag_abbrechen',
+              ].includes(toolName)
+            ? 'aktenplan.verwalten'
+            : 'aktenplan.read',
+      );
+      expect(weitererLauf.ergebnis.call?.isError).not.toBe(true);
+      const info = JSON.parse(toolText(weitererLauf.ergebnis.call!)) as {
+        anzahlAktenzeichen?: number;
+      };
+      expect(info.anzahlAktenzeichen).toBeGreaterThan(0);
+    }
   }
 
   const endpunkte = ['/mcp', '/mcp/verwaltung', '/mcp/lernzentrum'];
@@ -662,9 +731,14 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
         },
         data: { jsonrpc: '2.0', id: 30 + index, method: 'tools/list', params: {} },
       });
-      expect(antwort.status(), `${name} → ${endpoint}: ${await antwort.text()}`).toBe(
-        erwarteteStatus[name]?.[index],
-      );
+      const status = erwarteteStatus[name]?.[index];
+      expect(antwort.status(), `${name} → ${endpoint}: ${await antwort.text()}`).toBe(status);
+      if (status === 200) {
+        expect(antwort.headers()['content-type']).toMatch(
+          /^(?:text\/event-stream|application\/json)\b/u,
+        );
+        expect(antwort.headers()['x-content-type-options']).toBe('nosniff');
+      }
     }
   }
 

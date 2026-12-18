@@ -18,7 +18,7 @@ Die Pfade `/mcp/verwaltung` und `/mcp/lernzentrum` bleiben befristete Übergangs
 
 Ein Fastify-`onRequest`-Hook beantwortet Anfragen an bekannte MCP-Pfade ohne Authorization-Header mit einer 401-Challenge vor dem Body-Parser. Requests mit Token durchlaufen weiterhin den strikten JSON-Parser. Der globale Parser und der rohe GitHub-Webhook-Body bleiben unverändert.
 
-MCP-HTTP-Diagnosen protokollieren nur serverseitige Request-ID, Methode, Pfad ohne Query, begrenzte Werte für Content-Type, Accept und MCP-Protokollversion, Status, Fehlercode und Phase. Autorisierungsdaten, Cookies, Querywerte und Bodies werden ausgeschlossen. CIMD bleibt gemäß ADR 0002 deaktiviert. RFC 9207 wird nur beworben, wenn Integrationstests `iss` in erfolgreichen und fehlerhaften Autorisierungsantworten belegen.
+MCP-HTTP-Diagnosen protokollieren nur serverseitige Request-ID, Methode, Pfad ohne Query, begrenzte Werte für Content-Type, Accept und MCP-Protokollversion, Status, Fehlercode und Phase. Autorisierungsdaten, Cookies, Querywerte und Bodies werden ausgeschlossen. Issue #30 ergänzt gemäß ADR 0021 allowlist-basierte JSON-RPC-Methoden, ausgehandelten Protokollstand, wirksame Fachbereiche, Werkzeuganzahl, Antwort-Content-Type sowie strukturelles JSON-RPC-Ergebnis und Fehlercode. CIMD bleibt gemäß ADR 0002 deaktiviert. RFC 9207 wird nur beworben, wenn Integrationstests `iss` in erfolgreichen und fehlerhaften Autorisierungsantworten belegen.
 
 ## Änderung vom 18.12.2026 (Issue #29, Scope-Korrektur)
 
