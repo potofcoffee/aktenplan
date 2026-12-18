@@ -5,30 +5,6 @@ command_name="${1:-help}"
 shift || true
 compose=(docker compose --env-file .env -f compose.yaml)
 need_env() { if [[ ! -f .env ]]; then cp .env.example .env; echo ".env wurde angelegt. Bitte Schlüssel und APP_SECRET konfigurieren." >&2; exit 1; fi; }
-normalize_ssh_target() {
-  python3 - "$1" <<'PYTARGET'
-import re
-import sys
-
-target = sys.argv[1]
-if target.count('@') != 1:
-    raise SystemExit(2)
-user, hostname = target.split('@', 1)
-if not re.fullmatch(r'[A-Za-z0-9._-]+', user):
-    raise SystemExit(2)
-try:
-    hostname = hostname.encode('idna').decode('ascii')
-except UnicodeError:
-    raise SystemExit(2) from None
-labels = hostname.rstrip('.').split('.')
-if not hostname or len(hostname) > 254 or any(
-    not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', label)
-    for label in labels
-):
-    raise SystemExit(2)
-print(f'{user}@{hostname}')
-PYTARGET
-}
 case "$command_name" in
   help|-h|--help)
     cat <<'HELP'
@@ -146,7 +122,8 @@ PYVERIFY
   prod)
     subcommand="${1:-help}"; shift || true
     if [[ "$subcommand" == "inspect" ]]; then
-      target="$(normalize_ssh_target "${1:-}")" || { echo "Ungültiges SSH-Ziel." >&2; exit 2; }
+      target="${1:-}"
+      [[ "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || { echo "Ungültiges SSH-Ziel." >&2; exit 2; }
       ssh -- "$target" 'bash -s' <<'REMOTE_INSPECT'
         set -eu
         printf "Host: "; hostname
@@ -176,7 +153,8 @@ REMOTE_INSPECT
       exit
     fi
     if [[ "$subcommand" == "git-install" ]]; then
-      target="$(normalize_ssh_target "${1:-}")" || { echo "Ungültiges SSH-Ziel." >&2; exit 2; }
+      target="${1:-}"
+      [[ "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || { echo "Ungültiges SSH-Ziel." >&2; exit 2; }
       git diff --quiet && git diff --cached --quiet || { echo "Es gibt nicht committete Quelländerungen; Git-Deploy abgebrochen." >&2; exit 1; }
       [[ "$(git branch --show-current)" == "main" ]] || { echo "Git-Deploy ist nur vom Branch main erlaubt." >&2; exit 1; }
       git fetch origin main
@@ -185,8 +163,8 @@ REMOTE_INSPECT
       exit
     fi
     if [[ "$subcommand" == "update" && $# -gt 0 ]]; then
-      [[ $# -eq 1 ]] || { echo "Benutzung: ./aktenplan prod update [SSH-Ziel]" >&2; exit 2; }
-      target="$(normalize_ssh_target "$1")" || { echo "Ungültiges SSH-Ziel." >&2; exit 2; }
+      target="$1"
+      [[ $# -eq 1 && "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || { echo "Benutzung: ./aktenplan prod update [SSH-Ziel]" >&2; exit 2; }
       ssh -- "$target" 'bash -s' <<'REMOTE_UPDATE'
         set -eu
         workdir="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' private-aktenplan-web-1)"
@@ -197,8 +175,8 @@ REMOTE_UPDATE
       exit
     fi
     if [[ "$subcommand" == "backup" && $# -gt 0 ]]; then
-      [[ $# -eq 1 ]] || { echo "Benutzung: ./aktenplan prod backup [SSH-Ziel]" >&2; exit 2; }
-      target="$(normalize_ssh_target "$1")" || { echo "Ungültiges SSH-Ziel." >&2; exit 2; }
+      target="$1"
+      [[ $# -eq 1 && "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || { echo "Benutzung: ./aktenplan prod backup [SSH-Ziel]" >&2; exit 2; }
       ssh -- "$target" 'bash -s' <<'REMOTE_BACKUP'
         set -eu
         workdir="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' private-aktenplan-web-1)"
