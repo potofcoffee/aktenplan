@@ -17,7 +17,7 @@ RUN npm ci --omit=dev --dangerously-allow-all-scripts && npm cache clean --force
 
 FROM base AS runtime
 ENV NODE_ENV=production
-RUN apt-get update && apt-get install -y --no-install-recommends age dumb-init git openssh-client ca-certificates && rm -rf /var/lib/apt/lists/* && groupadd --system aktenplan && useradd --system --gid aktenplan --home-dir /app aktenplan && mkdir -p /var/lib/aktenplan && chown aktenplan:aktenplan /var/lib/aktenplan
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends age dumb-init git openssh-client ca-certificates && rm -rf /var/lib/apt/lists/* /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx && groupadd --system aktenplan && useradd --system --gid aktenplan --home-dir /app aktenplan && mkdir -p /var/lib/aktenplan && chown aktenplan:aktenplan /var/lib/aktenplan
 COPY --from=production-dependencies --chown=aktenplan:aktenplan /app/node_modules ./node_modules
 COPY --from=build --chown=aktenplan:aktenplan /app/dist ./dist
 COPY --from=build --chown=aktenplan:aktenplan /app/public ./public
