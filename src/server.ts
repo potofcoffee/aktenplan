@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
@@ -62,6 +63,39 @@ const database = await openDatabase(config.DATA_DIR);
 const recoveredSyncJobs = recoverInterruptedSyncJobs(database);
 const repository = new DataRepository(config);
 const oauthProvider = await createOAuthProvider(database, config);
+oauthProvider.on('registration_create.error', (context, error) => {
+  const issuer = config.APP_URL.replace(/\/$/u, '');
+  const url = new URL(context.url, issuer);
+  const rawCode = 'error' in error ? error.error : undefined;
+  const incomingRequestId = context.req.headers['x-request-id'];
+  const requestId =
+    typeof incomingRequestId === 'string' && /^[A-Za-z0-9._-]{1,128}$/u.test(incomingRequestId)
+      ? incomingRequestId
+      : randomUUID();
+  context.set('x-request-id', requestId);
+  const errorCode =
+    typeof rawCode === 'string' && /^[a-z0-9_]{1,48}$/u.test(rawCode)
+      ? rawCode
+      : 'registration_rejected';
+  const header = (value: string | string[] | undefined): string | undefined => {
+    const selected = Array.isArray(value) ? value.join(', ') : value;
+    return selected?.replace(/[\u0000-\u001f\u007f]/gu, '').slice(0, 160);
+  };
+  app.log.warn(
+    {
+      requestId,
+      method: context.req.method,
+      pathname: url.pathname,
+      contentType: header(context.req.headers['content-type']),
+      accept: header(context.req.headers.accept),
+      status:
+        'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 400,
+      errorCode,
+      phase: 'dynamic_client_registration',
+    },
+    'OAuth-Clientregistrierung abgelehnt',
+  );
+});
 const oauthMiddleware = oauthProvider.callback();
 app.use('/oauth', (request, response, next) => {
   const issuer = config.APP_URL.replace(/\/$/u, '');
@@ -73,7 +107,26 @@ app.use('/oauth', (request, response, next) => {
       oauthUrl.searchParams.get('scope'),
     );
     if (fehler) {
+      const requestId = randomUUID();
+      const boundedHeader = (value: string | string[] | undefined): string | undefined => {
+        const selected = Array.isArray(value) ? value.join(', ') : value;
+        return selected?.replace(/[\u0000-\u001f\u007f]/gu, '').slice(0, 160);
+      };
+      app.log.warn(
+        {
+          requestId,
+          method: request.method,
+          pathname: oauthUrl.pathname,
+          contentType: boundedHeader(request.headers['content-type']),
+          accept: boundedHeader(request.headers.accept),
+          status: 400,
+          errorCode: fehler,
+          phase: 'authorization_precheck',
+        },
+        'OAuth-Autorisierungsanfrage abgelehnt',
+      );
       response.statusCode = 400;
+      response.setHeader('x-request-id', requestId);
       response.setHeader('content-type', 'application/json; charset=utf-8');
       response.end(JSON.stringify({ error: fehler }));
       return;

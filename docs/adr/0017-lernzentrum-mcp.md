@@ -1,6 +1,6 @@
 # ADR 0017: Bearbeitung des Lernzentrums über MCP
 
-- Status: angenommen
+- Status: durch ADR 0018 abgelöst; Übergangspfad bleibt befristet unterstützt
 - Datum: 2026-12-18
 - Bezug: GitHub-Issue #26, ADR 0007, ADR 0008
 
@@ -42,3 +42,7 @@ Die Fachscopes werden zusätzlich zur RFC-8707-Ressourcenkonfiguration in der `o
 Die lokale Freigabetabelle `oauth_grant_resources` speichert die erteilten Scopes getrennt pro Ressource. Beim Upgrade werden bestehende Einträge nur migriert, wenn jede Ressource und jeder gespeicherte Scope eindeutig zusammenpassen; inkonsistente Altfreigaben erhalten keine neue Ressourcenzuordnung und scheitern geschlossen. Dadurch kann die Aggregation der bisherigen Übersichtsspalten `scopes` und `resource` keine Cross-Resource-Autorisierung mehr begründen.
 
 Die kanonischen Lernzentrum-Metadaten liegen unter `/.well-known/oauth-protected-resource/mcp/lernzentrum`; der bisherige hyphenisierte Pfad bleibt als identisches Kompatibilitätsalias bestehen. Der Verwaltungsendpunkt teilt die Ressource `${APP_URL}/mcp` mit dem Leseendpunkt und bewirbt keine vom Authorization Server nicht unterstützte Audience. Bei fehlendem Bearer-Header gibt die Challenge die passende Resource-Metadata-URL und den benötigten Scope ohne `invalid_token`-Fehlerangaben zurück; vorgelegte ungültige Tokens bleiben `401 invalid_token`, gültige Tokens ohne ausreichenden Scope `403 insufficient_scope`.
+
+## Ablösung durch ADR 0018
+
+Issue #28 ersetzt die getrennte Lernzentrum-Ressource für neue Freigaben durch die gemeinsame Ressource `${APP_URL}/mcp`. Die alte Audience und Route bleiben ausschließlich für bestehende Freigaben und Clients erhalten. Sie werden bei keiner Migration in Berechtigungen für die kanonische Ressource umgewandelt.

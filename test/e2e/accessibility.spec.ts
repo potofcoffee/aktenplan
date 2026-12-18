@@ -61,6 +61,7 @@ test('MCP-OAuth-Discovery und geschützter Streamable-HTTP-Endpunkt sind verfüg
   expect(metadata['token_endpoint']).toEqual(expect.stringContaining('/oauth/token'));
   expect(metadata['registration_endpoint']).toEqual(expect.stringContaining('/oauth/register'));
   expect(metadata['code_challenge_methods_supported']).toContain('S256');
+  expect(metadata['authorization_response_iss_parameter_supported']).toBe(true);
   expect(metadata['client_id_metadata_document_supported']).toBe(false);
 
   const registration = await request.post('/oauth/register', {

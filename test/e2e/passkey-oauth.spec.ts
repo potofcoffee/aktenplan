@@ -364,8 +364,8 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     params: {
       client_id: client.client_id,
       response_type: 'code',
-      scope: 'aktenplan.lernzentrum',
-      resource: 'https://aktenplan.test:8443/mcp',
+      scope: 'aktenplan.read',
+      resource: 'https://aktenplan.test:8443/mcp/lernzentrum',
     },
   });
   expect(falscheResource.status()).toBe(400);
@@ -444,6 +444,7 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   }
   const callback = new URL(callbackLocation, redirectUri);
   await expect(page).toHaveURL(callback.href);
+  expect(callback.searchParams.get('iss')).toBe('https://aktenplan.test:8443');
   const code = callback.searchParams.get('code');
   expect(code).toBeTruthy();
 
@@ -463,8 +464,13 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
 
   const weitereTokens: Record<string, string> = { read: token.access_token };
   for (const [name, scope, resource] of [
+    [
+      'kombiniert',
+      'aktenplan.read aktenplan.verwalten aktenplan.lernzentrum',
+      'https://aktenplan.test:8443/mcp',
+    ],
     ['verwaltung', 'aktenplan.verwalten', 'https://aktenplan.test:8443/mcp'],
-    ['lernzentrum', 'aktenplan.lernzentrum', 'https://aktenplan.test:8443/mcp/lernzentrum'],
+    ['lernzentrum', 'aktenplan.lernzentrum', 'https://aktenplan.test:8443/mcp'],
   ]) {
     const verifierOhneOpenId = randomBytes(32).toString('base64url');
     const challengeOhneOpenId = createHash('sha256').update(verifierOhneOpenId).digest('base64url');
@@ -479,14 +485,20 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     weitererAuthorize.searchParams.set('code_challenge_method', 'S256');
     callbackLocation = '';
     await page.goto(weitererAuthorize.href);
-    await expect(page.getByRole('heading', { name: 'Zugriff freigeben' })).toBeVisible();
-    const weitereConsentAntwortPromise = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' && response.url().includes('/passkey-interaction/'),
-    );
-    await page.getByRole('button', { name: 'Freigeben' }).click();
-    const weitereConsentAntwort = await weitereConsentAntwortPromise;
-    expect(weitereConsentAntwort.status()).toBe(303);
+    if (!new URL(page.url()).searchParams.has('code')) {
+      await expect(
+        page.getByRole('heading', { name: 'Zugriff freigeben' }),
+        `${name}: ${page.url()} ${await page.locator('body').innerText()}`,
+      ).toBeVisible();
+      const weitereConsentAntwortPromise = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          response.url().includes('/passkey-interaction/'),
+      );
+      await page.getByRole('button', { name: 'Freigeben' }).click();
+      const weitereConsentAntwort = await weitereConsentAntwortPromise;
+      expect(weitereConsentAntwort.status()).toBe(303);
+    }
     await expect.poll(() => page.url()).toContain('code=');
     callbackLocation = page.url();
     const weitererCode = new URL(callbackLocation, redirectUri).searchParams.get('code');
@@ -503,18 +515,19 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     expect(weitererTokenResponse.status(), await weitererTokenResponse.text()).toBe(200);
     const weitererToken = (await weitererTokenResponse.json()) as { access_token: string };
     weitereTokens[name] = weitererToken.access_token;
-    const endpoint = name === 'verwaltung' ? '/mcp/verwaltung' : '/mcp/lernzentrum';
-    const tools = await werkzeugeAbrufen(request, endpoint, weitererToken.access_token, 10);
+    const tools = await werkzeugeAbrufen(request, '/mcp', weitererToken.access_token, 10);
     expect(tools).toContain(
       name === 'verwaltung' ? 'auftrag_anlegen' : 'lernvorschlaege_auflisten',
     );
+    if (name === 'kombiniert') expect(tools).toContain('search_aktenplan');
   }
 
   const endpunkte = ['/mcp', '/mcp/verwaltung', '/mcp/lernzentrum'];
   const erwarteteStatus: Record<string, number[]> = {
     read: [200, 403, 401],
-    verwaltung: [403, 200, 401],
-    lernzentrum: [401, 401, 200],
+    verwaltung: [200, 200, 401],
+    lernzentrum: [200, 403, 401],
+    kombiniert: [200, 200, 401],
   };
   for (const [name, accessToken] of Object.entries(weitereTokens)) {
     for (const [index, endpoint] of endpunkte.entries()) {
@@ -531,6 +544,35 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
       );
     }
   }
+
+  const deniedRegistration = await request.post('/oauth/register', {
+    data: {
+      client_name: 'Synthetischer E2E-Ablehnungstest',
+      redirect_uris: [redirectUri],
+      grant_types: ['authorization_code'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+      scope: 'aktenplan.read',
+    },
+  });
+  expect(deniedRegistration.status(), await deniedRegistration.text()).toBe(201);
+  const deniedClient = (await deniedRegistration.json()) as { client_id: string };
+  const deniedVerifier = randomBytes(32).toString('base64url');
+  const deniedChallenge = createHash('sha256').update(deniedVerifier).digest('base64url');
+  const deniedAuthorize = new URL('/oauth/authorize', 'https://aktenplan.test:8443');
+  deniedAuthorize.searchParams.set('client_id', deniedClient.client_id);
+  deniedAuthorize.searchParams.set('response_type', 'code');
+  deniedAuthorize.searchParams.set('redirect_uri', redirectUri);
+  deniedAuthorize.searchParams.set('scope', 'aktenplan.read');
+  deniedAuthorize.searchParams.set('resource', 'https://aktenplan.test:8443/mcp');
+  deniedAuthorize.searchParams.set('state', 'zustand-abgelehnt');
+  deniedAuthorize.searchParams.set('code_challenge', deniedChallenge);
+  deniedAuthorize.searchParams.set('code_challenge_method', 'S256');
+  await page.goto(deniedAuthorize.href);
+  await expect(page.getByRole('heading', { name: 'Zugriff freigeben' })).toBeVisible();
+  await page.getByRole('button', { name: 'Ablehnen' }).click();
+  await expect(page).toHaveURL(/error=access_denied/u);
+  expect(new URL(page.url()).searchParams.get('iss')).toBe('https://aktenplan.test:8443');
 
   const ohneToken = await request.post('/mcp/lernzentrum');
   expect(ohneToken.status()).toBe(401);

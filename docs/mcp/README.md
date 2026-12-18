@@ -2,26 +2,28 @@
 
 ## Endpunkte
 
-Der MCP-Server nutzt das offizielle TypeScript-SDK und Streamable HTTP. Es gibt drei voneinander getrennte Endpunkte:
+Der MCP-Server nutzt das offizielle TypeScript-SDK und Streamable HTTP. Die gemeinsame Connector-URL für alle Fachbereiche ist `${APP_URL}/mcp`:
 
-| Endpunkt                          | RFC-8707-Ressource           | Scope                   | Zweck                                                                              |
-| --------------------------------- | ---------------------------- | ----------------------- | ---------------------------------------------------------------------------------- |
-| `POST ${APP_URL}/mcp`             | `${APP_URL}/mcp`             | `aktenplan.read`        | Lesende Fachwerkzeuge und – bei aktiver Ablage – Auftragslese                      |
-| `POST ${APP_URL}/mcp/verwaltung`  | `${APP_URL}/mcp`             | `aktenplan.verwalten`   | Schreibende Ablageverwaltung (nur mit `ABLAGE_ENABLED` und `ABLAGE_MCP_SCHREIBEN`) |
-| `POST ${APP_URL}/mcp/lernzentrum` | `${APP_URL}/mcp/lernzentrum` | `aktenplan.lernzentrum` | Lernvorschläge prüfen, Zielkonflikte auflösen, gesammelt veröffentlichen           |
+| Endpunkt                          | RFC-8707-Ressource           | Scope                   | Zweck                                                                  |
+| --------------------------------- | ---------------------------- | ----------------------- | ---------------------------------------------------------------------- |
+| `POST ${APP_URL}/mcp`             | `${APP_URL}/mcp`             | `aktenplan.read`        | Aktenplan- und Auftragslese-Werkzeuge                                  |
+| `POST ${APP_URL}/mcp`             | `${APP_URL}/mcp`             | `aktenplan.verwalten`   | Ablageverwaltung (nur mit `ABLAGE_ENABLED` und `ABLAGE_MCP_SCHREIBEN`) |
+| `POST ${APP_URL}/mcp`             | `${APP_URL}/mcp`             | `aktenplan.lernzentrum` | Lernzentrum bearbeiten (mit Bearbeiter- oder Adminrolle)               |
+| `POST ${APP_URL}/mcp/verwaltung`  | `${APP_URL}/mcp`             | `aktenplan.verwalten`   | Übergangsadapter für bestehende Clients                                |
+| `POST ${APP_URL}/mcp/lernzentrum` | `${APP_URL}/mcp/lernzentrum` | `aktenplan.lernzentrum` | Übergangsadapter für bestehende Lernzentrum-Freigaben                  |
 
-**Connector-URL für das Lernzentrum: `${APP_URL}/mcp/lernzentrum`.** Die kanonische Protected-Resource-Metadata-URL ist `/.well-known/oauth-protected-resource/mcp/lernzentrum`; der bisherige Pfad `/.well-known/oauth-protected-resource/mcp-lernzentrum` bleibt als Kompatibilitätsalias verfügbar. Beide liefern dieselbe Ressource `${APP_URL}/mcp/lernzentrum`. Allgemeine OAuth-Metadaten liegen unter `/.well-known/oauth-authorization-server`, die gemeinsamen Metadaten der Lese- und Verwaltungsendpunkte unter `/.well-known/oauth-protected-resource/mcp`. Authorization-, Token- und Dynamic-Client-Registration-Endpunkte liegen unter `/oauth/authorize`, `/oauth/token` und `/oauth/register`.
+`/.well-known/oauth-protected-resource/mcp` veröffentlicht die kanonische Ressource und alle drei möglichen Fachscopes. Die alten Metadatenpfade für Lernzentrum und Verwaltung bleiben für bereits installierte Clients verfügbar. OAuth-Metadaten liegen unter `/.well-known/oauth-authorization-server`; Authorization-, Token- und Dynamic-Client-Registration-Endpunkte liegen unter `/oauth/authorize`, `/oauth/token` und `/oauth/register`.
 
-OAuth verwendet Authorization Code mit PKCE (`S256`). Der Authorization Server nimmt bei RFC-7591 Dynamic Client Registration alle drei bekannten Fachscopes als Client-Metadaten an und weist unbekannte Scopes zurück. Registrierung erteilt keine Berechtigung. Bei jeder Autorisierung müssen Scope und RFC-8707-Ressource zusammenpassen; Mehrfachressourcen und Scope-Kreuzungen werden abgelehnt. Die lokal gespeicherte Freigabe hält Scopes pro Ressource getrennt. Der Scope `aktenplan.lernzentrum` ist **eigenständig** und wird nur für die Ressource `${APP_URL}/mcp/lernzentrum` erteilt. Ein Token mit `aktenplan.read` oder `aktenplan.verwalten` gewährt keinen Zugriff auf das Lernzentrum; umgekehrt gewährt `aktenplan.lernzentrum` keinen Zugriff auf die anderen Endpunkte. Die Ablage-Orchestrierung muss für den Lernzentrum-Endpunkt nicht aktiviert sein.
+OAuth verwendet Authorization Code mit PKCE (`S256`). Der Authorization Server nimmt bei RFC-7591 Dynamic Client Registration alle drei bekannten Fachscopes als Client-Metadaten an und weist unbekannte Scopes zurück. Registrierung erteilt keine Berechtigung. Für `/mcp` dürfen beliebige explizite Kombinationen aus `aktenplan.read`, `aktenplan.verwalten` und `aktenplan.lernzentrum` angefordert werden; keine Berechtigung wird aus einer anderen abgeleitet. Mehrfachressourcen, unbekannte Scopes und Scope-Ressourcen-Kreuzungen werden abgelehnt. Die lokal gespeicherte Freigabe hält Scopes pro Ressource getrennt. Alte Lernzentrum-Freigaben mit Audience `${APP_URL}/mcp/lernzentrum` bleiben auf den Übergangsadapter begrenzt und erhalten dadurch keine Rechte auf `/mcp`.
 
 Tokens werden bei **jedem** Aufruf gegen Gültigkeit, Ablauf, Audience, Ressource, aktive Freigabe und Benutzerstatus geprüft. Zusätzlich wird dieselbe Admin-/Bearbeiterberechtigung wie in der Weboberfläche (`CLASSIFIER_LEARNING_EDITORS` oder Adminrolle) erneut geprüft. Widerrufene Benutzer und Freigaben, falsche Audience, fehlende Rolle und deaktiviertes Lernen (`CLASSIFIER_LEARNING_ENABLED=false`) scheitern sicher. Es gibt keinen anonymen MCP-Zugriff.
 
 ## OAuth-Einrichtung
 
-1. Den MCP-Client auf die Connector-URL `${APP_URL}/mcp/lernzentrum` konfigurieren; er entdeckt Authorization Server und Protected Resource automatisch. Der Client registriert `aktenplan.lernzentrum` über Dynamic Client Registration; `openid` muss im registrierten Client-Scope nicht angegeben werden. Client ID Metadata Documents sind deaktiviert.
-2. Beim ersten Zugriff meldet sich die Person mit einem registrierten Passkey an. Der Consent-Dialog nennt die konkrete Berechtigung ausdrücklich (`aktenplan.lernzentrum`) und beschreibt sie als Bearbeitung des Lernzentrums.
+1. Den MCP-Client auf `${APP_URL}/mcp` konfigurieren; er entdeckt Authorization Server und Protected Resource automatisch. Der Client registriert die benötigten Fachscopes über Dynamic Client Registration; `openid` muss im registrierten Client-Scope nicht angegeben werden. Client ID Metadata Documents bleiben gemäß ADR 0002 deaktiviert.
+2. Beim ersten Zugriff meldet sich die Person mit einem registrierten Passkey an. Der Consent-Dialog nennt jede angeforderte Fachberechtigung ausdrücklich und erklärt ihre Wirkung.
 3. Die Freigabe wird persistent in der Betriebsdatenbank gespeichert. Sie lässt sich unter `/konto` einzeln widerrufen; Administration kann mit `./aktenplan users --revoke USER-ID` alle Freigaben und Sitzungen eines Kontos sperren.
-4. Für einen vollständigen Ablauf wird genau diese Freigabe benötigt. Getrennte Autorisierungsanfragen sind erforderlich, wenn zusätzlich die Lese- oder Ablagewerkzeuge genutzt werden sollen.
+4. Der Client kann alle gewünschten Scopes in einer Autorisierungsanfrage für `${APP_URL}/mcp` kombinieren. Werkzeuggruppen erscheinen nur für ausdrücklich freigegebene Scopes; das Lernzentrum erfordert zusätzlich die Bearbeiter- oder Adminrolle.
 
 ## Werkzeuge des Lernzentrums
 
@@ -67,7 +69,7 @@ Parallele Änderungen in der UI, ein neuer Konflikt oder ein Snapshotwechsel än
 
 ## Weitere Werkzeuge und Verifikation
 
-Die sieben lesenden Basiswerkzeuge (`search_aktenplan`, `get_aktenzeichen`, `list_children`, `get_ancestors`, `search_stichwortverzeichnis`, `suggest_aktenzeichen`, `get_aktenplan_info`) bleiben unter `/mcp` mit `aktenplan.read` unverändert. Bei aktivierter Ablage-Orchestrierung kommen dort `liste_auftraege`, `auftrag_details` und `auftrag_protokoll` hinzu. Der zweite Endpunkt `/mcp/verwaltung` bietet mit `aktenplan.verwalten` die Werkzeuge `auftrag_anlegen`, `auftrag_pausieren`, `auftrag_fortsetzen` und `auftrag_abbrechen`; der Trockenlauf ist voreingestellt, Freigaben setzen Administratorrecht voraus. Die Identität stammt immer aus dem OAuth-Token, nie aus Werkzeugparametern.
+Die sieben lesenden Basiswerkzeuge (`search_aktenplan`, `get_aktenzeichen`, `list_children`, `get_ancestors`, `search_stichwortverzeichnis`, `suggest_aktenzeichen`, `get_aktenplan_info`) erscheinen mit `aktenplan.read`. Bei aktivierter Ablage-Orchestrierung kommen dann `liste_auftraege`, `auftrag_details` und `auftrag_protokoll` hinzu. `aktenplan.verwalten` blendet `auftrag_anlegen`, `auftrag_pausieren`, `auftrag_fortsetzen` und `auftrag_abbrechen` ein; Trockenlauf ist voreingestellt, Freigaben setzen Administratorrecht voraus. `aktenplan.lernzentrum` blendet die sieben Lernzentrum-Werkzeuge ein, wenn zusätzlich die Bearbeiter- oder Adminrolle vorliegt. Die Identität stammt immer aus dem OAuth-Token, nie aus Werkzeugparametern. Die alten Pfade `/mcp/verwaltung` und `/mcp/lernzentrum` bleiben zeitlich begrenzte Adapter mit ihrer bisherigen Audience- und Scope-Prüfung.
 
 `./aktenplan check` prüft Format, Lint, Typen, alle Tests und den Build. Die Integrationstests unter `test/mcp/learning-http.test.ts` rufen den Lernzentrum-Endpunkt mit echten JSON-RPC-/MCP-Nachrichten auf und decken vollständigen Ablauf, Scope-, Rollen-, Widerruf-, Audience-, Deaktivierungs- und Datenschutzfälle ab. `./aktenplan e2e` prüft DCR-Scope-Validierung sowie Authorization Code, PKCE, Passkey, Consent und MCP-Aufrufe in einer isolierten HTTPS-Testumgebung mit Virtual Authenticator. Die exakte ChatGPT-Installation eines externen Kontos kann nur im ChatGPT-Client selbst bestätigt werden.
 

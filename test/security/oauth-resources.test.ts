@@ -19,11 +19,12 @@ afterEach(async () => {
 describe('OAuth-Ressourcen und Scopes', () => {
   const issuer = 'https://aktenplan.example';
 
-  it('veröffentlicht den Lernzentrum-Scope, aber getrennt von den bestehenden Ressourcen', () => {
+  it('ordnet alle drei Fachscopes der kanonischen MCP-Ressource zu', () => {
     expect(MCP_RESOURCE_SCOPES).toContain(LERNZENTRUM_SCOPE);
     expect(scopesFuerRessource(issuer, mcpResource(issuer))).toEqual([
       'aktenplan.read',
       'aktenplan.verwalten',
+      LERNZENTRUM_SCOPE,
     ]);
     expect(scopesFuerRessource(issuer, lernzentrumResource(issuer))).toEqual([LERNZENTRUM_SCOPE]);
     expect(scopesFuerRessource(issuer, `${issuer}/unknown`)).toEqual([]);
@@ -45,7 +46,17 @@ describe('OAuth-Ressourcen und Scopes', () => {
     expect(
       pruefeMcpAutorisierung(issuer, [`${issuer}/mcp/verwaltung`], 'aktenplan.verwalten'),
     ).toBe('invalid_target');
-    expect(pruefeMcpAutorisierung(issuer, [mcpResource(issuer)], 'aktenplan.lernzentrum')).toBe(
+    expect(
+      pruefeMcpAutorisierung(issuer, [mcpResource(issuer)], 'aktenplan.lernzentrum'),
+    ).toBeNull();
+    expect(
+      pruefeMcpAutorisierung(
+        issuer,
+        [mcpResource(issuer)],
+        'aktenplan.read aktenplan.verwalten aktenplan.lernzentrum',
+      ),
+    ).toBeNull();
+    expect(pruefeMcpAutorisierung(issuer, [mcpResource(issuer)], 'aktenplan.read erfunden')).toBe(
       'invalid_scope',
     );
     expect(
@@ -108,5 +119,31 @@ describe('OAuth-Ressourcen und Scopes', () => {
         .prepare('SELECT resource, scopes FROM oauth_grant_resources WHERE grant_id=?')
         .all('cross-resource'),
     ).toEqual([]);
+  });
+
+  it('migriert eine bestehende Lernzentrum-Freigabe ausschließlich in die alte Audience', async () => {
+    const env = await lernUmgebung();
+    umgebungen.push(env);
+    benutzer(env.database, 'oauth-user');
+    env.database
+      .prepare(
+        'INSERT INTO oauth_grants(id, user_id, client_id, scopes, resource, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        'legacy-learning',
+        'oauth-user',
+        'client',
+        LERNZENTRUM_SCOPE,
+        lernzentrumResource(issuer),
+        new Date().toISOString(),
+      );
+
+    ensureOAuthGrantResourceSchema(env.database, issuer);
+
+    expect(
+      env.database
+        .prepare('SELECT resource, scopes FROM oauth_grant_resources WHERE grant_id=?')
+        .all('legacy-learning'),
+    ).toEqual([{ resource: lernzentrumResource(issuer), scopes: LERNZENTRUM_SCOPE }]);
   });
 });

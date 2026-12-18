@@ -30,7 +30,10 @@ afterEach(async () => {
 });
 
 interface AntwortDaten {
-  readonly result?: { readonly content?: Array<{ readonly text?: string }> };
+  readonly result?: {
+    readonly content?: Array<{ readonly text?: string }>;
+    readonly tools?: Array<{ readonly name: string }>;
+  };
   readonly error?: { readonly code?: number; readonly message?: string };
 }
 
@@ -55,18 +58,21 @@ async function aufbau(
   optionen: {
     readonly scopes?: string;
     readonly audience?: string;
+    readonly grantResource?: string;
     readonly userId?: string;
     readonly gesperrt?: boolean;
     readonly lernenAktiv?: boolean;
+    readonly ablageAktiv?: boolean;
   } = {},
 ): Promise<TestAufbau> {
-  const env = await lernUmgebung(
-    optionen.lernenAktiv === false ? { CLASSIFIER_LEARNING_ENABLED: false } : {},
-  );
+  const env = await lernUmgebung({
+    ...(optionen.lernenAktiv === false ? { CLASSIFIER_LEARNING_ENABLED: false } : {}),
+    ...(optionen.ablageAktiv ? { ABLAGE_ENABLED: true, ABLAGE_MCP_SCHREIBEN: true } : {}),
+  });
   umgebungen.push(env);
   const userId = optionen.userId ?? 'editor';
   benutzer(env.database, userId);
-  const resource = lernzentrumResource(env.config.APP_URL);
+  const resource = optionen.grantResource ?? lernzentrumResource(env.config.APP_URL);
   const token = 'synthetischer-oauth-token';
   const grantId = 'synthetische-freigabe';
   env.database
@@ -168,6 +174,33 @@ function extrahiere(body: string): AntwortDaten {
 }
 
 describe('Lernzentrum über echte MCP-Aufrufe', () => {
+  it('liefert bei fehlendem Bearer-Header eine OAuth-Challenge vor dem Content-Type-Parser', async () => {
+    const test = await aufbau();
+    const response = await test.app.inject({
+      method: 'POST',
+      url: '/mcp/lernzentrum?secret=must-not-be-logged',
+      headers: { 'content-type': 'text/plain' },
+      payload: 'not-json',
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.headers['www-authenticate']).toContain('resource_metadata=');
+    expect(response.headers['www-authenticate']).toContain(LERNZENTRUM_SCOPE);
+  });
+
+  it('weist mit gültigem Token einen nicht unterstützten MCP-Content-Type weiter zurück', async () => {
+    const test = await aufbau();
+    const response = await test.app.inject({
+      method: 'POST',
+      url: '/mcp/lernzentrum',
+      headers: {
+        authorization: `Bearer ${test.token}`,
+        'content-type': 'text/plain',
+      },
+      payload: 'not-json',
+    });
+    expect(response.statusCode).toBe(415);
+  });
+
   it('führt den vollständigen Ablauf mit Konfliktentscheidung und einem Sammelcommit aus', async () => {
     const test = await aufbau();
     const { env, app, rufen } = test;
@@ -283,6 +316,72 @@ describe('Lernzentrum über echte MCP-Aufrufe', () => {
     expect(publishMock).toHaveBeenCalledTimes(1);
   });
 
+  it('stellt Lernzentrum-Werkzeuge am kanonischen /mcp mit kombinierter Freigabe bereit', async () => {
+    const scopes = `aktenplan.read ${LERNZENTRUM_SCOPE}`;
+    const test = await aufbau({
+      scopes,
+      audience: 'https://aktenplan.example/mcp',
+      grantResource: 'https://aktenplan.example/mcp',
+    });
+    const response = await test.app.inject({
+      method: 'POST',
+      url: '/mcp',
+      headers: {
+        authorization: `Bearer ${test.token}`,
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      },
+      payload: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+    });
+    expect(response.statusCode).toBe(200);
+    const names = extrahiere(response.body).result?.tools?.map(({ name }) => name) ?? [];
+    expect(names).toContain('search_aktenplan');
+    expect(names).toContain('lernvorschlaege_auflisten');
+    expect(names).not.toContain('auftrag_anlegen');
+  });
+
+  it('filtert kanonische Werkzeuge unabhängig für jede Scope-Kombination', async () => {
+    const matrix = [
+      {
+        scopes: 'aktenplan.read aktenplan.verwalten',
+        erlaubt: ['search_aktenplan', 'auftrag_anlegen'],
+        gesperrt: ['lernvorschlaege_auflisten'],
+      },
+      {
+        scopes: `aktenplan.read ${LERNZENTRUM_SCOPE}`,
+        erlaubt: ['search_aktenplan', 'lernvorschlaege_auflisten'],
+        gesperrt: ['auftrag_anlegen'],
+      },
+      {
+        scopes: `aktenplan.verwalten ${LERNZENTRUM_SCOPE}`,
+        erlaubt: ['auftrag_anlegen', 'lernvorschlaege_auflisten'],
+        gesperrt: ['search_aktenplan'],
+      },
+    ];
+    for (const [index, fall] of matrix.entries()) {
+      const test = await aufbau({
+        scopes: fall.scopes,
+        audience: 'https://aktenplan.example/mcp',
+        grantResource: 'https://aktenplan.example/mcp',
+        ablageAktiv: true,
+      });
+      const response = await test.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${test.token}`,
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: { jsonrpc: '2.0', id: index + 1, method: 'tools/list', params: {} },
+      });
+      expect(response.statusCode).toBe(200);
+      const names = extrahiere(response.body).result?.tools?.map(({ name }) => name) ?? [];
+      for (const name of fall.erlaubt) expect(names).toContain(name);
+      for (const name of fall.gesperrt) expect(names).not.toContain(name);
+    }
+  });
+
   it('verweigert fremde Scopes als ungültiges Token und fehlende Rechte mit 403', async () => {
     const read = await aufbau({ scopes: 'aktenplan.read' });
     const readAntwort = await read.rufen('lernvorschlaege_auflisten', {});
@@ -332,7 +431,7 @@ describe('Lernzentrum über echte MCP-Aufrufe', () => {
       method: 'GET',
       url: '/.well-known/oauth-protected-resource/mcp',
     });
-    expect(hauptScopes(haupt.json<Record<string, unknown>>()['scopes_supported'])).not.toContain(
+    expect(hauptScopes(haupt.json<Record<string, unknown>>()['scopes_supported'])).toContain(
       LERNZENTRUM_SCOPE,
     );
     const legacy = await test.app.inject({

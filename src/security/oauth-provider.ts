@@ -7,7 +7,7 @@ import type Database from 'better-sqlite3';
 import type { AppConfig } from '../config/env.js';
 import { SqliteOidcAdapter } from './oidc-adapter.js';
 
-/** Scope für den lesenden MCP-Zugriff und die Ablageverwaltung auf der Hauptressource. */
+/** MCP-Fachscopes auf der kanonischen Ressource. */
 export const MCP_SCOPES = ['aktenplan.read', 'aktenplan.verwalten'] as const;
 
 /** Separat freizugebender Scope für die Bearbeitung des Lernzentrums. */
@@ -21,7 +21,7 @@ export function mcpResource(issuer: string): string {
   return `${issuer.replace(/\/$/u, '')}/mcp`;
 }
 
-/** Eigene Ressource des Lernzentrum-MCP-Endpunkts. */
+/** Übergangsressource für bestehende Lernzentrum-Freigaben. */
 export function lernzentrumResource(issuer: string): string {
   return `${issuer.replace(/\/$/u, '')}/mcp/lernzentrum`;
 }
@@ -34,7 +34,7 @@ export function mcpResources(issuer: string): readonly string[] {
 /** Scopes, die für eine bestimmte Ressource über Resource Indicators erteilt werden dürfen. */
 export function scopesFuerRessource(issuer: string, resource: string): readonly string[] {
   if (resource === lernzentrumResource(issuer)) return [LERNZENTRUM_SCOPE];
-  if (resource === mcpResource(issuer)) return MCP_SCOPES;
+  if (resource === mcpResource(issuer)) return MCP_RESOURCE_SCOPES;
   return [];
 }
 
@@ -47,10 +47,9 @@ export function pruefeMcpAutorisierung(
   if (resources.length > 1) return 'invalid_target';
   const resource = resources[0] ?? mcpResource(issuer);
   if (!mcpResources(issuer).includes(resource)) return 'invalid_target';
-  const requestedScopes = (rawScope ?? '')
-    .split(/\s+/u)
-    .filter((scope) => (MCP_RESOURCE_SCOPES as readonly string[]).includes(scope));
-  return requestedScopes.some((scope) => !scopesFuerRessource(issuer, resource).includes(scope))
+  const requestedScopes = (rawScope ?? '').split(/\s+/u).filter(Boolean);
+  const allowed = scopesFuerRessource(issuer, resource);
+  return requestedScopes.some((scope) => scope !== 'openid' && !allowed.includes(scope))
     ? 'invalid_scope'
     : null;
 }
@@ -84,7 +83,15 @@ export function ensureOAuthGrantResourceSchema(database: Database.Database, issu
         continue;
       const associations = resources.map((resource) => ({
         resource,
-        scopes: scopes.filter((scope) => scopesFuerRessource(issuer, resource).includes(scope)),
+        // Vor #28 gehörte der Lernzentrum-Scope ausschließlich zur alten
+        // Lernzentrum-Audience. Bei migrierten Freigaben bleibt diese Grenze
+        // erhalten, auch wenn der Scope nun ebenfalls für /mcp gilt.
+        scopes: scopes.filter((scope) =>
+          resource === lernzentrumResource(issuer)
+            ? scope === LERNZENTRUM_SCOPE
+            : scopesFuerRessource(issuer, resource).includes(scope) &&
+              !(resources.includes(lernzentrumResource(issuer)) && scope === LERNZENTRUM_SCOPE),
+        ),
       }));
       const counts = new Map<string, number>();
       for (const association of associations)

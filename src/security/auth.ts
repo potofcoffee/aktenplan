@@ -619,11 +619,20 @@ function angefragteFachScopes(details: {
 
 /** Beschreibt die konkrete Freigabe, damit der Scope ausdrücklich bestätigt wird. */
 function consentBeschreibung(scopes: readonly string[]): string {
-  if (scopes.includes(LERNZENTRUM_SCOPE))
-    return 'möchte das Lernzentrum bearbeiten: Vorschläge prüfen, Zielkonflikte auflösen und freigabefähige Stichwörter veröffentlichen.';
-  if (scopes.includes('aktenplan.verwalten'))
-    return 'möchte Ablage-Aufträge anlegen, pausieren, fortsetzen und abbrechen.';
-  return 'möchte lesend auf den Aktenplan zugreifen: Suche, Aktenzeichen und Stichwortverzeichnis.';
+  const wirkungen = [
+    scopes.includes('aktenplan.read')
+      ? 'lesend auf Aktenzeichen, Bezeichnungen und das Stichwortverzeichnis zugreifen'
+      : null,
+    scopes.includes('aktenplan.verwalten')
+      ? 'Ablage-Aufträge anlegen, pausieren, fortsetzen und abbrechen'
+      : null,
+    scopes.includes(LERNZENTRUM_SCOPE)
+      ? 'Lernvorschläge prüfen, Zielkonflikte auflösen und freigabefähige Stichwörter veröffentlichen'
+      : null,
+  ].filter((wirkung): wirkung is string => wirkung !== null);
+  return wirkungen.length
+    ? `möchte ${wirkungen.join(' sowie ')}.`
+    : 'fordert keine Fachberechtigung an.';
 }
 
 /** Führt den OAuth-Consent nur nach einer bestehenden Passkey-Sitzung aus. */
