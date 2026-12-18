@@ -51,6 +51,14 @@ async function authentifiziereMcpAnfrage(
   }
 }
 
+/** MCP-POSTs nehmen ausschließlich application/json mit optionalen Parametern an. */
+function hatJsonContentType(request: FastifyRequest): boolean {
+  const contentType = request.headers['content-type'];
+  return (
+    typeof contentType === 'string' && /^application\/json(?:\s*;|$)/iu.test(contentType.trim())
+  );
+}
+
 /** Registriert die Lernzentrum-Werkzeuge nur für berechtigte Konten. */
 function registriereLernwerkzeuge(
   server: McpServer,
@@ -594,6 +602,8 @@ export function registerMcpHttp(
         for (const [name, value] of authInfo.headers) reply.header(name, value);
         return reply.code(authInfo.status).send(Buffer.from(await authInfo.arrayBuffer()));
       }
+      if (request.method === 'POST' && !hatJsonContentType(request))
+        return reply.code(415).send({ error: 'Nicht unterstützter Content-Type.' });
       const scopes = authInfo.scopes.filter((scope) =>
         (MCP_RESOURCE_SCOPES as readonly string[]).includes(scope),
       );
@@ -661,6 +671,8 @@ export function registerMcpHttp(
         for (const [name, value] of authInfo.headers) reply.header(name, value);
         return reply.code(authInfo.status).send(Buffer.from(await authInfo.arrayBuffer()));
       }
+      if (request.method === 'POST' && !hatJsonContentType(request))
+        return reply.code(415).send({ error: 'Nicht unterstützter Content-Type.' });
       const userId = tokenAccounts.get(authInfo.token);
       if (!userId) return reply.code(401).send({ error: 'Benutzerkonto nicht ermittelt.' });
       const tools = createOrchestrationWriteTools(database, userId);
@@ -775,6 +787,8 @@ export function registerMcpHttp(
         for (const [name, value] of authInfo.headers) reply.header(name, value);
         return reply.code(authInfo.status).send(Buffer.from(await authInfo.arrayBuffer()));
       }
+      if (request.method === 'POST' && !hatJsonContentType(request))
+        return reply.code(415).send({ error: 'Nicht unterstützter Content-Type.' });
       const userId = tokenAccounts.get(authInfo.token);
       if (!userId) return reply.code(401).send({ error: 'Benutzerkonto nicht ermittelt.' });
       if (!istBearbeiter(database, config, userId))

@@ -188,10 +188,14 @@ describe('Lernzentrum über echte MCP-Aufrufe', () => {
   });
 
   it('weist mit gültigem Token einen nicht unterstützten MCP-Content-Type weiter zurück', async () => {
-    const test = await aufbau();
+    const test = await aufbau({
+      scopes: 'aktenplan.read',
+      audience: 'https://aktenplan.example/mcp',
+      grantResource: 'https://aktenplan.example/mcp',
+    });
     const response = await test.app.inject({
       method: 'POST',
-      url: '/mcp/lernzentrum',
+      url: '/mcp',
       headers: {
         authorization: `Bearer ${test.token}`,
         'content-type': 'text/plain',
