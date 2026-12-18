@@ -125,7 +125,7 @@ export async function removeOAuthClient(
   database: Database.Database,
   clientId: string,
 ): Promise<boolean> {
-  if (!/^[A-Za-z0-9_-]{20,128}$/u.test(clientId)) {
+  if (!/^(?:urn:uuid:[0-9a-f-]{36}|[A-Za-z0-9_-]{20,128})$/iu.test(clientId)) {
     throw new Error('Ungültige OAuth-Clientkennung.');
   }
   const adapter = new SqliteOidcAdapter(database, 'Client');
@@ -148,4 +148,27 @@ export async function removeOAuthClient(
   revoke();
   await adapter.destroy(clientId);
   return true;
+}
+
+/** Entfernt Diagnoseclients mit exakt passendem Namen, ohne Kennungen offenzulegen. */
+export async function removeOAuthClientsByName(
+  database: Database.Database,
+  clientName: string,
+): Promise<number> {
+  const rows = database
+    .prepare("SELECT payload FROM oidc_artifacts WHERE model='Client'")
+    .all() as Array<{ payload: string }>;
+  let removed = 0;
+  for (const row of rows) {
+    const payload = JSON.parse(row.payload) as {
+      clientId?: string;
+      client_id?: string;
+      client_name?: string;
+      metadata?: { client_name?: string };
+    };
+    const id = payload.clientId ?? payload.client_id;
+    const name = payload.client_name ?? payload.metadata?.client_name;
+    if (id && name === clientName && (await removeOAuthClient(database, id))) removed += 1;
+  }
+  return removed;
 }

@@ -4,7 +4,11 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../../src/security/database.js';
-import { removeOAuthClient, SqliteOidcAdapter } from '../../src/security/oidc-adapter.js';
+import {
+  removeOAuthClient,
+  removeOAuthClientsByName,
+  SqliteOidcAdapter,
+} from '../../src/security/oidc-adapter.js';
 
 const databases: Array<{ instance: Database.Database; directory: string }> = [];
 async function database(): Promise<Database.Database> {
@@ -85,5 +89,27 @@ describe('persistenter OAuth-Adapter', () => {
       .get('synthetic-grant') as { revoked_at: string | null };
     expect(grant.revoked_at).toEqual(expect.any(String));
     await expect(removeOAuthClient(db, 'synthetic-client-id-0123456789')).resolves.toBe(false);
+  });
+
+  it('entfernt benannte Diagnoseclients ohne ihre Kennungen auszugeben', async () => {
+    const db = await database();
+    const clients = new SqliteOidcAdapter(db, 'Client');
+    const clientId = 'urn:uuid:12345678-1234-4234-8234-123456789abc';
+    await clients.upsert(clientId, {
+      jti: clientId,
+      clientId,
+      client_name: 'Issue 27 Live Diagnostic',
+      kind: 'Client',
+    });
+    await clients.upsert('unrelated-client-id-0123456789', {
+      jti: 'unrelated-client-id-0123456789',
+      clientId: 'unrelated-client-id-0123456789',
+      client_name: 'Other Client',
+      kind: 'Client',
+    });
+
+    await expect(removeOAuthClientsByName(db, 'Issue 27 Live Diagnostic')).resolves.toBe(1);
+    expect(await clients.find(clientId)).toBeUndefined();
+    expect(await clients.find('unrelated-client-id-0123456789')).toBeDefined();
   });
 });

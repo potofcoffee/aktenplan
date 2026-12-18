@@ -187,13 +187,24 @@ REMOTE_BACKUP
     fi
     if [[ "$subcommand" == "oauth-client-remove" && $# -gt 0 ]]; then
       target="$1"; client_id="${2:-}"
-      [[ $# -eq 2 && "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ && "$client_id" =~ ^[A-Za-z0-9_-]{20,128}$ ]] || { echo "Benutzung: ./aktenplan prod oauth-client-remove SSH-Ziel CLIENT-ID" >&2; exit 2; }
+      [[ $# -eq 2 && "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ && "$client_id" =~ ^(urn:uuid:[0-9a-fA-F-]{36}|[A-Za-z0-9_-]{20,128})$ ]] || { echo "Benutzung: ./aktenplan prod oauth-client-remove SSH-Ziel CLIENT-ID" >&2; exit 2; }
       ssh -- "$target" 'bash -s' <<REMOTE_CLIENT_REMOVE
         set -eu
         workdir="\$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' private-aktenplan-web-1)"
         cd "\$workdir"
         ./aktenplan prod oauth-client-remove '$client_id'
 REMOTE_CLIENT_REMOVE
+      exit
+    fi
+    if [[ "$subcommand" == "oauth-diagnostics-cleanup" && $# -eq 1 ]]; then
+      target="$1"
+      [[ "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ ]] || { echo "Benutzung: ./aktenplan prod oauth-diagnostics-cleanup SSH-Ziel" >&2; exit 2; }
+      ssh -- "$target" 'bash -s' <<'REMOTE_DIAGNOSTICS_CLEANUP'
+        set -eu
+        workdir="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' private-aktenplan-web-1)"
+        cd "$workdir"
+        ./aktenplan prod oauth-diagnostics-cleanup
+REMOTE_DIAGNOSTICS_CLEANUP
       exit
     fi
     need_env
@@ -214,8 +225,12 @@ REMOTE_CLIENT_REMOVE
       build) "${prod_compose[@]}" build ;;
       backup) "${prod_compose[@]}" exec web node dist/cli.js backup ;;
       oauth-client-remove)
-        [[ $# -eq 1 && "$1" =~ ^[A-Za-z0-9_-]{20,128}$ ]] || { echo "Benutzung: ./aktenplan prod oauth-client-remove CLIENT-ID" >&2; exit 2; }
+        [[ $# -eq 1 && "$1" =~ ^(urn:uuid:[0-9a-fA-F-]{36}|[A-Za-z0-9_-]{20,128})$ ]] || { echo "Benutzung: ./aktenplan prod oauth-client-remove CLIENT-ID" >&2; exit 2; }
         "${prod_compose[@]}" exec web node dist/cli.js oauth-client-remove "$1"
+        ;;
+      oauth-diagnostics-cleanup)
+        [[ $# -eq 0 ]] || { echo "Benutzung: ./aktenplan prod oauth-diagnostics-cleanup" >&2; exit 2; }
+        "${prod_compose[@]}" exec web node dist/cli.js oauth-diagnostics-cleanup
         ;;
       status) "${prod_compose[@]}" ps ;;
       logs) "${prod_compose[@]}" logs -f --tail=100 "${1:-web}" ;;

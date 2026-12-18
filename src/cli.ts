@@ -6,7 +6,7 @@ import { openDatabase } from './security/database.js';
 import { withSyncLock } from './security/sync-lock.js';
 import { createEncryptedBackup, restoreEncryptedBackup } from './ops/backup.js';
 import { createSignedExportSignature } from './security/signed-export.js';
-import { removeOAuthClient } from './security/oidc-adapter.js';
+import { removeOAuthClient, removeOAuthClientsByName } from './security/oidc-adapter.js';
 
 const [command, ...args] = process.argv.slice(2);
 if (command === 'signed-url') {
@@ -42,6 +42,13 @@ try {
       process.stdout.write(
         removed ? 'OAuth-Client entfernt.\n' : 'OAuth-Client war nicht vorhanden.\n',
       );
+      break;
+    }
+    case 'oauth-diagnostics-cleanup': {
+      if (args.length !== 0)
+        throw new Error('Benutzung: ./aktenplan prod oauth-diagnostics-cleanup');
+      const count = await removeOAuthClientsByName(database, 'Issue 27 Live Diagnostic');
+      process.stdout.write(`Diagnoseclients entfernt: ${count}.\n`);
       break;
     }
     case 'users': {
