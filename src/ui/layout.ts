@@ -146,7 +146,7 @@ function userMenu(user: UserSession): string {
     .slice(0, 2)
     .map((part) => part[0]?.toLocaleUpperCase('de-DE') ?? '')
     .join('');
-  return `<details class="app-user-menu"><summary class="app-user-button" aria-label="Benutzermenü von ${escapeHtml(user.displayName)}"><span class="app-avatar" aria-hidden="true">${escapeHtml(initials)}</span><span class="app-user-name">${escapeHtml(user.displayName)}</span>${icon('keil', 'app-user-caret')}</summary><ul class="app-user-dropdown"><li class="app-user-info">Angemeldet als <strong>${escapeHtml(user.displayName)}</strong><span class="d-block">${user.isAdmin ? 'Administration' : 'Mitglied'}</span></li><li><a href="/konto">${icon('benutzer', 'app-menu-icon')} Konto verwalten</a></li><li><button type="button" data-logout>Abmelden</button></li></ul></details>`;
+  return `<details class="app-user-menu"><summary class="app-user-button"><span class="app-avatar" aria-hidden="true">${escapeHtml(initials)}</span><span class="app-user-name">${escapeHtml(user.displayName)}</span>${icon('keil', 'app-user-caret')}</summary><ul class="app-user-dropdown"><li class="app-user-info">Angemeldet als <strong>${escapeHtml(user.displayName)}</strong><span class="d-block">${user.isAdmin ? 'Administration' : 'Mitglied'}</span></li><li><a href="/konto">${icon('benutzer', 'app-menu-icon')} Konto verwalten</a></li><li><button type="button" data-logout>Abmelden</button></li></ul></details>`;
 }
 
 function sidebar(options: LayoutOptions, active: NavKey): string {

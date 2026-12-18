@@ -38,6 +38,65 @@ export function scopesFuerRessource(issuer: string, resource: string): readonly 
   return [];
 }
 
+/** Prüft alle Authorization-Request-Scopes gegen genau eine bekannte Ressource. */
+export function pruefeMcpAutorisierung(
+  issuer: string,
+  resources: readonly string[],
+  rawScope: string | null,
+): 'invalid_target' | 'invalid_scope' | null {
+  if (resources.length > 1) return 'invalid_target';
+  const resource = resources[0] ?? mcpResource(issuer);
+  if (!mcpResources(issuer).includes(resource)) return 'invalid_target';
+  const requestedScopes = (rawScope ?? '')
+    .split(/\s+/u)
+    .filter((scope) => (MCP_RESOURCE_SCOPES as readonly string[]).includes(scope));
+  return requestedScopes.some((scope) => !scopesFuerRessource(issuer, resource).includes(scope))
+    ? 'invalid_scope'
+    : null;
+}
+
+/** Legt eine Scope-Zuordnung je Ressource an und migriert eindeutig zuordenbare Altfreigaben. */
+export function ensureOAuthGrantResourceSchema(database: Database.Database, issuer: string): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS oauth_grant_resources (
+      grant_id TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+      resource TEXT NOT NULL,
+      scopes TEXT NOT NULL,
+      PRIMARY KEY(grant_id, resource)
+    );
+  `);
+  const rows = database.prepare('SELECT id, scopes, resource FROM oauth_grants').all() as Array<{
+    id: string;
+    scopes: string;
+    resource: string;
+  }>;
+  const insert = database.prepare(
+    'INSERT OR IGNORE INTO oauth_grant_resources(grant_id, resource, scopes) VALUES (?, ?, ?)',
+  );
+  const transaction = database.transaction(() => {
+    for (const row of rows) {
+      const resources = [...new Set(row.resource.split(/\s+/u).filter(Boolean))];
+      const scopes = [...new Set(row.scopes.split(/\s+/u).filter(Boolean))];
+      if (
+        !resources.length ||
+        resources.some((resource) => !mcpResources(issuer).includes(resource))
+      )
+        continue;
+      const associations = resources.map((resource) => ({
+        resource,
+        scopes: scopes.filter((scope) => scopesFuerRessource(issuer, resource).includes(scope)),
+      }));
+      const counts = new Map<string, number>();
+      for (const association of associations)
+        for (const scope of association.scopes) counts.set(scope, (counts.get(scope) ?? 0) + 1);
+      if (scopes.some((scope) => counts.get(scope) !== 1)) continue;
+      for (const association of associations)
+        insert.run(row.id, association.resource, association.scopes.join(' '));
+    }
+  });
+  transaction();
+}
+
 async function loadSigningKey(dataDirectory: string): Promise<Record<string, unknown>> {
   const keyPath = path.join(dataDirectory, 'oauth-signing-key.json');
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
@@ -84,7 +143,9 @@ export async function createOAuthProvider(
     },
     interactions: { url: (_ctx, interaction) => `/passkey-interaction/${interaction.uid}` },
     pkce: { required: () => true },
-    scopes: ['openid'],
+    // oidc-provider nutzt diese Liste auch zur RFC-7591-DCR-Validierung.
+    // Die Ressourcenzuordnung bleibt zusätzlich in getResourceServerInfo bindend.
+    scopes: ['openid', ...MCP_RESOURCE_SCOPES],
     features: {
       devInteractions: { enabled: false },
       registration: { enabled: true },

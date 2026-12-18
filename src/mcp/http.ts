@@ -7,7 +7,7 @@ import {
 } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { once } from 'node:events';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AppConfig } from '../config/env.js';
 import type { PlanService } from '../data/index.js';
 import { createOrchestrationTools } from '../orchestration/mcp.js';
@@ -20,6 +20,7 @@ import { FILING_STRATEGIES, INFORMATION_PROFILES, JOB_PURPOSES } from '../orches
 import {
   LERNZENTRUM_SCOPE,
   MCP_RESOURCE_SCOPES,
+  ensureOAuthGrantResourceSchema,
   lernzentrumResource,
   mcpResource,
   scopesFuerRessource,
@@ -30,6 +31,26 @@ import { createLearningTools, lernSchemas } from './learning.js';
 /** Ordered bounded map from access token to account for write-tool attribution. */
 const tokenAccounts = new Map<string, string>();
 
+/** Übersetzt fehlgeschlagene Tokenprüfung in eine RFC-6750-Antwort. */
+async function authentifiziereMcpAnfrage(
+  authenticate: (request: Request) => Promise<AuthInfo | Response>,
+  request: Request,
+  resourceMetadataUrl: string,
+  scope: string,
+): Promise<AuthInfo | Response> {
+  try {
+    return await authenticate(request);
+  } catch (error) {
+    if (!(error instanceof OAuthError)) throw error;
+    return new Response(null, {
+      status: 401,
+      headers: {
+        'WWW-Authenticate': `Bearer error="invalid_token", resource_metadata="${resourceMetadataUrl}", scope="${scope}"`,
+      },
+    });
+  }
+}
+
 /** Registriert die OAuth-Discovery-Dokumente und den zunächst fail-closed MCP-Endpunkt. */
 export function registerMcpHttp(
   app: FastifyInstance,
@@ -39,6 +60,7 @@ export function registerMcpHttp(
   provider: Provider,
 ): void {
   const issuer = config.APP_URL.replace(/\/$/, '');
+  ensureOAuthGrantResourceSchema(database, issuer);
   const resource = mcpResource(issuer);
   const lernResource = lernzentrumResource(issuer);
   /** Audience und Freigabe werden je Endpunkt gegen dessen eigene Ressource geprüft. */
@@ -48,13 +70,18 @@ export function registerMcpHttp(
     async verifyAccessToken(token: string): Promise<AuthInfo> {
       const resourceId = erwarteteRessource.href.replace(/\/$/u, '');
       const accessToken = await provider.AccessToken.find(token);
+      const client =
+        accessToken?.clientId === undefined
+          ? undefined
+          : await provider.Client.find(accessToken.clientId);
       if (
         !accessToken ||
+        !accessToken.clientId ||
         accessToken.isExpired ||
         (Array.isArray(accessToken.aud)
           ? !accessToken.aud.includes(resourceId)
           : accessToken.aud !== resourceId) ||
-        !accessToken.client
+        !client
       )
         throw new OAuthError(
           OAuthErrorCode.InvalidToken,
@@ -63,28 +90,36 @@ export function registerMcpHttp(
       const scopes = (accessToken.scope ?? '').split(/\s+/).filter(Boolean);
       const grant = database
         .prepare(
-          `SELECT 1 FROM oauth_grants WHERE id=? AND user_id=? AND client_id=?
-          AND instr(' ' || resource || ' ', ?) > 0
-          AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM users WHERE id=? AND revoked_at IS NULL)`,
+          `SELECT resource_grant.scopes FROM oauth_grant_resources resource_grant
+          JOIN oauth_grants grant_row ON grant_row.id=resource_grant.grant_id
+          WHERE grant_row.id=? AND grant_row.user_id=? AND grant_row.client_id=?
+          AND resource_grant.resource=? AND grant_row.revoked_at IS NULL
+          AND EXISTS (SELECT 1 FROM users WHERE id=? AND revoked_at IS NULL)`,
         )
         .get(
           accessToken.grantId,
           accessToken.accountId,
-          accessToken.client.clientId,
-          ` ${resourceId} `,
+          accessToken.clientId,
+          resourceId,
           accessToken.accountId,
-        );
+        ) as { scopes: string } | undefined;
       if (!grant)
         throw new OAuthError(
           OAuthErrorCode.InvalidToken,
           'OAuth-Freigabe oder Benutzerkonto widerrufen.',
+        );
+      const allowedScopes = new Set(grant.scopes.split(/\s+/u).filter(Boolean));
+      if (scopes.some((scope) => !allowedScopes.has(scope)))
+        throw new OAuthError(
+          OAuthErrorCode.InvalidToken,
+          'Zugriffstoken enthält keine für diese Ressource freigegebenen Scopes.',
         );
       tokenAccounts.delete(token);
       tokenAccounts.set(token, accessToken.accountId);
       if (tokenAccounts.size > 1000) tokenAccounts.delete(tokenAccounts.keys().next().value ?? '');
       return {
         token,
-        clientId: accessToken.client.clientId,
+        clientId: accessToken.clientId,
         scopes,
         expiresAt: accessToken.exp ?? Math.floor(Date.now() / 1000) + accessToken.remainingTTL,
         resource: erwarteteRessource,
@@ -97,6 +132,17 @@ export function registerMcpHttp(
     requiredScopes: ['aktenplan.read'],
     resourceMetadataUrl: `${issuer}/.well-known/oauth-protected-resource/mcp`,
   });
+  const missingAuthorization = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    metadataUrl: string,
+    scope: string,
+  ): boolean => {
+    if (request.headers.authorization) return false;
+    reply.header('WWW-Authenticate', `Bearer resource_metadata="${metadataUrl}", scope="${scope}"`);
+    reply.code(401).send();
+    return true;
+  };
   app.get('/.well-known/oauth-authorization-server', async (_request, reply) =>
     reply.header('Cache-Control', 'public, max-age=300').send({
       issuer,
@@ -120,6 +166,14 @@ export function registerMcpHttp(
       scopes_supported: [...scopesFuerRessource(issuer, resource)],
     }),
   );
+  app.get('/.well-known/oauth-protected-resource/mcp/lernzentrum', async (_request, reply) =>
+    reply.header('Cache-Control', 'public, max-age=300').send({
+      resource: lernResource,
+      authorization_servers: [issuer],
+      bearer_methods_supported: ['header'],
+      scopes_supported: [...scopesFuerRessource(issuer, lernResource)],
+    }),
+  );
   app.get('/.well-known/oauth-protected-resource/mcp-lernzentrum', async (_request, reply) =>
     reply.header('Cache-Control', 'public, max-age=300').send({
       resource: lernResource,
@@ -138,11 +192,11 @@ export function registerMcpHttp(
     verifier: verifierFuer(new URL(lernResource)),
     expectedResource: new URL(lernResource),
     requiredScopes: [LERNZENTRUM_SCOPE],
-    resourceMetadataUrl: `${issuer}/.well-known/oauth-protected-resource/mcp-lernzentrum`,
+    resourceMetadataUrl: `${issuer}/.well-known/oauth-protected-resource/mcp/lernzentrum`,
   });
   app.get('/.well-known/oauth-protected-resource/mcp-verwaltung', async (_request, reply) =>
     reply.header('Cache-Control', 'public, max-age=300').send({
-      resource: `${issuer}/mcp/verwaltung`,
+      resource,
       authorization_servers: [issuer],
       bearer_methods_supported: ['header'],
       scopes_supported: ['aktenplan.verwalten'],
@@ -289,6 +343,15 @@ export function registerMcpHttp(
     method: ['GET', 'POST', 'DELETE'],
     url: '/mcp',
     handler: async (request, reply) => {
+      if (
+        missingAuthorization(
+          request,
+          reply,
+          `${issuer}/.well-known/oauth-protected-resource/mcp`,
+          'aktenplan.read',
+        )
+      )
+        return reply;
       const headers = new Headers();
       for (const [name, value] of Object.entries(request.headers)) {
         if (typeof value === 'string') headers.set(name, value);
@@ -302,7 +365,12 @@ export function registerMcpHttp(
           ? {}
           : { body }),
       });
-      const authInfo = await authenticate(webRequest);
+      const authInfo = await authentifiziereMcpAnfrage(
+        authenticate,
+        webRequest,
+        `${issuer}/.well-known/oauth-protected-resource/mcp`,
+        'aktenplan.read',
+      );
       if (authInfo instanceof Response) {
         for (const [name, value] of authInfo.headers) reply.header(name, value);
         return reply.code(authInfo.status).send(Buffer.from(await authInfo.arrayBuffer()));
@@ -327,6 +395,15 @@ export function registerMcpHttp(
     handler: async (request, reply) => {
       if (!config.ABLAGE_ENABLED || !config.ABLAGE_MCP_SCHREIBEN)
         return reply.code(404).send({ error: 'Nicht gefunden' });
+      if (
+        missingAuthorization(
+          request,
+          reply,
+          `${issuer}/.well-known/oauth-protected-resource/mcp`,
+          'aktenplan.verwalten',
+        )
+      )
+        return reply;
       const headers = new Headers();
       for (const [name, value] of Object.entries(request.headers)) {
         if (typeof value === 'string') headers.set(name, value);
@@ -340,7 +417,12 @@ export function registerMcpHttp(
           ? {}
           : { body }),
       });
-      const authInfo = await writeAuthenticate(webRequest);
+      const authInfo = await authentifiziereMcpAnfrage(
+        writeAuthenticate,
+        webRequest,
+        `${issuer}/.well-known/oauth-protected-resource/mcp`,
+        'aktenplan.verwalten',
+      );
       if (authInfo instanceof Response) {
         for (const [name, value] of authInfo.headers) reply.header(name, value);
         return reply.code(authInfo.status).send(Buffer.from(await authInfo.arrayBuffer()));
@@ -427,6 +509,15 @@ export function registerMcpHttp(
     handler: async (request, reply) => {
       if (!config.CLASSIFIER_LEARNING_ENABLED)
         return reply.code(404).send({ error: 'Nicht gefunden' });
+      if (
+        missingAuthorization(
+          request,
+          reply,
+          `${issuer}/.well-known/oauth-protected-resource/mcp/lernzentrum`,
+          LERNZENTRUM_SCOPE,
+        )
+      )
+        return reply;
       const headers = new Headers();
       for (const [name, value] of Object.entries(request.headers)) {
         if (typeof value === 'string') headers.set(name, value);
@@ -440,7 +531,12 @@ export function registerMcpHttp(
           ? {}
           : { body }),
       });
-      const authInfo = await lernAuthenticate(webRequest);
+      const authInfo = await authentifiziereMcpAnfrage(
+        lernAuthenticate,
+        webRequest,
+        `${issuer}/.well-known/oauth-protected-resource/mcp/lernzentrum`,
+        LERNZENTRUM_SCOPE,
+      );
       if (authInfo instanceof Response) {
         for (const [name, value] of authInfo.headers) reply.header(name, value);
         return reply.code(authInfo.status).send(Buffer.from(await authInfo.arrayBuffer()));

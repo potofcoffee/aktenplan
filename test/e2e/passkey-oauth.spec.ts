@@ -1,7 +1,47 @@
 import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+
+async function werkzeugeAbrufen(
+  request: APIRequestContext,
+  endpoint: string,
+  accessToken: string,
+  id: number,
+): Promise<string> {
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${accessToken}`,
+    accept: 'application/json, text/event-stream',
+  };
+  const initialize = await request.post(endpoint, {
+    headers,
+    data: {
+      jsonrpc: '2.0',
+      id,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'Synthetischer MCP-Test', version: '1.0.0' },
+      },
+    },
+  });
+  expect(initialize.status(), await initialize.text()).toBe(200);
+  const sessionId = initialize.headers()['mcp-session-id'];
+  if (sessionId) headers['mcp-session-id'] = sessionId;
+  headers['mcp-protocol-version'] = '2025-03-26';
+  const initialized = await request.post(endpoint, {
+    headers,
+    data: { jsonrpc: '2.0', method: 'notifications/initialized' },
+  });
+  expect([200, 202], await initialized.text()).toContain(initialized.status());
+  const listed = await request.post(endpoint, {
+    headers,
+    data: { jsonrpc: '2.0', id: id + 1, method: 'tools/list', params: {} },
+  });
+  expect(listed.status(), await listed.text()).toBe(200);
+  return listed.text();
+}
 
 test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktionieren gemeinsam', async ({
   page,
@@ -20,6 +60,8 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   const browserNavigations: string[] = [];
   const fehlgeschlageneAnfragen: string[] = [];
   const oauthAntworten: string[] = [];
+  const browserFehler: string[] = [];
+  page.on('pageerror', (error) => browserFehler.push(error.message));
   page.on('framenavigated', (frame) => {
     if (frame !== page.mainFrame()) return;
     const url = new URL(frame.url());
@@ -177,7 +219,20 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     mimeType: 'text/plain',
     buffer: Buffer.from('Synthetischer UTF-8-Text: äöü'),
   });
-  await expect(page.getByLabel('OCR-Text')).toHaveValue('Synthetischer UTF-8-Text: äöü');
+  try {
+    await expect(page.getByLabel('OCR-Text')).toHaveValue('Synthetischer UTF-8-Text: äöü');
+  } catch (error) {
+    const dateidiagnose = await page.evaluate(() => ({
+      dateianzahl: document.querySelector<HTMLInputElement>('#file')?.files?.length ?? -1,
+      status: document.querySelector<HTMLElement>('#file-status')?.textContent ?? '',
+      scripts: [...document.scripts].map((script) => script.src),
+    }));
+    throw new Error(
+      `UTF-8-Datei nicht geladen. Browserfehler: ${browserFehler.join(' | ') || 'keine'}. ` +
+        `Datei-Diagnose: ${JSON.stringify(dateidiagnose)}.`,
+      { cause: error },
+    );
+  }
   await page.getByLabel('OCR-Text').fill('Synthetischer Browser-Testinhalt');
   await page.getByLabel('Erwartetes Aktenzeichen (optional)').fill('P64.4');
   await page.getByLabel('Dreimal sequenziell ausführen').check();
@@ -224,7 +279,7 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     },
   });
   await page.getByRole('button', { name: 'Weiteren Passkey einrichten' }).click();
-  const secondCredentialStatus = page.locator('[data-auth-status]');
+  const secondCredentialStatus = page.locator('#app-inhalt [data-auth-status]');
   await expect
     .poll(async () => {
       const count = await page.locator('[data-credential-id]').count();
@@ -262,7 +317,7 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   const clientRegistration = await request.post('/oauth/register', {
     data: {
       client_name: 'Synthetischer E2E-Client',
-      redirect_uris: ['http://localhost:49152/callback'],
+      redirect_uris: ['https://aktenplan.test:8443/'],
       grant_types: ['authorization_code'],
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
@@ -270,9 +325,54 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   });
   expect(clientRegistration.status(), await clientRegistration.text()).toBe(201);
   const client = (await clientRegistration.json()) as { client_id: string };
+  for (const scope of ['aktenplan.read', 'aktenplan.verwalten', 'aktenplan.lernzentrum']) {
+    const scopedRegistration = await request.post('/oauth/register', {
+      data: {
+        client_name: `Synthetischer Client ${scope}`,
+        redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
+        grant_types: ['authorization_code'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none',
+        scope,
+      },
+    });
+    expect(scopedRegistration.status(), `${scope}: ${await scopedRegistration.text()}`).toBe(201);
+  }
+  const unbekannterScope = await request.post('/oauth/register', {
+    data: {
+      client_name: 'Synthetischer Client mit ungültigem Scope',
+      redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
+      grant_types: ['authorization_code'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+      scope: 'aktenplan.unbekannt',
+    },
+  });
+  expect(unbekannterScope.status()).toBe(400);
+  const mehrereRessourcen = await request.get('/oauth/authorize', {
+    params: new URLSearchParams([
+      ['client_id', client.client_id],
+      ['response_type', 'code'],
+      ['scope', 'aktenplan.read'],
+      ['resource', 'https://aktenplan.test:8443/mcp'],
+      ['resource', 'https://aktenplan.test:8443/mcp/lernzentrum'],
+    ]),
+  });
+  expect(mehrereRessourcen.status()).toBe(400);
+  expect(await mehrereRessourcen.json()).toMatchObject({ error: 'invalid_target' });
+  const falscheResource = await request.get('/oauth/authorize', {
+    params: {
+      client_id: client.client_id,
+      response_type: 'code',
+      scope: 'aktenplan.lernzentrum',
+      resource: 'https://aktenplan.test:8443/mcp',
+    },
+  });
+  expect(falscheResource.status()).toBe(400);
+  expect(await falscheResource.json()).toMatchObject({ error: 'invalid_scope' });
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
-  const redirectUri = 'http://localhost:49152/callback';
+  const redirectUri = 'https://aktenplan.test:8443/';
   let callbackLocation = '';
   const callbackServer = createServer((incoming, outgoing) => {
     const incomingUrl = new URL(incoming.url ?? '/', redirectUri);
@@ -326,10 +426,16 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   await page.getByRole('button', { name: 'Freigeben' }).click();
   await consentResponse;
   try {
-    await expect.poll(() => callbackLocation).toContain('code=');
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toContain('code=');
+    callbackLocation = page.url();
   } catch (error) {
+    const aktuellerInhalt = await page
+      .locator('body')
+      .innerText()
+      .catch(() => '(nicht verfügbar)');
     throw new Error(
       `OAuth-Callback nicht erreicht. Navigationen: ${browserNavigations.join(' → ')}. ` +
+        `Aktuelle Seite: ${aktuellerInhalt}. ` +
         `Consent-Dokument: ${JSON.stringify(consentDocument)}. ` +
         `OAuth-Antworten: ${oauthAntworten.join(' | ') || 'keine'}. ` +
         `Fehlgeschlagene Anfragen: ${fehlgeschlageneAnfragen.join(' | ') || 'keine'}.`,
@@ -352,15 +458,85 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
   });
   expect(tokenResponse.status(), await tokenResponse.text()).toBe(200);
   const token = (await tokenResponse.json()) as { access_token: string };
-  const mcpResponse = await request.post('/mcp', {
-    headers: {
-      authorization: `Bearer ${token.access_token}`,
-      accept: 'application/json, text/event-stream',
-    },
-    data: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
-  });
-  expect(mcpResponse.status(), await mcpResponse.text()).toBe(200);
-  expect(await mcpResponse.text()).toContain('search_aktenplan');
+  const leseWerkzeuge = await werkzeugeAbrufen(request, '/mcp', token.access_token, 1);
+  expect(leseWerkzeuge).toContain('search_aktenplan');
+
+  const weitereTokens: Record<string, string> = { read: token.access_token };
+  for (const [name, scope, resource] of [
+    ['verwaltung', 'aktenplan.verwalten', 'https://aktenplan.test:8443/mcp'],
+    ['lernzentrum', 'aktenplan.lernzentrum', 'https://aktenplan.test:8443/mcp/lernzentrum'],
+  ]) {
+    const verifierOhneOpenId = randomBytes(32).toString('base64url');
+    const challengeOhneOpenId = createHash('sha256').update(verifierOhneOpenId).digest('base64url');
+    const weitererAuthorize = new URL('/oauth/authorize', 'https://aktenplan.test:8443');
+    weitererAuthorize.searchParams.set('client_id', client.client_id);
+    weitererAuthorize.searchParams.set('response_type', 'code');
+    weitererAuthorize.searchParams.set('redirect_uri', redirectUri);
+    weitererAuthorize.searchParams.set('scope', scope);
+    weitererAuthorize.searchParams.set('resource', resource);
+    weitererAuthorize.searchParams.set('state', `zustand-${name}`);
+    weitererAuthorize.searchParams.set('code_challenge', challengeOhneOpenId);
+    weitererAuthorize.searchParams.set('code_challenge_method', 'S256');
+    callbackLocation = '';
+    await page.goto(weitererAuthorize.href);
+    await expect(page.getByRole('heading', { name: 'Zugriff freigeben' })).toBeVisible();
+    const weitereConsentAntwortPromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' && response.url().includes('/passkey-interaction/'),
+    );
+    await page.getByRole('button', { name: 'Freigeben' }).click();
+    const weitereConsentAntwort = await weitereConsentAntwortPromise;
+    expect(weitereConsentAntwort.status()).toBe(303);
+    await expect.poll(() => page.url()).toContain('code=');
+    callbackLocation = page.url();
+    const weitererCode = new URL(callbackLocation, redirectUri).searchParams.get('code');
+    expect(weitererCode).toBeTruthy();
+    const weitererTokenResponse = await request.post('/oauth/token', {
+      form: {
+        grant_type: 'authorization_code',
+        code: weitererCode ?? '',
+        redirect_uri: redirectUri,
+        client_id: client.client_id,
+        code_verifier: verifierOhneOpenId,
+      },
+    });
+    expect(weitererTokenResponse.status(), await weitererTokenResponse.text()).toBe(200);
+    const weitererToken = (await weitererTokenResponse.json()) as { access_token: string };
+    weitereTokens[name] = weitererToken.access_token;
+    const endpoint = name === 'verwaltung' ? '/mcp/verwaltung' : '/mcp/lernzentrum';
+    const tools = await werkzeugeAbrufen(request, endpoint, weitererToken.access_token, 10);
+    expect(tools).toContain(
+      name === 'verwaltung' ? 'auftrag_anlegen' : 'lernvorschlaege_auflisten',
+    );
+  }
+
+  const endpunkte = ['/mcp', '/mcp/verwaltung', '/mcp/lernzentrum'];
+  const erwarteteStatus: Record<string, number[]> = {
+    read: [200, 403, 401],
+    verwaltung: [403, 200, 401],
+    lernzentrum: [401, 401, 200],
+  };
+  for (const [name, accessToken] of Object.entries(weitereTokens)) {
+    for (const [index, endpoint] of endpunkte.entries()) {
+      const antwort = await request.post(endpoint, {
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2025-03-26',
+        },
+        data: { jsonrpc: '2.0', id: 30 + index, method: 'tools/list', params: {} },
+      });
+      expect(antwort.status(), `${name} → ${endpoint}: ${await antwort.text()}`).toBe(
+        erwarteteStatus[name]?.[index],
+      );
+    }
+  }
+
+  const ohneToken = await request.post('/mcp/lernzentrum');
+  expect(ohneToken.status()).toBe(401);
+  expect(ohneToken.headers()['www-authenticate']).toContain(
+    '/.well-known/oauth-protected-resource/mcp/lernzentrum',
+  );
 
   await page.goto('/konto');
   await expect(page.locator('[data-revoke-authorization]')).toHaveCount(1);
@@ -374,4 +550,7 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     data: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
   });
   expect(revokedMcpResponse.status(), await revokedMcpResponse.text()).toBe(401);
+  await new Promise<void>((resolve, reject) =>
+    callbackServer.close((error) => (error ? reject(error) : resolve())),
+  );
 });

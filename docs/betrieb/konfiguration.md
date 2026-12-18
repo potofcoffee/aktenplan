@@ -6,6 +6,7 @@ Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Sto
 | -------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------- |
 | `APP_URL`                              | öffentliche HTTPS-URL                                                         | `http://localhost:8080`            |
 | `APP_PORT`                             | Container-Port                                                                | `8080`                             |
+| `AKTENPLAN_RATE_LIMIT_MAX`             | maximale HTTP-Anfragen pro Minute und Quell-IP                                | `120`                              |
 | `HOST_PORT`                            | Loopback-Port des Dev- oder Produktionscontainers                             | `8080`                             |
 | `APP_SECRET`                           | Signatur-/Sitzungsgeheimnis                                                   | nur Entwicklungsfallback           |
 | `DATA_DIR`                             | persistente Laufzeitdaten                                                     | `/var/lib/aktenplan`               |

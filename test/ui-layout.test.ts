@@ -80,6 +80,7 @@ describe('gemeinsame Oberfläche', () => {
       '<div class="app-actions"><button type="button" data-print>Drucken</button></div>',
     );
     expect(html).toContain('class="app-user-menu"');
+    expect(html).toContain('<summary class="app-user-button">');
     expect(html).toContain('data-logout');
     expect(html).toContain('Test Person');
     expect(html).toContain('Konto verwalten');

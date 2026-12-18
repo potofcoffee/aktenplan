@@ -80,7 +80,7 @@ function page(content: string, user: UserSession, config: AppConfig): string {
     user,
     config,
     content,
-    headScripts: '<script type="module" src="/passkey.js"></script>',
+    headScripts: '<script type="module" src="/classifier-playground.js"></script>',
   });
 }
 function playgroundHtml(user: UserSession, config: AppConfig): string {

@@ -24,6 +24,7 @@ const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     APP_URL: z.string().url().default('http://localhost:8080'),
     APP_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
+    AKTENPLAN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(2000).default(120),
     APP_SECRET: z.string().min(32).default('development-only-secret-change-this-value'),
     DATA_DIR: z.string().default('/var/lib/aktenplan'),
     AKTENPLAN_REPOSITORY: z

@@ -34,3 +34,11 @@ Antworten enthalten nur bereinigte, erforderliche Beleginformationen: Zählungen
 ## Prüfkriterien
 
 `./aktenplan check` prüft Format, Lint, Typen, Tests und Build. Die Integrationstests rufen den Endpunkt mit echten MCP-Nachrichten auf: Konflikte auflisten, Details lesen, alternatives Ziel wählen, neu lesen, Vorschau, Sammelübernahme mit zweitem Stichwort, genau ein Commit, Ergebnis in UI und Synchronisationsstand. Negative Tests decken Scope, Rolle, Widerruf, Audience, deaktiviertes Lernen, unzureichende Belege, Dubletten, parallele Änderungen, Git-Fehler und Datenschutz ab.
+
+## Ergänzung zu GitHub-Issue #27 (2026-12-18)
+
+Die Fachscopes werden zusätzlich zur RFC-8707-Ressourcenkonfiguration in der `oidc-provider`-Scope-Liste geführt, damit die RFC-7591-Clientregistrierung bekannte Scopes annimmt. Diese Liste allein erteilt keine Berechtigung: Authorization Code, Consent und Access Tokens bleiben an genau eine Ressource gebunden. Unbekannte Scopes, Ressourcen außerhalb der konfigurierten Zuordnung, mehrfach angeforderte Ressourcen und Scope-Ressourcen-Kreuzungen werden abgelehnt. PKCE S256, Passkey-Login und deaktiviertes CIMD bleiben unverändert.
+
+Die lokale Freigabetabelle `oauth_grant_resources` speichert die erteilten Scopes getrennt pro Ressource. Beim Upgrade werden bestehende Einträge nur migriert, wenn jede Ressource und jeder gespeicherte Scope eindeutig zusammenpassen; inkonsistente Altfreigaben erhalten keine neue Ressourcenzuordnung und scheitern geschlossen. Dadurch kann die Aggregation der bisherigen Übersichtsspalten `scopes` und `resource` keine Cross-Resource-Autorisierung mehr begründen.
+
+Die kanonischen Lernzentrum-Metadaten liegen unter `/.well-known/oauth-protected-resource/mcp/lernzentrum`; der bisherige hyphenisierte Pfad bleibt als identisches Kompatibilitätsalias bestehen. Der Verwaltungsendpunkt teilt die Ressource `${APP_URL}/mcp` mit dem Leseendpunkt und bewirbt keine vom Authorization Server nicht unterstützte Audience. Bei fehlendem Bearer-Header gibt die Challenge die passende Resource-Metadata-URL und den benötigten Scope ohne `invalid_token`-Fehlerangaben zurück; vorgelegte ungültige Tokens bleiben `401 invalid_token`, gültige Tokens ohne ausreichenden Scope `403 insufficient_scope`.

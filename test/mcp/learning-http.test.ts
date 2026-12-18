@@ -89,6 +89,7 @@ async function aufbau(
     scope: optionen.scopes ?? LERNZENTRUM_SCOPE,
     grantId,
     accountId: userId,
+    clientId: 'synthetischer-client',
     client: { clientId: 'synthetischer-client' },
     exp: Math.floor(Date.now() / 1000) + 3600,
     remainingTTL: 3600,
@@ -96,6 +97,10 @@ async function aufbau(
   const provider = {
     AccessToken: {
       find: (candidate: string) => Promise.resolve(candidate === token ? tokenDaten : undefined),
+    },
+    Client: {
+      find: (candidate: string) =>
+        Promise.resolve(candidate === 'synthetischer-client' ? { clientId: candidate } : undefined),
     },
   } as unknown as Provider;
   const app = Fastify({ logger: false });
@@ -278,12 +283,14 @@ describe('Lernzentrum über echte MCP-Aufrufe', () => {
     expect(publishMock).toHaveBeenCalledTimes(1);
   });
 
-  it('verweigert Zugriff mit Lese- oder Ablage-Scope', async () => {
+  it('verweigert fremde Scopes als ungültiges Token und fehlende Rechte mit 403', async () => {
     const read = await aufbau({ scopes: 'aktenplan.read' });
     const readAntwort = await read.rufen('lernvorschlaege_auflisten', {});
-    expect(readAntwort.status).toBe(403);
+    expect(readAntwort.status).toBe(401);
     const verwaltung = await aufbau({ scopes: 'aktenplan.verwalten' });
-    expect((await verwaltung.rufen('lernvorschlaege_auflisten', {})).status).toBe(403);
+    expect((await verwaltung.rufen('lernvorschlaege_auflisten', {})).status).toBe(401);
+    const unzureichend = await aufbau({ scopes: '' });
+    expect((await unzureichend.rufen('lernvorschlaege_auflisten', {})).status).toBe(403);
   });
 
   it('verweigert Token mit falscher Audience und widerrufene Freigaben', async () => {
@@ -309,7 +316,7 @@ describe('Lernzentrum über echte MCP-Aufrufe', () => {
     const test = await aufbau();
     const resource = await test.app.inject({
       method: 'GET',
-      url: '/.well-known/oauth-protected-resource/mcp-lernzentrum',
+      url: '/.well-known/oauth-protected-resource/mcp/lernzentrum',
     });
     expect(resource.statusCode).toBe(200);
     expect(resource.json()).toMatchObject({
@@ -328,6 +335,35 @@ describe('Lernzentrum über echte MCP-Aufrufe', () => {
     expect(hauptScopes(haupt.json<Record<string, unknown>>()['scopes_supported'])).not.toContain(
       LERNZENTRUM_SCOPE,
     );
+    const legacy = await test.app.inject({
+      method: 'GET',
+      url: '/.well-known/oauth-protected-resource/mcp-lernzentrum',
+    });
+    expect(legacy.json()).toEqual(resource.json());
+  });
+
+  it('antwortet ohne Token mit einer RFC-6750-Challenge ohne invalid_token', async () => {
+    const test = await aufbau();
+    const antwort = await test.app.inject({ method: 'POST', url: '/mcp/lernzentrum' });
+    expect(antwort.statusCode).toBe(401);
+    expect(antwort.headers['www-authenticate']).toContain(
+      'resource_metadata="https://aktenplan.example/.well-known/oauth-protected-resource/mcp/lernzentrum"',
+    );
+    expect(antwort.headers['www-authenticate']).toContain(`scope="${LERNZENTRUM_SCOPE}"`);
+    expect(antwort.headers['www-authenticate']).not.toContain('error=');
+  });
+
+  it('bewirbt die Verwaltungs-URL als gemeinsame /mcp-Ressource', async () => {
+    const test = await aufbau();
+    const antwort = await test.app.inject({
+      method: 'GET',
+      url: '/.well-known/oauth-protected-resource/mcp-verwaltung',
+    });
+    expect(antwort.statusCode).toBe(200);
+    expect(antwort.json()).toMatchObject({
+      resource: 'https://aktenplan.example/mcp',
+      scopes_supported: ['aktenplan.verwalten'],
+    });
   });
 
   it('erkennt eine Freigabe mit mehreren Ressourcen ohne Verlust bestehender Tokens', async () => {
@@ -369,12 +405,17 @@ describe('Lernzentrum über echte MCP-Aufrufe', () => {
                   scope: 'aktenplan.read',
                   grantId: 'lese-grant',
                   accountId: 'editor',
+                  clientId: 'client',
                   client: { clientId: 'client' },
                   exp: Math.floor(Date.now() / 1000) + 3600,
                   remainingTTL: 3600,
                 }
               : undefined,
           ),
+      },
+      Client: {
+        find: (candidate: string) =>
+          Promise.resolve(candidate === 'client' ? { clientId: candidate } : undefined),
       },
     } as unknown as Provider;
     const app = Fastify({ logger: false });
@@ -426,12 +467,17 @@ async function aufbauMitLeser(): Promise<TestAufbau> {
                 scope: LERNZENTRUM_SCOPE,
                 grantId: 'leser-grant',
                 accountId: 'leser',
+                clientId: 'client',
                 client: { clientId: 'client' },
                 exp: Math.floor(Date.now() / 1000) + 3600,
                 remainingTTL: 3600,
               }
             : undefined,
         ),
+    },
+    Client: {
+      find: (candidate: string) =>
+        Promise.resolve(candidate === 'client' ? { clientId: candidate } : undefined),
     },
   } as unknown as Provider;
   const app = Fastify({ logger: false });

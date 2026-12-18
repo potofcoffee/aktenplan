@@ -19,7 +19,9 @@ import type Provider from 'oidc-provider';
 import {
   LERNZENTRUM_SCOPE,
   MCP_RESOURCE_SCOPES,
+  ensureOAuthGrantResourceSchema,
   mcpResources,
+  pruefeMcpAutorisierung,
   scopesFuerRessource,
 } from './oauth-provider.js';
 import { createInteractionCsrfToken, isSameOrigin, verifyInteractionCsrfToken } from './origin.js';
@@ -631,6 +633,8 @@ export function registerOAuthInteractionRoutes(
   config: AppConfig,
   provider: Provider,
 ): void {
+  const issuer = config.APP_URL.replace(/\/$/u, '');
+  ensureOAuthGrantResourceSchema(database, issuer);
   const interactionUrl = '/passkey-interaction/:uid';
   app.get<{ Params: { uid: string } }>(interactionUrl, async (request, reply) => {
     const user = getUserSession(database, request, config.NODE_ENV === 'production');
@@ -706,13 +710,29 @@ export function registerOAuthInteractionRoutes(
       const rawClientId: unknown = details.params['client_id'];
       const clientId = typeof rawClientId === 'string' ? rawClientId : '';
       const rawResource: unknown = details.params['resource'];
+      const requestedResources =
+        rawResource === undefined
+          ? []
+          : typeof rawResource === 'string'
+            ? [rawResource]
+            : Array.isArray(rawResource) && rawResource.every((value) => typeof value === 'string')
+              ? rawResource
+              : [''];
+      const scopeParameter = details.params['scope'];
+      if (
+        pruefeMcpAutorisierung(
+          issuer,
+          requestedResources,
+          typeof scopeParameter === 'string' ? scopeParameter : null,
+        )
+      )
+        return reply.code(400).send('Ressource oder Scope passt nicht zu dieser OAuth-Freigabe.');
       const resource =
         typeof rawResource === 'string'
           ? rawResource
           : Array.isArray(rawResource) && typeof rawResource[0] === 'string'
             ? rawResource[0]
             : undefined;
-      const issuer = config.APP_URL.replace(/\/$/, '');
       const selectedResource = resource ?? mcpResources(issuer)[0];
       if (typeof selectedResource !== 'string' || !mcpResources(issuer).includes(selectedResource))
         return reply.code(400).send('Ungültige MCP-Ressource.');
@@ -751,8 +771,9 @@ export function registerOAuthInteractionRoutes(
           )
         )
           return reply.code(400).send('Ungültiger Umfang der OAuth-Freigabe.');
-        grant.addResourceScope(requestedResource, rawScopes as string[]);
-        for (const scope of rawScopes as string[]) grantedScopes.add(scope);
+        const scopes = rawScopes as string[];
+        grant.addResourceScope(requestedResource, scopes.join(' '));
+        for (const scope of scopes) grantedScopes.add(scope);
       }
       const grantId = await grant.save();
       const vorhanden = database
@@ -766,11 +787,28 @@ export function registerOAuthInteractionRoutes(
       const persistedResources = persist(vorhanden?.resource.split(/\s+/u) ?? [], [
         selectedResource,
       ]);
-      database
-        .prepare(
-          'INSERT OR REPLACE INTO oauth_grants(id, user_id, client_id, scopes, resource, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL)',
-        )
-        .run(grantId, user.id, clientId, persistedScopes, persistedResources, now());
+      const resourceGrant = database
+        .prepare('SELECT scopes FROM oauth_grant_resources WHERE grant_id=? AND resource=?')
+        .get(grantId, selectedResource) as { scopes: string } | undefined;
+      const persistedResourceScopes = persist(
+        resourceGrant?.scopes.split(/\s+/u) ?? [],
+        grantedScopes,
+      );
+      database.transaction(() => {
+        database
+          .prepare(
+            `INSERT INTO oauth_grants(id, user_id, client_id, scopes, resource, created_at, revoked_at)
+            VALUES (?, ?, ?, ?, ?, ?, NULL)
+            ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id, client_id=excluded.client_id,
+              scopes=excluded.scopes, resource=excluded.resource, revoked_at=NULL`,
+          )
+          .run(grantId, user.id, clientId, persistedScopes, persistedResources, now());
+        database
+          .prepare(
+            'INSERT OR REPLACE INTO oauth_grant_resources(grant_id, resource, scopes) VALUES (?, ?, ?)',
+          )
+          .run(grantId, selectedResource, persistedResourceScopes);
+      })();
       reply.hijack();
       await provider.interactionFinished(
         request.raw,

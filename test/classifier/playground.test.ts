@@ -74,6 +74,7 @@ describe('Klassifikations-Playground-Routen', () => {
     });
     expect(page.statusCode).toBe(200);
     expect(page.headers['cache-control']).toBe('no-store');
+    expect(page.body).toContain('<script type="module" src="/classifier-playground.js"></script>');
     const crossOrigin = await app.inject({
       method: 'POST',
       url: '/api/classifier-playground/run',

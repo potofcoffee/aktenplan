@@ -15,7 +15,7 @@ import { registerPlaygroundRoutes } from './classifier/playground.js';
 import { validatePushPayload, verifyGithubSignature } from './security/webhook.js';
 import { registerMcpHttp } from './mcp/http.js';
 import { withSyncLock } from './security/sync-lock.js';
-import { createOAuthProvider } from './security/oauth-provider.js';
+import { createOAuthProvider, pruefeMcpAutorisierung } from './security/oauth-provider.js';
 import { registerOAuthInteractionRoutes } from './security/auth.js';
 import { registerLearningRoutes } from './learning/routes.js';
 import { registerAsnRoutes } from './asn/routes.js';
@@ -56,7 +56,7 @@ await app.register(helmet, {
     },
   },
 });
-await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
+await app.register(rateLimit, { max: config.AKTENPLAN_RATE_LIMIT_MAX, timeWindow: '1 minute' });
 await app.register(middie);
 const database = await openDatabase(config.DATA_DIR);
 const recoveredSyncJobs = recoverInterruptedSyncJobs(database);
@@ -64,6 +64,21 @@ const repository = new DataRepository(config);
 const oauthProvider = await createOAuthProvider(database, config);
 const oauthMiddleware = oauthProvider.callback();
 app.use('/oauth', (request, response, next) => {
+  const issuer = config.APP_URL.replace(/\/$/u, '');
+  const oauthUrl = new URL(request.url ?? '/', issuer);
+  if (oauthUrl.pathname.endsWith('/authorize')) {
+    const fehler = pruefeMcpAutorisierung(
+      issuer,
+      oauthUrl.searchParams.getAll('resource'),
+      oauthUrl.searchParams.get('scope'),
+    );
+    if (fehler) {
+      response.statusCode = 400;
+      response.setHeader('content-type', 'application/json; charset=utf-8');
+      response.end(JSON.stringify({ error: fehler }));
+      return;
+    }
+  }
   void oauthMiddleware(request, response).catch(next);
 });
 
@@ -145,7 +160,17 @@ app.setNotFoundHandler((_request, reply) =>
 );
 app.setErrorHandler((error, request, reply) => {
   request.log.error({ err: error }, 'Anfrage fehlgeschlagen');
-  void reply.code(500).header('Cache-Control', 'no-store').send({ fehler: 'Interner Fehler' });
+  const statusCodeValue: unknown = (error as { statusCode?: unknown }).statusCode;
+  const statusCode =
+    typeof statusCodeValue === 'number' &&
+    Number.isInteger(statusCodeValue) &&
+    statusCodeValue >= 400 &&
+    statusCodeValue < 600
+      ? statusCodeValue
+      : 500;
+  const fehler =
+    statusCode === 429 ? 'Zu viele Anfragen. Bitte später erneut versuchen.' : 'Interner Fehler';
+  void reply.code(statusCode).header('Cache-Control', 'no-store').send({ fehler });
 });
 
 let syncRunning = false;

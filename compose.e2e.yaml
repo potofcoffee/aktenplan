@@ -28,6 +28,7 @@ services:
     ports: !reset []
     environment:
       NODE_ENV: production
+      AKTENPLAN_RATE_LIMIT_MAX: 1000
       APP_URL: https://aktenplan.test:8443
       APP_SECRET: synthetic-e2e-secret-that-is-never-used-outside-tests
       AKTENPLAN_REPOSITORY: ''
@@ -41,6 +42,8 @@ services:
       CLASSIFIER_LEARNING_ENABLED: 'true'
       CLASSIFIER_LEARNING_AUTO_COMMIT: 'false'
       CLASSIFIER_LEARNING_HMAC_SECRET: synthetic-e2e-learning-hmac-secret-with-32-characters
+      ABLAGE_ENABLED: 'true'
+      ABLAGE_MCP_SCHREIBEN: 'true'
       WEBAUTHN_RP_ID: aktenplan.test
       WEBAUTHN_ORIGIN: https://aktenplan.test:8443
   e2e-proxy:
