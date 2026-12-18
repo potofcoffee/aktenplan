@@ -4,7 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../../src/security/database.js';
-import { SqliteOidcAdapter } from '../../src/security/oidc-adapter.js';
+import { removeOAuthClient, SqliteOidcAdapter } from '../../src/security/oidc-adapter.js';
 
 const databases: Array<{ instance: Database.Database; directory: string }> = [];
 async function database(): Promise<Database.Database> {
@@ -53,5 +53,37 @@ describe('persistenter OAuth-Adapter', () => {
 
     expect(await adapter.find('token-a')).toBeUndefined();
     expect(await adapter.find('token-b')).toMatchObject({ jti: 'token-b' });
+  });
+
+  it('entfernt einen DCR-Client und widerruft seine Freigaben', async () => {
+    const db = await database();
+    const clients = new SqliteOidcAdapter(db, 'Client');
+    await clients.upsert('synthetic-client-id-0123456789', {
+      jti: 'synthetic-client-id-0123456789',
+      kind: 'Client',
+    });
+    db.prepare('INSERT INTO users(id, display_name, created_at) VALUES (?, ?, ?)').run(
+      'synthetic-user',
+      'Diagnosekonto',
+      new Date().toISOString(),
+    );
+    db.prepare(
+      'INSERT INTO oauth_grants(id, user_id, client_id, scopes, resource, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(
+      'synthetic-grant',
+      'synthetic-user',
+      'synthetic-client-id-0123456789',
+      'aktenplan.read',
+      'https://aktenplan.example/mcp',
+      new Date().toISOString(),
+    );
+
+    await expect(removeOAuthClient(db, 'synthetic-client-id-0123456789')).resolves.toBe(true);
+    expect(await clients.find('synthetic-client-id-0123456789')).toBeUndefined();
+    const grant = db
+      .prepare('SELECT revoked_at FROM oauth_grants WHERE id=?')
+      .get('synthetic-grant') as { revoked_at: string | null };
+    expect(grant.revoked_at).toEqual(expect.any(String));
+    await expect(removeOAuthClient(db, 'synthetic-client-id-0123456789')).resolves.toBe(false);
   });
 });

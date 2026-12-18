@@ -185,6 +185,17 @@ REMOTE_UPDATE
 REMOTE_BACKUP
       exit
     fi
+    if [[ "$subcommand" == "oauth-client-remove" && $# -gt 0 ]]; then
+      target="$1"; client_id="${2:-}"
+      [[ $# -eq 2 && "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$ && "$client_id" =~ ^[A-Za-z0-9_-]{20,128}$ ]] || { echo "Benutzung: ./aktenplan prod oauth-client-remove SSH-Ziel CLIENT-ID" >&2; exit 2; }
+      ssh -- "$target" 'bash -s' <<REMOTE_CLIENT_REMOVE
+        set -eu
+        workdir="\$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' private-aktenplan-web-1)"
+        cd "\$workdir"
+        ./aktenplan prod oauth-client-remove '$client_id'
+REMOTE_CLIENT_REMOVE
+      exit
+    fi
     need_env
     if [[ "$subcommand" == "install" || "$subcommand" == "update" ]]; then
       [[ -f secrets/learning_deploy_key ]] || install -m 600 /dev/null secrets/learning_deploy_key
@@ -202,11 +213,15 @@ REMOTE_BACKUP
         ;;
       build) "${prod_compose[@]}" build ;;
       backup) "${prod_compose[@]}" exec web node dist/cli.js backup ;;
+      oauth-client-remove)
+        [[ $# -eq 1 && "$1" =~ ^[A-Za-z0-9_-]{20,128}$ ]] || { echo "Benutzung: ./aktenplan prod oauth-client-remove CLIENT-ID" >&2; exit 2; }
+        "${prod_compose[@]}" exec web node dist/cli.js oauth-client-remove "$1"
+        ;;
       status) "${prod_compose[@]}" ps ;;
       logs) "${prod_compose[@]}" logs -f --tail=100 "${1:-web}" ;;
       signed-url) "${prod_compose[@]}" exec web node dist/cli.js signed-url ;;
       down) "${prod_compose[@]}" down ;;
-      *) echo "Verwendung: ./aktenplan prod {inspect SSH-Ziel|git-install SSH-Ziel|install|update [SSH-Ziel]|build|backup [SSH-Ziel]|status|logs|down}" >&2; exit 2 ;;
+      *) echo "Verwendung: ./aktenplan prod {inspect SSH-Ziel|git-install SSH-Ziel|install|update [SSH-Ziel]|build|backup [SSH-Ziel]|oauth-client-remove SSH-Ziel CLIENT-ID|oauth-client-remove CLIENT-ID|status|logs|down}" >&2; exit 2 ;;
     esac
     ;;
   *) echo "Verwendung: ./aktenplan {bootstrap|up|down|restart|status|logs|sync|invite|users|signed-url|backup|restore|npm|test|lint|check|prod ...}" >&2; exit 2 ;;

@@ -6,6 +6,7 @@ import { openDatabase } from './security/database.js';
 import { withSyncLock } from './security/sync-lock.js';
 import { createEncryptedBackup, restoreEncryptedBackup } from './ops/backup.js';
 import { createSignedExportSignature } from './security/signed-export.js';
+import { removeOAuthClient } from './security/oidc-adapter.js';
 
 const [command, ...args] = process.argv.slice(2);
 if (command === 'signed-url') {
@@ -31,6 +32,16 @@ try {
         args.includes('--admin') || accountCount === 0,
       );
       process.stdout.write(`${config.APP_URL}/einladung?token=${encodeURIComponent(token)}\n`);
+      break;
+    }
+    case 'oauth-client-remove': {
+      const clientId = args[0];
+      if (args.length !== 1 || !clientId)
+        throw new Error('Benutzung: ./aktenplan prod oauth-client-remove CLIENT-ID');
+      const removed = await removeOAuthClient(database, clientId);
+      process.stdout.write(
+        removed ? 'OAuth-Client entfernt.\n' : 'OAuth-Client war nicht vorhanden.\n',
+      );
       break;
     }
     case 'users': {

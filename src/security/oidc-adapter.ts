@@ -119,3 +119,33 @@ export class SqliteOidcAdapter implements Adapter {
     return record.consumed_at === null ? payload : { ...payload, consumed: record.consumed_at };
   }
 }
+
+/** Entfernt einen dynamisch registrierten OAuth-Client samt bestehenden Freigaben. */
+export async function removeOAuthClient(
+  database: Database.Database,
+  clientId: string,
+): Promise<boolean> {
+  if (!/^[A-Za-z0-9_-]{20,128}$/u.test(clientId)) {
+    throw new Error('Ungültige OAuth-Clientkennung.');
+  }
+  const adapter = new SqliteOidcAdapter(database, 'Client');
+  const existing = await adapter.find(clientId);
+  if (!existing) return false;
+  const revoke = database.transaction(() => {
+    database
+      .prepare('UPDATE oauth_grants SET revoked_at=? WHERE client_id=? AND revoked_at IS NULL')
+      .run(new Date().toISOString(), clientId);
+    const resourceMappings = database
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='oauth_grant_resources'")
+      .get();
+    if (resourceMappings)
+      database
+        .prepare(
+          'DELETE FROM oauth_grant_resources WHERE grant_id IN (SELECT id FROM oauth_grants WHERE client_id=?)',
+        )
+        .run(clientId);
+  });
+  revoke();
+  await adapter.destroy(clientId);
+  return true;
+}
