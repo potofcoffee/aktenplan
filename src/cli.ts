@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DataRepository } from './data/git.js';
 import { createInvitation } from './security/auth.js';
 import { openDatabase } from './security/database.js';
+import { revokeOAuthGrantArtifacts } from './security/oidc-adapter.js';
 import { withSyncLock } from './security/sync-lock.js';
 import { createEncryptedBackup, restoreEncryptedBackup } from './ops/backup.js';
 import { createSignedExportSignature } from './security/signed-export.js';
@@ -67,17 +68,25 @@ try {
       if (revokeIndex >= 0) {
         const userId = args[revokeIndex + 1];
         if (!userId) throw new Error('Benutzung: ./aktenplan users --revoke BENUTZER-ID');
-        const result = database
-          .prepare('UPDATE users SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL')
-          .run(new Date().toISOString(), userId);
-        if (result.changes === 0)
-          throw new Error('Benutzerkonto nicht gefunden oder bereits widerrufen.');
-        database.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
-        database
-          .prepare(
-            'UPDATE oauth_grants SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL',
-          )
-          .run(new Date().toISOString(), userId);
+        const revoked = database.transaction(() => {
+          const revokedAt = new Date().toISOString();
+          const result = database
+            .prepare('UPDATE users SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL')
+            .run(revokedAt, userId);
+          if (result.changes === 0) return false;
+          database.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+          const grants = database
+            .prepare('SELECT id FROM oauth_grants WHERE user_id=?')
+            .all(userId) as Array<{ id: string }>;
+          database
+            .prepare(
+              'UPDATE oauth_grants SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL',
+            )
+            .run(revokedAt, userId);
+          for (const grant of grants) revokeOAuthGrantArtifacts(database, grant.id);
+          return true;
+        })();
+        if (!revoked) throw new Error('Benutzerkonto nicht gefunden oder bereits widerrufen.');
         process.stdout.write('Benutzerkonto und Autorisierungen widerrufen.\n');
       } else {
         const users = database

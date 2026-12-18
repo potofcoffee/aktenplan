@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   LERNZENTRUM_SCOPE,
   MCP_RESOURCE_SCOPES,
+  canIssueMcpRefreshToken,
+  findOAuthAccount,
   ensureOAuthGrantResourceSchema,
   lernzentrumResource,
   mcpResource,
@@ -62,6 +64,86 @@ describe('OAuth-Ressourcen und Scopes', () => {
     expect(
       pruefeMcpAutorisierung(issuer, [lernzentrumResource(issuer)], 'aktenplan.lernzentrum'),
     ).toBeNull();
+  });
+
+  it('erteilt Refresh-Tokens nur für öffentliche Clients mit tatsächlich freigegebenen Ressourcenscopes', () => {
+    const publicClient = {
+      clientAuthMethod: 'none',
+      grantTypeAllowed: (grant: string): boolean => grant === 'refresh_token',
+    };
+    const scopeSource = (
+      resource: string,
+      scopes: string[],
+    ): { resource: string; scopes: Set<string> } => ({
+      resource,
+      scopes: new Set(scopes),
+    });
+
+    expect(
+      canIssueMcpRefreshToken(
+        publicClient,
+        scopeSource(mcpResource(issuer), ['openid', 'aktenplan.read']),
+        issuer,
+      ),
+    ).toBe(true);
+    expect(
+      canIssueMcpRefreshToken(publicClient, scopeSource(mcpResource(issuer), ['openid']), issuer),
+    ).toBe(false);
+    expect(
+      canIssueMcpRefreshToken(
+        publicClient,
+        scopeSource(mcpResource(issuer), ['aktenplan.unbekannt']),
+        issuer,
+      ),
+    ).toBe(false);
+    expect(
+      canIssueMcpRefreshToken(
+        {
+          ...publicClient,
+          clientAuthMethod: 'client_secret_post',
+        },
+        scopeSource(mcpResource(issuer), ['aktenplan.read']),
+        issuer,
+      ),
+    ).toBe(false);
+    expect(
+      canIssueMcpRefreshToken(
+        {
+          ...publicClient,
+          grantTypeAllowed: () => false,
+        },
+        scopeSource(mcpResource(issuer), ['aktenplan.read']),
+        issuer,
+      ),
+    ).toBe(false);
+    expect(
+      canIssueMcpRefreshToken(
+        publicClient,
+        scopeSource(lernzentrumResource(issuer), [LERNZENTRUM_SCOPE]),
+        issuer,
+      ),
+    ).toBe(true);
+    expect(
+      canIssueMcpRefreshToken(
+        publicClient,
+        scopeSource(lernzentrumResource(issuer), ['aktenplan.read']),
+        issuer,
+      ),
+    ).toBe(false);
+  });
+
+  it('findAccount liefert beim Refresh widerrufene Benutzer nicht mehr aus', async () => {
+    const env = await lernUmgebung();
+    umgebungen.push(env);
+    benutzer(env.database, 'oauth-active');
+
+    await expect(findOAuthAccount(env.database, 'oauth-active')).resolves.toMatchObject({
+      accountId: 'oauth-active',
+    });
+    env.database
+      .prepare('UPDATE users SET revoked_at=? WHERE id=?')
+      .run(new Date().toISOString(), 'oauth-active');
+    await expect(findOAuthAccount(env.database, 'oauth-active')).resolves.toBeUndefined();
   });
 
   it('migriert Altfreigaben mit eindeutig passenden Scopes pro Ressource', async () => {

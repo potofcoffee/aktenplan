@@ -7,6 +7,7 @@ import { openDatabase } from '../../src/security/database.js';
 import {
   removeOAuthClient,
   removeOAuthClientsByName,
+  revokeOAuthGrantArtifacts,
   SqliteOidcAdapter,
 } from '../../src/security/oidc-adapter.js';
 
@@ -59,12 +60,50 @@ describe('persistenter OAuth-Adapter', () => {
     expect(await adapter.find('token-b')).toMatchObject({ jti: 'token-b' });
   });
 
+  it('löscht bei Freigabewiderruf Tokens und den OIDC-Grant atomar aus dem Adapter', async () => {
+    const db = await database();
+    const grant = new SqliteOidcAdapter(db, 'Grant');
+    const refresh = new SqliteOidcAdapter(db, 'RefreshToken');
+    const access = new SqliteOidcAdapter(db, 'AccessToken');
+    await grant.upsert('grant-a', { jti: 'grant-a', kind: 'Grant' });
+    await refresh.upsert('refresh-a', {
+      jti: 'refresh-a',
+      grantId: 'grant-a',
+      kind: 'RefreshToken',
+    });
+    await access.upsert('access-a', {
+      jti: 'access-a',
+      grantId: 'grant-a',
+      kind: 'AccessToken',
+    });
+    await refresh.upsert('refresh-b', {
+      jti: 'refresh-b',
+      grantId: 'grant-b',
+      kind: 'RefreshToken',
+    });
+
+    revokeOAuthGrantArtifacts(db, 'grant-a');
+
+    expect(await grant.find('grant-a')).toBeUndefined();
+    expect(await refresh.find('refresh-a')).toBeUndefined();
+    expect(await access.find('access-a')).toBeUndefined();
+    expect(await refresh.find('refresh-b')).toMatchObject({ jti: 'refresh-b' });
+  });
+
   it('entfernt einen DCR-Client und widerruft seine Freigaben', async () => {
     const db = await database();
     const clients = new SqliteOidcAdapter(db, 'Client');
+    const grants = new SqliteOidcAdapter(db, 'Grant');
+    const refreshTokens = new SqliteOidcAdapter(db, 'RefreshToken');
     await clients.upsert('synthetic-client-id-0123456789', {
       jti: 'synthetic-client-id-0123456789',
       kind: 'Client',
+    });
+    await grants.upsert('synthetic-grant', { jti: 'synthetic-grant', kind: 'Grant' });
+    await refreshTokens.upsert('synthetic-refresh-token', {
+      jti: 'synthetic-refresh-token',
+      grantId: 'synthetic-grant',
+      kind: 'RefreshToken',
     });
     db.prepare('INSERT INTO users(id, display_name, created_at) VALUES (?, ?, ?)').run(
       'synthetic-user',
@@ -84,6 +123,8 @@ describe('persistenter OAuth-Adapter', () => {
 
     await expect(removeOAuthClient(db, 'synthetic-client-id-0123456789')).resolves.toBe(true);
     expect(await clients.find('synthetic-client-id-0123456789')).toBeUndefined();
+    expect(await grants.find('synthetic-grant')).toBeUndefined();
+    expect(await refreshTokens.find('synthetic-refresh-token')).toBeUndefined();
     const grant = db
       .prepare('SELECT revoked_at FROM oauth_grants WHERE id=?')
       .get('synthetic-grant') as { revoked_at: string | null };

@@ -26,6 +26,7 @@ import {
 } from './oauth-provider.js';
 import { createInteractionCsrfToken, isSameOrigin, verifyInteractionCsrfToken } from './origin.js';
 import { renderAuthLayout, renderLayout } from '../ui/layout.js';
+import { revokeOAuthGrantArtifacts } from './oidc-adapter.js';
 
 const registrationInput = z.object({
   token: z.string().min(1).max(200),
@@ -345,12 +346,16 @@ export function registerAuthRoutes(
     const input = authorizationRevocationInput.safeParse(request.body);
     if (!user) return reply.code(401).send({ fehler: 'Anmeldung erforderlich' });
     if (!input.success) return reply.code(400).send({ fehler: 'Ungültige Freigabe' });
-    const result = database
-      .prepare(
-        'UPDATE oauth_grants SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL',
-      )
-      .run(now(), input.data.grantId, user.id);
-    if (result.changes !== 1) return reply.code(404).send({ fehler: 'Freigabe nicht gefunden' });
+    const result = database.transaction(() => {
+      const updated = database
+        .prepare(
+          'UPDATE oauth_grants SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL',
+        )
+        .run(now(), input.data.grantId, user.id);
+      if (updated.changes === 1) revokeOAuthGrantArtifacts(database, input.data.grantId);
+      return updated.changes;
+    })();
+    if (result !== 1) return reply.code(404).send({ fehler: 'Freigabe nicht gefunden' });
     return reply.header('Cache-Control', 'no-store').send({ status: 'Freigabe widerrufen' });
   });
 

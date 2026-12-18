@@ -61,6 +61,8 @@ test('MCP-OAuth-Discovery und geschützter Streamable-HTTP-Endpunkt sind verfüg
   expect(metadata['token_endpoint']).toEqual(expect.stringContaining('/oauth/token'));
   expect(metadata['registration_endpoint']).toEqual(expect.stringContaining('/oauth/register'));
   expect(metadata['code_challenge_methods_supported']).toContain('S256');
+  expect(metadata['grant_types_supported']).toEqual(['authorization_code', 'refresh_token']);
+  expect(metadata['token_endpoint_auth_methods_supported']).toEqual(['none']);
   expect(metadata['authorization_response_iss_parameter_supported']).toBe(true);
   expect(metadata['client_id_metadata_document_supported']).toBe(false);
 
@@ -68,7 +70,7 @@ test('MCP-OAuth-Discovery und geschützter Streamable-HTTP-Endpunkt sind verfüg
     data: {
       client_name: 'E2E-Testclient',
       redirect_uris: ['http://127.0.0.1:49152/callback'],
-      grant_types: ['authorization_code'],
+      grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
     },

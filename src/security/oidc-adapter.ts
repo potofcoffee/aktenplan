@@ -120,6 +120,14 @@ export class SqliteOidcAdapter implements Adapter {
   }
 }
 
+/** Entfernt Provider-Grant und alle zugehörigen Tokens bei anwendungsseitigem Widerruf. */
+export function revokeOAuthGrantArtifacts(database: Database.Database, grantId: string): void {
+  database.prepare('DELETE FROM oidc_artifacts WHERE grant_id=?').run(grantId);
+  database
+    .prepare("DELETE FROM oidc_artifacts WHERE model='Grant' AND id_hash=?")
+    .run(digest(grantId));
+}
+
 /** Entfernt einen dynamisch registrierten OAuth-Client samt bestehenden Freigaben. */
 export async function removeOAuthClient(
   database: Database.Database,
@@ -132,9 +140,13 @@ export async function removeOAuthClient(
   const existing = await adapter.find(clientId);
   if (!existing) return false;
   const revoke = database.transaction(() => {
+    const grantIds = database
+      .prepare('SELECT id FROM oauth_grants WHERE client_id=?')
+      .all(clientId) as Array<{ id: string }>;
     database
       .prepare('UPDATE oauth_grants SET revoked_at=? WHERE client_id=? AND revoked_at IS NULL')
       .run(new Date().toISOString(), clientId);
+    for (const grant of grantIds) revokeOAuthGrantArtifacts(database, grant.id);
     const resourceMappings = database
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='oauth_grant_resources'")
       .get();

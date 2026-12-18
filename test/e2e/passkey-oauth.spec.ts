@@ -43,6 +43,52 @@ async function werkzeugeAbrufen(
   return listed.text();
 }
 
+async function werkzeugAufrufen(
+  request: APIRequestContext,
+  endpoint: string,
+  accessToken: string,
+  name: string,
+  argumente: Record<string, string>,
+  id: number,
+): Promise<string> {
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${accessToken}`,
+    accept: 'application/json, text/event-stream',
+    'mcp-protocol-version': '2025-03-26',
+  };
+  const initialize = await request.post(endpoint, {
+    headers,
+    data: {
+      jsonrpc: '2.0',
+      id,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'Synthetischer MCP-Test', version: '1.0.0' },
+      },
+    },
+  });
+  expect(initialize.status(), await initialize.text()).toBe(200);
+  const sessionId = initialize.headers()['mcp-session-id'];
+  if (sessionId) headers['mcp-session-id'] = sessionId;
+  await request.post(endpoint, {
+    headers,
+    data: { jsonrpc: '2.0', method: 'notifications/initialized' },
+  });
+  const called = await request.post(endpoint, {
+    headers,
+    data: {
+      jsonrpc: '2.0',
+      id: id + 1,
+      method: 'tools/call',
+      params: { name, arguments: argumente },
+    },
+  });
+  expect(called.status(), await called.text()).toBe(200);
+  return called.text();
+}
+
 test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktionieren gemeinsam', async ({
   page,
   request,
@@ -318,7 +364,7 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     data: {
       client_name: 'Synthetischer E2E-Client',
       redirect_uris: ['https://aktenplan.test:8443/'],
-      grant_types: ['authorization_code'],
+      grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
     },
@@ -349,18 +395,26 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     },
   });
   expect(unbekannterScope.status()).toBe(400);
-  const refreshGrant = await request.post('/oauth/register', {
+  const chatGptRefreshRegistration = await request.post('/oauth/register', {
     data: {
-      client_name: 'Synthetischer Client mit Refresh-Grant',
+      client_name: 'ChatGPT MCP diagnostic',
       redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
-      scope: 'aktenplan.read',
     },
   });
-  expect(refreshGrant.status()).toBe(400);
-  expect(await refreshGrant.json()).toMatchObject({ error: 'invalid_client_metadata' });
+  expect(chatGptRefreshRegistration.status(), await chatGptRefreshRegistration.text()).toBe(201);
+  const confidentialRefreshRegistration = await request.post('/oauth/register', {
+    data: {
+      client_name: 'Synthetischer vertraulicher Refresh-Client',
+      redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'client_secret_post',
+    },
+  });
+  expect(confidentialRefreshRegistration.status()).toBe(400);
   const mehrereRessourcen = await request.get('/oauth/authorize', {
     params: new URLSearchParams([
       ['client_id', client.client_id],
@@ -470,11 +524,68 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     },
   });
   expect(tokenResponse.status(), await tokenResponse.text()).toBe(200);
-  const token = (await tokenResponse.json()) as { access_token: string };
-  const leseWerkzeuge = await werkzeugeAbrufen(request, '/mcp', token.access_token, 1);
+  const token = (await tokenResponse.json()) as {
+    access_token: string;
+    refresh_token?: string;
+  };
+  expect(token.refresh_token).toBeTruthy();
+  const scopeEscalation = await request.post('/oauth/token', {
+    form: {
+      grant_type: 'refresh_token',
+      refresh_token: token.refresh_token ?? '',
+      client_id: client.client_id,
+      scope: 'aktenplan.read aktenplan.verwalten',
+    },
+  });
+  expect(scopeEscalation.status()).toBe(400);
+  expect(await scopeEscalation.json()).toMatchObject({ error: 'invalid_scope' });
+  const resourceEscalation = await request.post('/oauth/token', {
+    form: {
+      grant_type: 'refresh_token',
+      refresh_token: token.refresh_token ?? '',
+      client_id: client.client_id,
+      resource: 'https://aktenplan.test:8443/mcp/lernzentrum',
+    },
+  });
+  expect(resourceEscalation.status()).toBe(400);
+  const refreshResponse = await request.post('/oauth/token', {
+    form: {
+      grant_type: 'refresh_token',
+      refresh_token: token.refresh_token ?? '',
+      client_id: client.client_id,
+      resource: 'https://aktenplan.test:8443/mcp',
+    },
+  });
+  expect(refreshResponse.status(), await refreshResponse.text()).toBe(200);
+  const refreshed = (await refreshResponse.json()) as {
+    access_token: string;
+    refresh_token?: string;
+  };
+  expect(refreshed.refresh_token).toBeTruthy();
+  expect(refreshed.refresh_token).not.toBe(token.refresh_token);
+  const leseWerkzeuge = await werkzeugeAbrufen(request, '/mcp', refreshed.access_token, 1);
   expect(leseWerkzeuge).toContain('search_aktenplan');
+  const werkzeugAntwort = await werkzeugAufrufen(
+    request,
+    '/mcp',
+    refreshed.access_token,
+    'search_aktenplan',
+    { query: 'A11' },
+    70,
+  );
+  const toolEvent = werkzeugAntwort
+    .split('\n')
+    .find((line) => line.startsWith('data: '))
+    ?.slice('data: '.length);
+  const toolResult: {
+    result?: { isError?: boolean; content?: Array<{ text?: string }> };
+  } = JSON.parse(toolEvent ?? '{}') as {
+    result?: { isError?: boolean; content?: Array<{ text?: string }> };
+  };
+  expect(toolResult.result?.isError).not.toBe(true);
+  expect(JSON.stringify(toolResult.result?.content)).toContain('A11');
 
-  const weitereTokens: Record<string, string> = { read: token.access_token };
+  const weitereTokens: Record<string, string> = { read: refreshed.access_token };
   for (const [name, scope, resource] of [
     [
       'kombiniert',
@@ -604,6 +715,88 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     data: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
   });
   expect(revokedMcpResponse.status(), await revokedMcpResponse.text()).toBe(401);
+  const revokedRefreshResponse = await request.post('/oauth/token', {
+    form: {
+      grant_type: 'refresh_token',
+      refresh_token: refreshed.refresh_token ?? '',
+      client_id: client.client_id,
+    },
+  });
+  expect(revokedRefreshResponse.status()).toBe(400);
+  expect(await revokedRefreshResponse.json()).toMatchObject({ error: 'invalid_grant' });
+
+  const replayRegistration = await request.post('/oauth/register', {
+    data: {
+      client_name: 'E2E Refresh-Replay-Client',
+      redirect_uris: [redirectUri],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    },
+  });
+  expect(replayRegistration.status(), await replayRegistration.text()).toBe(201);
+  const replayClient = (await replayRegistration.json()) as { client_id: string };
+  const replayVerifier = randomBytes(32).toString('base64url');
+  const replayChallenge = createHash('sha256').update(replayVerifier).digest('base64url');
+  const replayAuthorize = new URL('/oauth/authorize', 'https://aktenplan.test:8443');
+  replayAuthorize.searchParams.set('client_id', replayClient.client_id);
+  replayAuthorize.searchParams.set('response_type', 'code');
+  replayAuthorize.searchParams.set('redirect_uri', redirectUri);
+  replayAuthorize.searchParams.set('scope', 'openid aktenplan.read');
+  replayAuthorize.searchParams.set('resource', 'https://aktenplan.test:8443/mcp');
+  replayAuthorize.searchParams.set('state', 'refresh-replay-state');
+  replayAuthorize.searchParams.set('code_challenge', replayChallenge);
+  replayAuthorize.searchParams.set('code_challenge_method', 'S256');
+  await page.goto(replayAuthorize.href);
+  await expect(page.getByRole('heading', { name: 'Zugriff freigeben' })).toBeVisible();
+  const replayConsent = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && response.url().includes('/passkey-interaction/'),
+  );
+  await page.getByRole('button', { name: 'Freigeben' }).click();
+  expect((await replayConsent).status()).toBe(303);
+  await expect.poll(() => page.url()).toContain('code=');
+  const replayCode = new URL(page.url()).searchParams.get('code');
+  expect(replayCode).toBeTruthy();
+  const replayCodeExchange = await request.post('/oauth/token', {
+    form: {
+      grant_type: 'authorization_code',
+      code: replayCode ?? '',
+      redirect_uri: redirectUri,
+      client_id: replayClient.client_id,
+      code_verifier: replayVerifier,
+    },
+  });
+  expect(replayCodeExchange.status(), await replayCodeExchange.text()).toBe(200);
+  const replayInitialTokens = (await replayCodeExchange.json()) as { refresh_token: string };
+  const replayRotation = await request.post('/oauth/token', {
+    form: {
+      grant_type: 'refresh_token',
+      refresh_token: replayInitialTokens.refresh_token,
+      client_id: replayClient.client_id,
+    },
+  });
+  expect(replayRotation.status(), await replayRotation.text()).toBe(200);
+  const replayRotatedTokens = (await replayRotation.json()) as { refresh_token: string };
+  expect(replayRotatedTokens.refresh_token).not.toBe(replayInitialTokens.refresh_token);
+  const replayedToken = await request.post('/oauth/token', {
+    form: {
+      grant_type: 'refresh_token',
+      refresh_token: replayInitialTokens.refresh_token,
+      client_id: replayClient.client_id,
+    },
+  });
+  expect(replayedToken.status()).toBe(400);
+  expect(await replayedToken.json()).toMatchObject({ error: 'invalid_grant' });
+  const tokenAfterReplay = await request.post('/oauth/token', {
+    form: {
+      grant_type: 'refresh_token',
+      refresh_token: replayRotatedTokens.refresh_token,
+      client_id: replayClient.client_id,
+    },
+  });
+  expect(tokenAfterReplay.status()).toBe(400);
+  expect(await tokenAfterReplay.json()).toMatchObject({ error: 'invalid_grant' });
   await new Promise<void>((resolve, reject) =>
     callbackServer.close((error) => (error ? reject(error) : resolve())),
   );

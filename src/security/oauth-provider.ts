@@ -2,7 +2,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import Provider, { errors } from 'oidc-provider';
-import type { Account, ResourceServer } from 'oidc-provider';
+import type { Account, Client, ResourceServer } from 'oidc-provider';
 import type Database from 'better-sqlite3';
 import type { AppConfig } from '../config/env.js';
 import { SqliteOidcAdapter } from './oidc-adapter.js';
@@ -36,6 +36,42 @@ export function scopesFuerRessource(issuer: string, resource: string): readonly 
   if (resource === lernzentrumResource(issuer)) return [LERNZENTRUM_SCOPE];
   if (resource === mcpResource(issuer)) return MCP_RESOURCE_SCOPES;
   return [];
+}
+
+interface RefreshGrantSource {
+  resource?: string | string[] | undefined;
+  scopes: ReadonlySet<string>;
+}
+
+/** Erteilt Refresh-Tokens nur für Public Clients und tatsächlich freigegebene MCP-Ressourcenscopes. */
+export function canIssueMcpRefreshToken(
+  client: Pick<Client, 'clientAuthMethod' | 'grantTypeAllowed'> | undefined,
+  source: RefreshGrantSource,
+  issuer: string,
+): boolean {
+  if (
+    !client ||
+    client.clientAuthMethod !== 'none' ||
+    !client.grantTypeAllowed('refresh_token') ||
+    typeof source.resource !== 'string'
+  )
+    return false;
+  return scopesFuerRessource(issuer, source.resource).some((scope) => source.scopes.has(scope));
+}
+
+/** Lädt nur aktive Konten; oidc-provider ruft dies auch vor der Refresh-Ausgabe auf. */
+export function findOAuthAccount(
+  database: Database.Database,
+  accountId: string,
+): Promise<Account | undefined> {
+  const account = database
+    .prepare('SELECT id, display_name FROM users WHERE id=? AND revoked_at IS NULL')
+    .get(accountId) as { id: string; display_name: string } | undefined;
+  if (!account) return Promise.resolve(undefined);
+  return Promise.resolve({
+    accountId: account.id,
+    claims: () => ({ sub: account.id, name: account.display_name }),
+  });
 }
 
 /** Prüft alle Authorization-Request-Scopes gegen genau eine bekannte Ressource. */
@@ -153,6 +189,14 @@ export async function createOAuthProvider(
     // oidc-provider nutzt diese Liste auch zur RFC-7591-DCR-Validierung.
     // Die Ressourcenzuordnung bleibt zusätzlich in getResourceServerInfo bindend.
     scopes: ['openid', ...MCP_RESOURCE_SCOPES],
+    // ChatGPT registriert Public Clients ohne Scope-Metadatum. Refresh wird erst
+    // nach Benutzerzustimmung für einen wirklich erteilten Ressourcenscope ausgegeben.
+    issueRefreshToken: (_ctx, client, source) => canIssueMcpRefreshToken(client, source, issuer),
+    // Consent-gebundene MCP-Refresh-Tokens überleben die Browser-Sitzung, bleiben
+    // aber providerseitig auf 14 Tage begrenzt und bei Public Clients rotiert.
+    expiresWithSession: (ctx, source) => !canIssueMcpRefreshToken(ctx.oidc.client, source, issuer),
+    rotateRefreshToken: true,
+    clientAuthMethods: ['none'],
     features: {
       devInteractions: { enabled: false },
       registration: { enabled: true },
@@ -174,16 +218,7 @@ export async function createOAuthProvider(
       userinfo: { enabled: false },
       clientIdMetadataDocument: { enabled: false },
     },
-    findAccount: (_ctx, accountId): Promise<Account | undefined> => {
-      const account = database
-        .prepare('SELECT id, display_name FROM users WHERE id=? AND revoked_at IS NULL')
-        .get(accountId) as { id: string; display_name: string } | undefined;
-      if (!account) return Promise.resolve(undefined);
-      return Promise.resolve({
-        accountId: account.id,
-        claims: () => ({ sub: account.id, name: account.display_name }),
-      });
-    },
+    findAccount: (_ctx, accountId) => findOAuthAccount(database, accountId),
   };
   const provider = new Provider(issuer, options);
   provider.proxy = config.NODE_ENV === 'production';
