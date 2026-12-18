@@ -17,6 +17,7 @@ import { validatePushPayload, verifyGithubSignature } from './security/webhook.j
 import { registerMcpHttp } from './mcp/http.js';
 import { withSyncLock } from './security/sync-lock.js';
 import { createOAuthProvider, pruefeMcpAutorisierung } from './security/oauth-provider.js';
+import { oauthDcrDiagnose } from './security/oauth-diagnostics.js';
 import { registerOAuthInteractionRoutes } from './security/auth.js';
 import { registerLearningRoutes } from './learning/routes.js';
 import { registerAsnRoutes } from './asn/routes.js';
@@ -67,6 +68,8 @@ oauthProvider.on('registration_create.error', (context, error) => {
   const issuer = config.APP_URL.replace(/\/$/u, '');
   const url = new URL(context.url, issuer);
   const rawCode = 'error' in error ? error.error : undefined;
+  const rawDescription = 'error_description' in error ? error.error_description : undefined;
+  const diagnose = oauthDcrDiagnose(rawDescription, context.oidc.body);
   const incomingRequestId = context.req.headers['x-request-id'];
   const requestId =
     typeof incomingRequestId === 'string' && /^[A-Za-z0-9._-]{1,128}$/u.test(incomingRequestId)
@@ -91,6 +94,13 @@ oauthProvider.on('registration_create.error', (context, error) => {
       status:
         'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 400,
       errorCode,
+      dcrReason: diagnose.reason,
+      dcrField: diagnose.field,
+      grantTypes: diagnose.grantTypes,
+      responseTypes: diagnose.responseTypes,
+      tokenEndpointAuthMethods: diagnose.tokenEndpointAuthMethods,
+      scopes: diagnose.scopes,
+      redirectUris: diagnose.redirectUris,
       phase: 'dynamic_client_registration',
     },
     'OAuth-Clientregistrierung abgelehnt',

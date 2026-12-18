@@ -349,6 +349,18 @@ test('Passkey, mehrere Credentials, OAuth-PKCE, MCP-Aufruf und Widerruf funktion
     },
   });
   expect(unbekannterScope.status()).toBe(400);
+  const refreshGrant = await request.post('/oauth/register', {
+    data: {
+      client_name: 'Synthetischer Client mit Refresh-Grant',
+      redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+      scope: 'aktenplan.read',
+    },
+  });
+  expect(refreshGrant.status()).toBe(400);
+  expect(await refreshGrant.json()).toMatchObject({ error: 'invalid_client_metadata' });
   const mehrereRessourcen = await request.get('/oauth/authorize', {
     params: new URLSearchParams([
       ['client_id', client.client_id],
