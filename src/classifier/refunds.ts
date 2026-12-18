@@ -19,7 +19,7 @@ const openPattern = /offen|noch nicht|beantragt|antrag|geprüft werden/iu;
 const applicationPattern =
   /erstattungsantrag|kostenantrag|reisekostenantrag|antrag\s+auf\s+(?:kosten|aufwands)?erstattung/iu;
 const payoutRolePattern =
-  /auszahlung|ausgezahlt|erstattung|erstattet|zahlungsempfänger|begünstigt|empfänger|zahlbar\s+an|an\s/iu;
+  /auszahlung|ausgezahlt|erstattung|erstattet|zahlungsempfänger|begünstigt|zahlbar\s+an/iu;
 // Die reale Konvention lautet „Private/Persönliche Nachweise … Erstattung“;
 // allgemeine Zahlungs- oder Bankhinweise genügen nicht.
 const hintPattern =
@@ -125,9 +125,10 @@ function payoutToConfiguredMember(
   facts: DocumentFacts,
   ocr: string,
   options: ClassifierOptions,
-): string | null {
+): boolean {
   const normalized = normalizeOcr(ocr);
   const mentioned = [
+    facts.mainConcern,
     facts.recipient,
     facts.counterparty,
     ...(facts.affectedPersons ?? []),
@@ -143,9 +144,9 @@ function payoutToConfiguredMember(
     const index = indexOfName(normalized, member);
     if (index < 0) continue;
     const prefix = normalized.slice(Math.max(0, index - 60), index);
-    if (payoutRolePattern.test(prefix)) return member.key;
+    if (payoutRolePattern.test(prefix)) return true;
   }
-  return null;
+  return false;
 }
 
 function factText(facts: DocumentFacts): string {
@@ -171,8 +172,6 @@ export interface RefundEvidence {
   readonly settled: boolean;
   /** Ein tatsächlicher Erstattungsantrag liegt vor. */
   readonly application: boolean;
-  /** Datensparsame Kennung der auszahlenden Konvention (kein Personenname). */
-  readonly payoutKey: string | null;
   /** Aktenzeichen mit passendem Snapshot-Hinweis. */
   readonly hintCodes: readonly string[];
   /** Kaufgegenstand aus einem beigefügten Beleg, nur bei ausdrücklichem Beleg. */
@@ -187,7 +186,6 @@ const noEvidence = (reason: string, hintCodes: readonly string[]): RefundEvidenc
   detected: false,
   settled: false,
   application: false,
-  payoutKey: null,
   hintCodes,
   purchaseSubject: null,
   receiptDate: null,
@@ -228,8 +226,8 @@ export function detectRefundEvidence(
     return noEvidence('Kein privater Archivkontext für einen Erstattungsnachweis.', hintCodes);
   if (!hintCodes.length)
     return noEvidence('Keine Erstattungsposition mit Fachhinweis im aktiven Snapshot.', hintCodes);
-  const payoutKey = payoutToConfiguredMember(facts, ocr, options);
-  if (!payoutKey)
+  const payout = payoutToConfiguredMember(facts, ocr, options);
+  if (!payout)
     return noEvidence(
       'Keine Auszahlung an eine eindeutig identifizierte Archivperson belegt.',
       hintCodes,
@@ -238,7 +236,6 @@ export function detectRefundEvidence(
     detected: true,
     settled,
     application,
-    payoutKey,
     hintCodes,
     purchaseSubject,
     receiptDate,

@@ -102,7 +102,24 @@ Es werden **keine neuen YAML-Felder** eingeführt. Die Archivkonvention wird üb
 
 Die Anwendung erkennt daraus keine festen Codes, Namen oder Organisationen: sie sucht Positionen, deren Hinweis „private/persönliche Nachweise … Erstattung/Auslagen" beschreibt, und verlangt zusätzlich eine im OCR belegte Auszahlung an eine Person aus der geschützten Konfiguration (`CLASSIFIER_ARCHIVE_MEMBERS`, `CLASSIFIER_ALIASES`, `CLASSIFIER_PERSONS`). Ohne passenden Hinweis oder ohne Auszahlungsbeleg bleibt die bisherige Zuordnung aktiv. Eine rein institutionelle Buchung, eine Drittzahlung und ein Privatkauf werden nicht als private Erstattung gewertet.
 
-Kanonische Typen bleiben in `metadaten/dokumenttypen.yaml` führend. Für abgewickelte Auslagenerstattungen ist `Abrechnung` mit Synonymen wie `Auslagenabrechnung` und `Kirchliche Ausgabeabrechnung` zuständig; echte Anträge gehören zu `Erstattungsantrag` (`Antrag auf Auslagenerstattung`). Fehlt ein solches Synonym im Datenrepository, wird die erkannte Bezeichnung nicht erfunden, sondern der kanonische Auffangtyp gemeldet. Das Datenrepository kann Synonyme und Hinweise ohne Anwendungsänderung ergänzen; die Positionen selbst werden nicht umsortiert oder wiederverwendet.
+Kanonische Typen bleiben in `metadaten/dokumenttypen.yaml` führend. Für abgewickelte Auslagenerstattungen ist `Abrechnung` mit Synonymen wie `Auslagenabrechnung` und `Kirchliche Ausgabeabrechnung` zuständig; echte Anträge gehören zu `Erstattungsantrag` (`Antrag auf Auslagenerstattung`). Ein `Fahrschulnachweis` wird über das Synonym bei `Bescheinigung` aufgelöst und nicht als `Sonstiges` gemeldet:
+
+```yaml
+# metadaten/dokumenttypen.yaml – Ausschnitt
+- name: Abrechnung
+  synonyme:
+    - Auslagenabrechnung
+    - Kirchliche Ausgabeabrechnung
+- name: Bescheinigung
+  synonyme:
+    - Lohnsteuerbescheinigung
+    - Spendenbescheinigung
+    - Fahrschulnachweis
+- name: Erstattungsantrag
+  synonyme: [Reisekostenantrag, Antrag auf Auslagenerstattung]
+```
+
+Fehlt ein solches Synonym im Datenrepository, wird die erkannte Bezeichnung nicht erfunden, sondern der kanonische Auffangtyp mit Prüfbedarf gemeldet. Das Datenrepository kann Synonyme und Hinweise ohne Anwendungsänderung ergänzen; die Positionen selbst werden nicht umsortiert oder wiederverwendet.
 
 ## Normalisiertes internes Modell (kein YAML-Format)
 

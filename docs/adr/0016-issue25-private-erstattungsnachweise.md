@@ -23,6 +23,14 @@ Fortführung von [ADR 0015](0015-issue24-klassifikationszuverlaessigkeit.md) und
 - Der bloße Hinweis „unleserlich" entwertet sonst lesbaren kurzen Text nicht mehr; die Funktion muss bei praktisch unleserlichem Scan zusammenhängend belegt sein.
 - Generische Rollenbezeichnungen gelten als Platzhalter und werden nicht als Korrespondent gespeichert.
 
+## Verbleibende Grenzen
+
+- Die Erkennung setzt eine im OCR belegte Auszahlungsrolle und eine im Snapshot vorhandene Fachkonvention voraus. Fehlt einer der Belege, bleibt die bisherige Zuordnung aktiv; ein solcher Fall wird nicht automatisch als Erstattung erraten.
+- Der Betreffzusatz nennt nur einen ausdrücklich als Kaufgegenstand dokumentierten Gegenstand. Ein Händlername allein wird nicht als Kaufgegenstand erfunden.
+- Ein uneindeutiger oder unbekannter Dokumenttyp behält seinen Prüfbedarf; die Erstattungskonvention senkt die Review-Schwelle nicht.
+- Die Modellauswahl bleibt als zweite KI-Stufe bestehen. Der Diagnoseexport unterscheidet fehlende Suche von Verlust im Kandidatenlimit, ersetzt aber keine fachliche Prüfung widersprüchlicher Angaben.
+- Zwei im OCR belegte Abrechnungsmonate über die gesamte Textlänge hinweg sperren die Ableitung; die Monatserkennung selbst bleibt auf die Überschrift angewiesen und erkennt keine Monatsangabe ohne Abrechnungskontext.
+
 ## Folgen
 
 Synthetische Fixtures unter `test/fixtures/classifier-issue25` und Tests unter `test/classifier/issue25.test.ts`. Es sind keine neuen YAML-Felder nötig: die Konvention wird über den bestehenden `classification_hint` und `register/stichwoerter.yaml` abgebildet; Beispiele stehen in [YAML-Datenvertrag](../yaml-schema.md) und [Paperless-AI-Klassifikation](../paperless-ai-klassifikation.md). Maximal zwei Modellaufrufe, ACL-Schutzregeln und der Paperless-AI-Vertrag bleiben unverändert. Der Nachtest ist in [Diagnose und Nachtest](../betrieb/diagnose-paperless-ai.md) ergänzt.

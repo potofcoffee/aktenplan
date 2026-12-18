@@ -250,6 +250,7 @@ export function sanitizeDiagnosticTrace(
           settled: trace.refund.settled,
           application: trace.refund.application,
           hintCodes: trace.refund.hintCodes,
+          receiptDate: maskedDate(trace.refund.receiptDate),
           reason: safeText(trace.refund.reason, includeFacts),
         }
       : null,

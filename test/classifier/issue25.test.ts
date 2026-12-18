@@ -346,6 +346,18 @@ describe('Issue #25 – verbliebene Datumsfälle', () => {
     expect(expectDates(trace).ruleReason).toContain('Mehr unterschiedliche');
   });
 
+  it('erkennt einen zweiten Abrechnungsmonat auch außerhalb der Überschrift', async () => {
+    const filler = 'x'.repeat(450);
+    const { result, trace } = await run(
+      salaryFacts(),
+      `Gehaltsmitteilung für Juni 2025. Ausgestellt am 01.06.2025. ${filler} Abrechnungszeitraum Dezember 2024.`,
+      'P64.4',
+    );
+    expectClassified(result);
+    expect(result.documentDate).toBe('');
+    expect(expectDates(trace).ruleReason).toContain('Mehr unterschiedliche');
+  });
+
   it('setzt Datum und Titelpräfix im Paperless-AI-Vertrag konsistent', async () => {
     const { result } = await run(
       salaryFacts({ issueDate: '2025-06-02' }),
@@ -393,31 +405,31 @@ describe('Issue #25 – verbliebene Datumsfälle', () => {
   });
 });
 
-describe('Issue #25 – private Auslagennachweise', () => {
-  const variants = [
-    {
-      name: 'kurzer Beleg mit schwer lesbarem Zweck',
-      purpose: 'unleserlich',
-      receipt: '',
-    },
-    {
-      name: 'Beleg mit Lebensmittelbon',
-      purpose: 'Verauslagung',
-      receipt: 'Kassenbon Lebensmittel\nKaufdatum 02.06.2025\nKaufgegenstand Lebensmittel',
-    },
-    {
-      name: 'Beleg mit Möbelhausbon',
-      purpose: 'Verauslagung',
-      receipt: 'Möbelhausbon\nKaufdatum 02.06.2025\nKaufgegenstand Bürostuhl',
-    },
-    {
-      name: 'Beleg mit Baumarktbon',
-      purpose: 'Verauslagung',
-      receipt: 'Baumarktbon\nKaufdatum 02.06.2025\nKaufgegenstand Werkzeug',
-    },
-  ] as const;
+const refundVariants = [
+  {
+    name: 'kurzer Beleg mit schwer lesbarem Zweck',
+    purpose: 'unleserlich',
+    receipt: '',
+  },
+  {
+    name: 'Beleg mit Lebensmittelbon',
+    purpose: 'Verauslagung',
+    receipt: 'Kassenbon Lebensmittel\nKaufdatum 02.06.2025\nKaufgegenstand Lebensmittel',
+  },
+  {
+    name: 'Beleg mit Möbelhausbon',
+    purpose: 'Verauslagung',
+    receipt: 'Möbelhausbon\nKaufdatum 02.06.2025\nKaufgegenstand Bürostuhl',
+  },
+  {
+    name: 'Beleg mit Baumarktbon',
+    purpose: 'Verauslagung',
+    receipt: 'Baumarktbon\nKaufdatum 02.06.2025\nKaufgegenstand Werkzeug',
+  },
+] as const;
 
-  it.each(variants)('ordnet $name HTTP 200 und P64.7 zu', async (variant) => {
+describe('Issue #25 – private Auslagennachweise', () => {
+  it.each(refundVariants)('ordnet $name HTTP 200 und P64.7 zu', async (variant) => {
     const facts = refundFacts({ secondary: variant.receipt ? ['Kassenbon'] : [] });
     const { result, trace } = await run(
       facts,
@@ -482,6 +494,48 @@ describe('Issue #25 – private Auslagennachweise', () => {
     );
     expectClassified(result);
     expect(result.tags).not.toContain('Handlungsbedarf');
+  });
+
+  it('erkennt die Auszahlung auch bei Nennung nur im Hauptanliegen', async () => {
+    const facts = {
+      ...refundFacts({ recipient: null, affected: [] }),
+      mainConcern: `Erstattung beruflicher Auslagen an ${member}`,
+      additionalInformation: [],
+      subjects: [],
+    };
+    const { result, trace } = await run(facts, refundOcr('Verauslagung'), 'P64.7');
+    expectClassified(result);
+    expect(result.code).toBe('P64.7');
+    expect(trace.refund?.detected).toBe(true);
+  });
+
+  it('lässt einen nicht validierten Namen nicht über den Kaufgegenstand in den Titel gelangen', async () => {
+    const configuredButUnvalidated: ClassifierOptions = {
+      ...options,
+      archiveMembers: [member, otherMember],
+      aliases: { 'N. Beispiel': otherMember },
+    };
+    const { result } = await run(
+      refundFacts(),
+      refundOcr('Verauslagung', `Kassenbon\nKaufgegenstand Geschenk für ${otherMember}`),
+      'P64.7',
+      configuredButUnvalidated,
+    );
+    expectClassified(result);
+    expect(result.title).not.toContain(otherMember);
+    expect(result.title).toContain('Kaufgegenstand Geschenk');
+  });
+
+  it('behält den Prüfbedarf bei einem tatsächlich unbekannten Dokumenttyp', async () => {
+    const facts = {
+      ...refundFacts({ documentType: 'UnbekannterSonderbeleg' }),
+      documentTypeSynonyms: [],
+      preciseDocumentType: null,
+    };
+    const { result } = await run(facts, refundOcr('Verauslagung'), 'P64.7');
+    expectClassified(result);
+    expect(result.tags).toContain('Zuordnung prüfen');
+    expect(result.documentType).toBe('Sonstiges');
   });
 
   it('lehnt denselben Bon ohne Buchungsbeleg ab', async () => {
@@ -593,6 +647,16 @@ describe('Issue #25 – OCR-Beleg und Metadaten', () => {
     const { result } = await run(
       salaryFacts({ issueDate: '2025-06-01' }),
       'Gehaltsmitteilung für Juni 2025. Ausgestellt am 01.06.2025.',
+      'P64.4',
+    );
+    expectClassified(result);
+    expect(result.documentDate).toBe('2025-06-01');
+  });
+
+  it('lässt einen lesbaren Kurzbeleg trotz des Wortes unleserlich zu', async () => {
+    const { result } = await run(
+      salaryFacts({ issueDate: '2025-06-01' }),
+      'Unleserlich. Gehaltsmitteilung für Juni 2025. Ausgestellt am 01.06.2025.',
       'P64.4',
     );
     expectClassified(result);
@@ -749,7 +813,10 @@ describe('Issue #25 – HTTP-Vertrag', () => {
       CLASSIFIER_PERSONS: JSON.stringify([person]),
     }) as AppConfig;
 
-  const body = (withCorrespondent: 'none' | 'optional' | 'required'): Record<string, unknown> => {
+  const body = (
+    withCorrespondent: 'none' | 'optional' | 'required',
+    ocr = refundOcr('Verauslagung', 'Kassenbon\nKaufdatum 02.06.2025\nKaufgegenstand Werkzeug'),
+  ): Record<string, unknown> => {
     const properties: Record<string, unknown> = { ...paperlessAi411Schema.properties };
     const required = [...paperlessAi411Schema.required];
     if (withCorrespondent !== 'none') {
@@ -766,7 +833,7 @@ describe('Issue #25 – HTTP-Vertrag', () => {
         { role: 'system', content: 'Analysiere das Dokument.' },
         {
           role: 'user',
-          content: `Today's date: 2026-12-18\n\nDocument content:\n"""\n${refundOcr('Verauslagung', 'Kassenbon\nKaufdatum 02.06.2025\nKaufgegenstand Werkzeug')}\n"""`,
+          content: `Today's date: 2026-12-18\n\nDocument content:\n"""\n${ocr}\n"""`,
         },
       ],
       response_format: {
@@ -782,16 +849,16 @@ describe('Issue #25 – HTTP-Vertrag', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  const stubModel = (facts: Record<string, unknown> = refundFacts()): void => {
+  const stubModel = (
+    facts: Record<string, unknown> = refundFacts(),
+    selection: Record<string, unknown> = { candidateId: 'c1', reason: 'Synthetisch' },
+  ): void => {
     let index = 0;
     vi.stubGlobal(
       'fetch',
       vi.fn(() => {
         index += 1;
-        const content =
-          index === 1
-            ? JSON.stringify(facts)
-            : JSON.stringify({ candidateId: 'c1', reason: 'Synthetisch' });
+        const content = index === 1 ? JSON.stringify(facts) : JSON.stringify(selection);
         return Promise.resolve(
           new Response(
             JSON.stringify({
@@ -805,15 +872,15 @@ describe('Issue #25 – HTTP-Vertrag', () => {
     );
   };
 
-  it('liefert für den Erstattungsnachweis HTTP 200 mit P64.7', async () => {
-    stubModel();
+  it.each(refundVariants)('liefert für $name HTTP 200 mit P64.7', async (variant) => {
+    stubModel(refundFacts({ secondary: variant.receipt ? ['Kassenbon'] : [] }));
     const app = Fastify({ logger: false });
     registerClassifierRoutes(app, config(), () => plan);
     const response = await app.inject({
       method: 'POST',
       url: '/v1/chat/completions',
       headers: { authorization: `Bearer ${token}` },
-      payload: body('optional'),
+      payload: body('optional', refundOcr(variant.purpose, variant.receipt)),
     });
     expect(response.statusCode, response.body).toBe(200);
     const parsed = JSON.parse(response.body) as {
@@ -827,6 +894,45 @@ describe('Issue #25 – HTTP-Vertrag', () => {
     expect(output['document_date']).toBe('2025-06-04');
     expect(JSON.stringify(output)).toContain('P64.7');
     expect(JSON.stringify(output)).not.toContain('Dienstlich – prüfen');
+    await app.close();
+  });
+
+  it.each([
+    {
+      name: 'Bon ohne Buchungsbeleg',
+      facts: refundFacts({
+        documentType: 'Quittung',
+        mainConcern: 'Privater Einkauf',
+        recipient: null,
+        affected: [],
+        positions: [],
+        secondary: ['Kassenbon'],
+      }),
+      ocr: 'Kassenbon Lebensmittel\nKaufdatum 02.06.2025',
+    },
+    {
+      name: 'fremder Zahlungsempfänger',
+      facts: refundFacts({
+        recipient: 'Fremde Zahlungsempfängerin',
+        affected: [],
+        positions: [],
+      }),
+      ocr: refundOcr('Verauslagung').replaceAll(member, 'Fremde Zahlungsempfängerin'),
+    },
+  ])('vergibt bei $name keine private Erstattung', async (item) => {
+    stubModel(item.facts, { candidateId: null, reason: 'Synthetisch' });
+    const app = Fastify({ logger: false });
+    registerClassifierRoutes(app, config(), () => plan);
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/chat/completions',
+      headers: { authorization: `Bearer ${token}` },
+      payload: body('optional', item.ocr),
+    });
+    expect(response.statusCode, response.body).toBe(422);
+    const error = (JSON.parse(response.body) as { error: { code: string } }).error;
+    expect(error.code).toBe('classification_review_required');
+    expect(response.body).not.toContain('P64.7');
     await app.close();
   });
 

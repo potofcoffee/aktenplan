@@ -119,10 +119,9 @@ export function ocrIllegible(ocr: string): boolean {
   if (/\b(?:xxxx|xx xx|xx xx xxxx|\?\?)\b/iu.test(normalized)) return true;
   // Praktisch unleserlicher Scan: fast keine Buchstaben, nur Rauschen oder Fragmente.
   const letters = normalized.replace(/[^\p{L}]/gu, '').length;
-  const noisy = normalized.length >= 8 && letters / normalized.length < 0.3;
-  if (noisy) return true;
-  // Der bloße Hinweis „unleserlich“ entwertet sonst lesbaren, kurzen Text nicht.
-  return /\bunleserlich\b/iu.test(normalized) && normalized.length < 40;
+  // Der bloße Hinweis „unleserlich“ entwertet lesbaren Text nicht; die Funktion
+  // muss bei unleserlichem Scan als zusammenhängende Formulierung belegt sein.
+  return normalized.length >= 8 && letters / normalized.length < 0.3;
 }
 
 /**

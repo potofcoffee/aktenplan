@@ -256,6 +256,7 @@ async function classifyDocumentPipeline(
       settled: refund.settled,
       application: refund.application,
       hintCodes: refund.hintCodes,
+      receiptDate: refund.receiptDate,
       reason: refund.reason,
     };
 
@@ -323,20 +324,19 @@ async function classifyDocumentPipeline(
     const needsMapping = refund.application
       ? typeResolution.canonical !== 'Antrag'
       : typeResolution.canonical !== 'Abrechnung';
-    if (target && needsMapping) {
+    // Ein unsicherer oder mehrdeutiger Typ behält seinen Prüfbedarf; die
+    // Erstattungskonvention senkt die Review-Schwelle nicht pauschal.
+    if (target && needsMapping && !typeResolution.unknown && !typeResolution.ambiguous) {
       effectiveType = {
         ...typeResolution,
         canonical: target.name,
-        matchedSynonym: typeResolution.matchedSynonym ?? 'Erstattungskonvention',
-        unknown: false,
-        ambiguous: false,
       };
       if (trace)
         trace.documentTypeResolution = {
           recognized: effectiveType.precise,
           canonical: effectiveType.canonical,
-          ambiguous: false,
-          unknown: false,
+          ambiguous: effectiveType.ambiguous,
+          unknown: effectiveType.unknown,
           matchedSynonym: effectiveType.matchedSynonym,
         };
     }
@@ -467,11 +467,22 @@ async function classifyDocumentPipeline(
       conflict: null,
       deviationJustification: null,
     };
-  if (refund.detected && !candidates.some((candidate) => refund.hintCodes.includes(candidate.code)))
+  if (
+    refund.detected &&
+    !candidates.some((candidate) => refund.hintCodes.includes(candidate.code))
+  ) {
+    const limitLoss = refund.hintCodes.some((code) =>
+      trace?.search.filtered.some(
+        (entry) => entry.code === code && entry.reason.includes('Kandidatenlimit'),
+      ),
+    );
     recordRejection(
       trace,
-      'Erstattungsposition mit Fachhinweis fehlt im Kandidatenangebot (Suche oder Kandidatenlimit).',
+      limitLoss
+        ? 'Erstattungsposition mit Fachhinweis im Kandidatenlimit verloren.'
+        : 'Erstattungsposition mit Fachhinweis von der Suche nicht gefunden.',
     );
+  }
   if (dateUncertain) {
     for (const reason of dateResolution.diagnostics.roleConflicts) recordRejection(trace, reason);
     recordRejection(

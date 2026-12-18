@@ -96,8 +96,23 @@ export function buildSubject(
     )
     .replace(/^(?:für|von|vom|zu|zum|zur|mit|an|auf|über|wegen|durch|als|und|oder)\s+/iu, '');
   cleaned = collapsed(cleaned);
-  if (addendum && addendum.trim() && cleaned)
-    cleaned = collapsed(`${cleaned} – Kaufgegenstand ${collapsed(addendum).slice(0, 60)}`);
+  if (addendum && addendum.trim() && cleaned) {
+    // Auch der Betreffzusatz darf keine nicht validierten Personennamen enthalten.
+    let safeAddendum = collapsed(addendum).slice(0, 60);
+    for (const name of [
+      ...validatedNames,
+      ...configuredNames.map((value) => collapsed(normalizePersonName(value))),
+    ]) {
+      const before = safeAddendum;
+      safeAddendum = removeName(safeAddendum, name);
+      if (safeAddendum !== before && !removed.includes(name)) removed.push(name);
+    }
+    safeAddendum = safeAddendum
+      .replace(/^(?:für|von|vom|zu|zum|zur|mit|an|auf|über|wegen|durch|als)\s+/iu, '')
+      .replace(/\s+(?:für|von|vom|zu|zum|zur|mit|an|auf|über|wegen|durch|als)\s*$/iu, '')
+      .trim();
+    if (safeAddendum) cleaned = collapsed(`${cleaned} – Kaufgegenstand ${safeAddendum}`);
+  }
 
   let fallbackUsed = false;
   let rule = 'Betreff übernommen';

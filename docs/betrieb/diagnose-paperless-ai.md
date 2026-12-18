@@ -45,7 +45,7 @@ Vor jeder erneuten Analyse oder Wiederholung: gespeicherten Zustand prüfen. Ein
 
 ## Ergänzender Nachtest nach Issue #25
 
-1. `./aktenplan check` ausführen. Die 40 synthetischen Fälle aus `test/classifier/issue25.test.ts` laufen ohne echten Modellzugang; insgesamt sind 424 Tests grün.
+1. `./aktenplan check` ausführen. Die 51 synthetischen Fälle aus `test/classifier/issue25.test.ts` laufen ohne echten Modellzugang; insgesamt sind 434 Tests grün.
 2. Im authentifizierten Playground vier Varianten desselben synthetischen Vorgangs analysieren: kurzer Buchungsbeleg mit schwer lesbarem Verwendungszweck sowie Belege mit Lebensmittel-, Möbelhaus- und Baumarktbon, jeweils mit Auszahlung an eine konfigurierte Archivperson und privatem Kontext. Erwartung: HTTP 200, `P64.7`, kanonischer Typ `Abrechnung`, korrespondierende auszahlende Stelle, kein `dienstlich` und kein `Dienstlich – prüfen` allein wegen des Formulars.
 3. Negativfälle im selben Playground: identischer Bon ohne Buchungsbeleg, Zahlung an eine fremde Person und rein institutioneller Beleg. Erwartung: keine private Erstattung, unveränderte Review-Schwelle, kein ACL-Freigabe-Tag.
 4. Datumsfälle mit den Synthetiktexten „Gehaltsmitteilung 123 456 000 für Januar 2025", „… für September 2025" und „Gehaltsmitteilung für März 2026" prüfen – jeweils mit einem neutralen Bestandsdatum im OCR. Erwartung: `2025-01-01`, `2025-09-01`, `2026-03-01`, Titelpräfix `P64.4_…`, Regelstatus „Angewendet". Ein ausdrücklich belegtes Ausstellungsdatum behält Vorrang; zwei belegte Monate bleiben datumsfrei.

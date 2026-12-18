@@ -223,6 +223,9 @@ export function evaluateDateRules(context: RuleContext): DateRuleEvaluation {
     return reject('Kein eindeutiger Abrechnungsmonat mit OCR-Beleg vorhanden.');
   if (evidenced.length > 1)
     return reject('Mehr unterschiedliche Abrechnungsmonate im OCR-Text; keine Ableitung.');
+  // Ein zweiter belegter Monat kann auch erst nach dem Überschriftskopf stehen.
+  if (monthsInOcr(ocr, false).length > 1)
+    return reject('Mehr unterschiedliche Abrechnungsmonate im OCR-Text; keine Ableitung.');
   const proposed = modelMonths(facts);
   if (proposed.length > 1)
     return reject('Mehr unterschiedliche Abrechnungsmonate in den Fakten; keine Ableitung.');

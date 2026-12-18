@@ -313,6 +313,8 @@ export interface ClassificationTrace {
     readonly settled: boolean;
     readonly application: boolean;
     readonly hintCodes: readonly string[];
+    /** Kaufdatum des Anhangs, getrennt vom Dokumentdatum; im Export maskiert. */
+    readonly receiptDate: string | null;
     readonly reason: string;
   } | null;
   /** Deterministisch abgeleitete Tags inklusive ACL und Regelbegründung. */
