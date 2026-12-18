@@ -91,6 +91,19 @@ describe('Eingabevalidierung und Ruhezone', () => {
     if (zuGross.ok) expect(zuGross.hinweise).toEqual([]);
   });
 
+  it('schaltet den zweizeiligen Text standardmäßig aus und nur mit „an“ ein', () => {
+    const standard = validateAsnInput(basis);
+    expect(standard.ok).toBe(true);
+    if (standard.ok) expect(standard.settings.zweizeilig).toBe(false);
+    const aus = validateAsnInput({ ...basis, zweizeilig: 'aus' });
+    expect(aus.ok).toBe(true);
+    if (aus.ok) expect(aus.settings.zweizeilig).toBe(false);
+    const an = validateAsnInput({ ...basis, zweizeilig: 'an' });
+    expect(an.ok).toBe(true);
+    if (an.ok) expect(an.settings.zweizeilig).toBe(true);
+    expect(validateAsnInput({ ...basis, zweizeilig: 'ja' }).ok).toBe(false);
+  });
+
   it('lehnt Grenzwertüberschreitungen und unbekannte Profile ab', () => {
     expect(validateAsnInput({ ...basis, startAsn: '0' }).ok).toBe(false);
     expect(validateAsnInput({ ...basis, anzahl: '10001' }).ok).toBe(false);

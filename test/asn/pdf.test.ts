@@ -7,9 +7,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
 import { PDFDocument } from 'pdf-lib';
-import { labelPositions } from '../../src/asn/geometry.js';
+import { PDFParse } from 'pdf-parse';
+import { labelPositions, mmToPt } from '../../src/asn/geometry.js';
 import { AVERY_L4731REV_25 } from '../../src/asn/profiles.js';
-import { generateAsnPdf } from '../../src/asn/pdf.js';
+import { generateAsnPdf, textZeilen } from '../../src/asn/pdf.js';
 import { validateAsnInput } from '../../src/asn/validation.js';
 
 const DPI = 300;
@@ -94,6 +95,15 @@ function decodeLabel(image: PNG, xMm: number, yMm: number): string | null {
   return decodeQr(data, width, height, { inversionAttempts: 'dontInvert' })?.data ?? null;
 }
 
+async function pdfText(bytes: Uint8Array): Promise<string> {
+  const parser = new PDFParse({ data: bytes });
+  try {
+    return (await parser.getText()).text;
+  } finally {
+    await parser.destroy();
+  }
+}
+
 describe('Serverseitige ASN-PDF', () => {
   it('erzeugt A4-Seiten und decodiert aufeinanderfolgende Codes bei 300 dpi', async () => {
     const bytes = await pdf({ anzahl: '2' });
@@ -165,5 +175,57 @@ describe('Serverseitige ASN-PDF', () => {
     expect(parsed.getPageCount()).toBe(1);
     const image = await renderPage(bytes, 1);
     expect(decodeLabel(image, 8.5, 13.5)).toBe('ASN000001');
+  });
+
+  it('lässt den lesbaren Text einzeilig, solange die Option aus ist', () => {
+    const validated = validateAsnInput({ ...basis, anzahl: '1' });
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+    const zeilen = textZeilen(validated.settings, validated.positionen[0]!, 'ASN000001');
+    expect(zeilen).toHaveLength(1);
+    expect(zeilen[0]).toMatchObject({ text: 'ASN000001', fontPt: 6 });
+  });
+
+  it('stellt „SCAN“ kleiner über die Nummer und bleibt im Etikett', () => {
+    const validated = validateAsnInput({ ...basis, anzahl: '1', zweizeilig: 'an' });
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+    const position = validated.positionen[0]!;
+    const zeilen = textZeilen(validated.settings, position, 'ASN000001');
+    expect(zeilen.map(({ text, fontPt }) => [text, fontPt])).toEqual([
+      ['SCAN', 4],
+      ['ASN000001', 6],
+    ]);
+    expect(zeilen[0]!.yPt).toBeGreaterThan(zeilen[1]!.yPt);
+    expect(zeilen[0]!.xPt).toBe(zeilen[1]!.xPt);
+    const oben = AVERY_L4731REV_25.seiteHoeheMm - position.yMm;
+    const unten = oben - AVERY_L4731REV_25.etikettHoeheMm;
+    for (const zeile of zeilen) {
+      expect(zeile.yPt).toBeLessThanOrEqual(mmToPt(oben));
+      expect(zeile.yPt).toBeGreaterThanOrEqual(mmToPt(unten));
+    }
+  });
+
+  it('schreibt „SCAN“ nur bei aktivierter Option in die PDF', async () => {
+    const einzeilig = await pdfText(await pdf({ anzahl: '1' }));
+    expect(einzeilig).toContain('ASN000001');
+    expect(einzeilig).not.toContain('SCAN');
+    const zweizeilig = await pdfText(await pdf({ anzahl: '1', zweizeilig: 'an' }));
+    expect(zweizeilig).toContain('ASN000001');
+    expect(zweizeilig).toContain('SCAN');
+    expect(zweizeilig.indexOf('SCAN')).toBeLessThan(zweizeilig.indexOf('ASN000001'));
+  });
+
+  it('decodiert den QR-Code auch mit zweizeiligem Text', async () => {
+    const bytes = await pdf({ anzahl: '1', zweizeilig: 'an' });
+    const positionen = labelPositions({
+      profile: AVERY_L4731REV_25,
+      anzahl: 1,
+      startPosition: 0,
+      versatzXMm: 0,
+      versatzYMm: 0,
+    });
+    const image = await renderPage(bytes, 1);
+    expect(decodeLabel(image, positionen[0]!.xMm, positionen[0]!.yMm)).toBe('ASN000001');
   });
 });

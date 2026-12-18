@@ -10,6 +10,7 @@ const FELDER = [
   'versatzY',
   'qrGroesse',
   'ruhigzone',
+  'zweizeilig',
 ] as const;
 
 type Feld = (typeof FELDER)[number];
@@ -27,6 +28,20 @@ function status(text: string): void {
   if (element) element.textContent = text;
 }
 
+function istCheckbox(input: HTMLInputElement | HTMLSelectElement): input is HTMLInputElement {
+  return input instanceof HTMLInputElement && input.type === 'checkbox';
+}
+
+function wertSetzen(input: HTMLInputElement | HTMLSelectElement, value: string): void {
+  if (istCheckbox(input)) input.checked = value === 'an';
+  else input.value = value;
+}
+
+function wertLesen(input: HTMLInputElement | HTMLSelectElement): string {
+  if (istCheckbox(input)) return input.checked ? 'an' : 'aus';
+  return input.value;
+}
+
 function laden(): void {
   try {
     const roh = window.localStorage.getItem(STORAGE_KEY);
@@ -36,7 +51,7 @@ function laden(): void {
     for (const [name, value] of Object.entries(gespeichert as Record<string, unknown>)) {
       if (!FELDER.includes(name as Feld) || typeof value !== 'string') continue;
       const input = feld(name as Feld);
-      if (input && !('readOnly' in input && input.readOnly)) input.value = value;
+      if (input && !('readOnly' in input && input.readOnly)) wertSetzen(input, value);
     }
   } catch {
     // Ungültige lokale Werte werden verworfen; das Formular bleibt benutzbar.
@@ -47,7 +62,7 @@ function speichern(): void {
   const werte: Record<string, string> = {};
   for (const name of FELDER) {
     const input = feld(name);
-    if (input) werte[name] = input.value;
+    if (input) werte[name] = wertLesen(input);
   }
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(werte));

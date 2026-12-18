@@ -24,6 +24,10 @@ export const asnInputSchema = z
     qrGroesse: z.coerce.number().finite().min(5).max(9),
     ruhigzone: z.coerce.number().int().min(4).max(8),
     modus: z.enum(['druck', 'vorschau', 'kalibrierung']).default('vorschau'),
+    zweizeilig: z
+      .enum(['an', 'aus'])
+      .default('aus')
+      .transform((wert) => wert === 'an'),
     csrf: z.string().max(200).optional(),
   })
   .strict();
@@ -39,6 +43,7 @@ export interface AsnSettings {
   readonly qrGroesseMm: number;
   readonly ruhigzoneModule: number;
   readonly modus: AsnModus;
+  readonly zweizeilig: boolean;
 }
 
 export type AsnValidation =
@@ -110,6 +115,7 @@ export function validateAsnInput(raw: Record<string, unknown>): AsnValidation {
     qrGroesseMm: input.qrGroesse,
     ruhigzoneModule: input.ruhigzone,
     modus: input.modus,
+    zweizeilig: input.zweizeilig,
   };
   const positionen = labelPositions({
     profile,

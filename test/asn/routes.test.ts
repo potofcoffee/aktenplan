@@ -91,6 +91,10 @@ describe('ASN-Oberfläche', () => {
     expect(authenticated.body).toContain('<option value="druck"');
     expect(authenticated.body).toContain('<option value="vorschau" selected');
     expect(authenticated.body).toContain('<option value="kalibrierung"');
+    expect(authenticated.body).toContain(
+      '<input class="form-check-input" type="checkbox" id="asn-zweizeilig" name="zweizeilig" value="an">',
+    );
+    expect(authenticated.body).toContain('Zweizeiliger Text');
     expect(authenticated.body).not.toContain('asn-modi');
   });
 
@@ -106,6 +110,24 @@ describe('ASN-Oberfläche', () => {
     expect(response.headers['content-disposition']).toContain('asn-etiketten.pdf');
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  it('akzeptiert die zweizeilige Textoption und weist unbekannte Werte zurück', async () => {
+    const aktiviert = await app.inject({
+      method: 'POST',
+      url: '/asn/pdf',
+      headers: { ...session, 'content-type': 'application/x-www-form-urlencoded' },
+      payload: payload({ zweizeilig: 'an' }),
+    });
+    expect(aktiviert.statusCode).toBe(200);
+    expect(aktiviert.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+    const ungueltig = await app.inject({
+      method: 'POST',
+      url: '/asn/pdf',
+      headers: { ...session, 'content-type': 'application/x-www-form-urlencoded' },
+      payload: payload({ zweizeilig: 'ja' }),
+    });
+    expect(ungueltig.statusCode).toBe(400);
   });
 
   it('akzeptiert ein abweichendes Präfix', async () => {

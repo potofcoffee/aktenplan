@@ -6,8 +6,10 @@ import type { AsnSettings } from './validation.js';
 import { modulGroesseMm, textBreiteMm } from './validation.js';
 
 const FONT_PT = 6;
+const SCAN_FONT_PT = 4;
 const SAFE_MARGIN_MM = 1;
 const QR_TEXT_GAP_MM = 0.8;
+const ZEILEN_ABSTAND_MM = 0.5;
 
 function drawCross(page: PDFPage, xMm: number, yMm: number): void {
   const arm = mmToPt(1.5);
@@ -39,6 +41,53 @@ function drawOutline(page: PDFPage, position: LabelPosition, settings: AsnSettin
   });
 }
 
+interface TextZeile {
+  readonly text: string;
+  readonly fontPt: number;
+  readonly xPt: number;
+  readonly yPt: number;
+}
+
+/**
+ * Berechnet die lesbaren Zeilen neben dem QR-Code. Ohne Option steht die Nummer
+ * einzeilig; sonst steht „SCAN“ in kleiner Schrift darüber. Die Grundlinien
+ * werden in PDF-Punkten von der Seitenunterkante aus angegeben.
+ */
+export function textZeilen(
+  settings: AsnSettings,
+  position: LabelPosition,
+  asn: string,
+): readonly TextZeile[] {
+  const { profile } = settings;
+  const textX = mmToPt(position.xMm + SAFE_MARGIN_MM + settings.qrGroesseMm + QR_TEXT_GAP_MM);
+  const nummerHoehe = (FONT_PT * 25.4) / 72;
+  const grundlinie = (topMm: number, hoeheMm: number): number =>
+    mmToPt(profile.seiteHoeheMm - topMm - hoeheMm * 0.78);
+
+  if (!settings.zweizeilig) {
+    const top = position.yMm + (profile.etikettHoeheMm - nummerHoehe) / 2;
+    return [{ text: asn, fontPt: FONT_PT, xPt: textX, yPt: grundlinie(top, nummerHoehe) }];
+  }
+
+  const scanHoehe = (SCAN_FONT_PT * 25.4) / 72;
+  const blockTop =
+    position.yMm + (profile.etikettHoeheMm - (scanHoehe + ZEILEN_ABSTAND_MM + nummerHoehe)) / 2;
+  return [
+    {
+      text: 'SCAN',
+      fontPt: SCAN_FONT_PT,
+      xPt: textX,
+      yPt: grundlinie(blockTop, scanHoehe),
+    },
+    {
+      text: asn,
+      fontPt: FONT_PT,
+      xPt: textX,
+      yPt: grundlinie(blockTop + scanHoehe + ZEILEN_ABSTAND_MM, nummerHoehe),
+    },
+  ];
+}
+
 function drawLabel(
   page: PDFPage,
   position: LabelPosition,
@@ -65,16 +114,15 @@ function drawLabel(
       });
     }
   }
-  const textHoehe = (FONT_PT * 25.4) / 72;
-  const textX = mmToPt(qrX + settings.qrGroesseMm + QR_TEXT_GAP_MM);
-  const textTop = position.yMm + (profile.etikettHoeheMm - textHoehe) / 2;
-  page.drawText(asn, {
-    x: textX,
-    y: mmToPt(seitenHoehe - textTop - textHoehe * 0.78),
-    size: FONT_PT,
-    font,
-    color: rgb(0, 0, 0),
-  });
+  for (const zeile of textZeilen(settings, position, asn)) {
+    page.drawText(zeile.text, {
+      x: zeile.xPt,
+      y: zeile.yPt,
+      size: zeile.fontPt,
+      font,
+      color: rgb(0, 0, 0),
+    });
+  }
 }
 
 function drawCalibrationMarks(

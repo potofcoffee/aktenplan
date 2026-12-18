@@ -1,6 +1,6 @@
 # ASN-Etiketten für Paperless
 
-Stand: 2026-12-17. Grundlage: GitHub-Issue #21 und [ADR 0013](adr/0013-asn-etikettengenerator.md). Die Anwendung erzeugt druckfertige A4-PDFs mit fortlaufenden ASN-Codes für Papieroriginale. Digital eingehende Dokumente benötigen keine ASN; es werden keine ASN in Paperless vergeben, reserviert oder synchronisiert.
+Stand: 2026-12-18. Grundlage: GitHub-Issue #21 und [ADR 0013](adr/0013-asn-etikettengenerator.md). Die Anwendung erzeugt druckfertige A4-PDFs mit fortlaufenden ASN-Codes für Papieroriginale. Digital eingehende Dokumente benötigen keine ASN; es werden keine ASN in Paperless vergeben, reserviert oder synchronisiert.
 
 ## Profil Avery L4731REV-25
 
@@ -26,7 +26,8 @@ Geprüfte Quellen: [Avery UK](https://www.avery.co.uk/product/removable-mini-mul
 2. Etikettenprofil und Modus aus der jeweiligen Auswahlliste wählen. Das Präfix ist standardmäßig `ASN` und kann auf 1–10 alphanumerische Zeichen geändert werden; die fortlaufende Nummer bleibt sechsstellig mit führenden Nullen. Danach Start-ASN (1–999999), Anzahl (1–10000) und Startposition (0–188) eingeben.
 3. X-/Y-Versatz in mm eingeben. **Positiv bedeutet rechts/unten**, negativ links/oben. Der Versatz wird unabhängig von der Skalierung angewendet.
 4. QR-Größe (5–9 mm, inklusive Ruhezone) und Ruhezone (4–8 Module) einstellen. Die Ruhezone wird nie unter vier Module verkleinert; eine Überschreitung des nutzbaren Etikettenbereichs wird als Fehler gemeldet. Die Fehlerkorrekturstufe ist fest `M`.
-5. **PDF erzeugen** herunterladen. Die Werte werden optional im Browser gespeichert (`localStorage`) und beim nächsten Besuch wiederhergestellt.
+5. Optional **Zweizeiliger Text** aktivieren: Dann steht das Wort „SCAN“ in kleiner Schrift über der lesbaren Nummer. Die Checkbox ist standardmäßig aus; dann bleibt der Text wie bisher einzeilig. Die Option gilt für alle Modi und verändert den QR-Inhalt nicht.
+6. **PDF erzeugen** herunterladen. Die Werte werden optional im Browser gespeichert (`localStorage`) und beim nächsten Besuch wiederhergestellt; die Checkbox wird dabei ebenfalls berücksichtigt.
 
 Es gibt drei Modi:
 
@@ -59,4 +60,4 @@ Poppler (`pdftoppm`) wird ausschließlich im Developcontainer zum Rendern der Te
 
 ## Prüfung
 
-`./aktenplan check` umfasst Formatierung, Lint, Typprüfung, Unit-Tests und Build. Die Tests unter `test/asn/` prüfen Geometrie, Startposition und Seitenwechsel, Vorzeichenkonvention, Grenzwerte sowie das Decodieren der gerenderten PDFs bei 300 dpi inklusive Versatz und Kalibrierungsbogen; `test/asn/routes.test.ts` prüft Authentifizierung, Herkunft, CSRF und PDF-Header.
+`./aktenplan check` umfasst Formatierung, Lint, Typprüfung, Unit-Tests und Build. Die Tests unter `test/asn/` prüfen Geometrie, Startposition und Seitenwechsel, Vorzeichenkonvention, Grenzwerte sowie das Decodieren der gerenderten PDFs bei 300 dpi inklusive Versatz und Kalibrierungsbogen. Die zweizeilige Option wird über die Textzeilen-Positionen und den PDF-Text („SCAN“ nur bei aktivierter Option) sowie das Decodieren im zweizeiligen Modus geprüft; `test/asn/routes.test.ts` prüft Authentifizierung, Herkunft, CSRF, PDF-Header und die Ablehnung unbekannter Optionswerte.
