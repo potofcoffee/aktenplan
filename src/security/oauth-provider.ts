@@ -7,7 +7,36 @@ import type Database from 'better-sqlite3';
 import type { AppConfig } from '../config/env.js';
 import { SqliteOidcAdapter } from './oidc-adapter.js';
 
-export const MCP_RESOURCE_SCOPES = ['aktenplan.read', 'aktenplan.verwalten'] as const;
+/** Scope für den lesenden MCP-Zugriff und die Ablageverwaltung auf der Hauptressource. */
+export const MCP_SCOPES = ['aktenplan.read', 'aktenplan.verwalten'] as const;
+
+/** Separat freizugebender Scope für die Bearbeitung des Lernzentrums. */
+export const LERNZENTRUM_SCOPE = 'aktenplan.lernzentrum';
+
+/** Alle für die Discovery veröffentlichten MCP-Scopes. */
+export const MCP_RESOURCE_SCOPES = [...MCP_SCOPES, LERNZENTRUM_SCOPE] as const;
+
+/** Ressource des lesenden MCP-Endpunkts und der Ablageverwaltung. */
+export function mcpResource(issuer: string): string {
+  return `${issuer.replace(/\/$/u, '')}/mcp`;
+}
+
+/** Eigene Ressource des Lernzentrum-MCP-Endpunkts. */
+export function lernzentrumResource(issuer: string): string {
+  return `${issuer.replace(/\/$/u, '')}/mcp/lernzentrum`;
+}
+
+/** Zulässige Ressource-Indikatoren; die Reihenfolge ist stabil. */
+export function mcpResources(issuer: string): readonly string[] {
+  return [mcpResource(issuer), lernzentrumResource(issuer)];
+}
+
+/** Scopes, die für eine bestimmte Ressource über Resource Indicators erteilt werden dürfen. */
+export function scopesFuerRessource(issuer: string, resource: string): readonly string[] {
+  if (resource === lernzentrumResource(issuer)) return [LERNZENTRUM_SCOPE];
+  if (resource === mcpResource(issuer)) return MCP_SCOPES;
+  return [];
+}
 
 async function loadSigningKey(dataDirectory: string): Promise<Record<string, unknown>> {
   const keyPath = path.join(dataDirectory, 'oauth-signing-key.json');
@@ -40,7 +69,7 @@ export async function createOAuthProvider(
   config: AppConfig,
 ): Promise<Provider> {
   const issuer = config.APP_URL.replace(/\/$/, '');
-  const resource = `${issuer}/mcp`;
+  const resource = mcpResource(issuer);
   const signingKey = await loadSigningKey(config.DATA_DIR);
   const options: ConstructorParameters<typeof Provider>[1] = {
     jwks: { keys: [signingKey] },
@@ -63,10 +92,10 @@ export async function createOAuthProvider(
         enabled: true,
         defaultResource: () => resource,
         getResourceServerInfo: (_ctx, indicator): ResourceServer => {
-          if (indicator !== resource) throw new errors.InvalidTarget();
+          if (!mcpResources(issuer).includes(indicator)) throw new errors.InvalidTarget();
           return {
-            scope: MCP_RESOURCE_SCOPES.join(' '),
-            audience: resource,
+            scope: scopesFuerRessource(issuer, indicator).join(' '),
+            audience: indicator,
             accessTokenTTL: 3600,
           };
         },

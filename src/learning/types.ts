@@ -90,10 +90,29 @@ export interface LearningStats {
 }
 
 export interface LearningFilters {
-  readonly status?: string;
-  readonly art?: string;
-  readonly haeufigkeit?: string;
-  readonly az?: string;
+  readonly status?: string | undefined;
+  readonly art?: string | undefined;
+  readonly haeufigkeit?: string | undefined;
+  readonly az?: string | undefined;
+  /** Nur Vorschläge mit mindestens einem abweichenden Belegziel. */
+  readonly konflikt?: boolean | undefined;
+  readonly limit?: number | undefined;
+  readonly offset?: number | undefined;
+}
+
+/** Revisionssichere, datensparsame Änderungsdokumentation für UI und MCP. */
+export interface AuditEntry {
+  readonly id: string;
+  readonly repoId: string;
+  readonly suggestionId: string;
+  readonly actor: string;
+  readonly actorType: 'oauth' | 'ui';
+  readonly aktion: string;
+  readonly begruendung: string;
+  readonly vorher: Record<string, unknown>;
+  readonly nachher: Record<string, unknown>;
+  readonly commitSha: string | null;
+  readonly createdAt: string;
 }
 
 export type DecisionAction =

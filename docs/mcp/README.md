@@ -2,34 +2,69 @@
 
 ## Endpunkte
 
-Der MCP-Server nutzt das offizielle TypeScript-SDK und Streamable HTTP unter `POST /mcp`. Die geschützte Resource ist `${APP_URL}/mcp`; das Resource Metadata Document liegt unter `/.well-known/oauth-protected-resource/mcp`. OAuth-Metadaten werden unter `/.well-known/oauth-authorization-server` veröffentlicht. Die Authorization-, Token- und Dynamic-Client-Registration-Endpunkte liegen unter `/oauth/authorize`, `/oauth/token` und `/oauth/register`.
+Der MCP-Server nutzt das offizielle TypeScript-SDK und Streamable HTTP. Es gibt drei voneinander getrennte Endpunkte:
 
-OAuth verwendet Authorization Code mit PKCE (`S256`) und den Scope `aktenplan.read`. Der Browserprozess führt über den MCP-Client zur Passkey-Anmeldung und zu einer ausdrücklichen Freigabe. Tokens werden gegen Gültigkeit, Resource/Audience, Freigabe und Benutzerstatus geprüft. Widerrufene Benutzer und Freigaben erhalten keinen MCP-Zugriff. Fachliche Tools sind ausschließlich lesend.
+| Endpunkt                          | Scope                   | Zweck                                                                              |
+| --------------------------------- | ----------------------- | ---------------------------------------------------------------------------------- |
+| `POST ${APP_URL}/mcp`             | `aktenplan.read`        | Lesende Fachwerkzeuge und – bei aktiver Ablage – Auftragslese                      |
+| `POST ${APP_URL}/mcp/verwaltung`  | `aktenplan.verwalten`   | Schreibende Ablageverwaltung (nur mit `ABLAGE_ENABLED` und `ABLAGE_MCP_SCHREIBEN`) |
+| `POST ${APP_URL}/mcp/lernzentrum` | `aktenplan.lernzentrum` | Lernvorschläge prüfen, Zielkonflikte auflösen, gesammelt veröffentlichen           |
 
-## Verfügbare Tools
+**Connector-URL für das Lernzentrum: `${APP_URL}/mcp/lernzentrum`.** Die Ressource ist `${APP_URL}/mcp/lernzentrum`; das zugehörige Protected-Resource-Metadata-Document liegt unter `/.well-known/oauth-protected-resource/mcp-lernzentrum`. Die allgemeinen OAuth-Metadaten liegen unter `/.well-known/oauth-authorization-server`, die der Hauptressource unter `/.well-known/oauth-protected-resource/mcp`. Authorization-, Token- und Dynamic-Client-Registration-Endpunkte liegen unter `/oauth/authorize`, `/oauth/token` und `/oauth/register`.
 
-- `search_aktenplan`: fehlertolerante Volltext- und Aktenzeichensuche.
-- `get_aktenzeichen`: Detailinformationen zu einem vorhandenen Aktenzeichen.
-- `list_children`: unmittelbar untergeordnete Einträge.
-- `get_ancestors`: übergeordnete Einträge.
-- `search_stichwortverzeichnis`: Treffer im vollständigen Stichwortregister.
-- `suggest_aktenzeichen`: Vorschläge ausschließlich aus dem aktiven Datenbestand.
-- `get_aktenplan_info`: Datenstand, Commit und Umfang.
+OAuth verwendet Authorization Code mit PKCE (`S256`). Fachscopes werden ausschließlich über RFC-8707-Ressourcenindikatoren vergeben. Der Scope `aktenplan.lernzentrum` ist **eigenständig** und wird nur für die Ressource `${APP_URL}/mcp/lernzentrum` erteilt. Ein Token mit `aktenplan.read` oder `aktenplan.verwalten` gewährt keinen Zugriff auf das Lernzentrum; umgekehrt gewährt `aktenplan.lernzentrum` keinen Zugriff auf die anderen Endpunkte. Die Ablage-Orchestrierung muss für den Lernzentrum-Endpunkt nicht aktiviert sein.
 
-Bei aktivierter Ablage-Orchestrierung (`ABLAGE_ENABLED=true`) kommen drei ebenfalls lesende Werkzeuge hinzu: `liste_auftraege` (Statusübersicht), `auftrag_details` (Auftrag, Fortschritt, Kosten und geplante Aktionen) und `auftrag_protokoll` (Audit-Log). Sie geben keine Inhalte, Namen oder Zugangsdaten zurück.
+Tokens werden bei **jedem** Aufruf gegen Gültigkeit, Ablauf, Audience, Ressource, aktive Freigabe und Benutzerstatus geprüft. Zusätzlich wird dieselbe Admin-/Bearbeiterberechtigung wie in der Weboberfläche (`CLASSIFIER_LEARNING_EDITORS` oder Adminrolle) erneut geprüft. Widerrufene Benutzer und Freigaben, falsche Audience, fehlende Rolle und deaktiviertes Lernen (`CLASSIFIER_LEARNING_ENABLED=false`) scheitern sicher. Es gibt keinen anonymen MCP-Zugriff.
 
-Bei zusätzlicher Aktivierung von `ABLAGE_MCP_SCHREIBEN=true` steht der zweite Endpunkt `/mcp/verwaltung` mit dem eigenen Scope `aktenplan.verwalten` bereit. Er bietet `auftrag_anlegen`, `auftrag_pausieren`, `auftrag_fortsetzen` und `auftrag_abbrechen`. Der Scope muss ausdrücklich erteilt werden; ein Token mit nur `aktenplan.read` erhält keinen Zugriff auf den Schreibendpunkt. Auch dort ist der Trockenlauf voreingestellt und eine Freigabe für Zielsystemänderungen setzt Administratorrecht voraus. Die Identität stammt aus dem OAuth-Token, nicht aus Werkzeugparametern.
+## OAuth-Einrichtung
 
-Die Werkzeuge lesen denselben atomar aktivierten Snapshot wie die Weboberfläche und Exporte. Es gibt keinen anonymen MCP-Zugriff.
+1. Den MCP-Client auf die Connector-URL `${APP_URL}/mcp/lernzentrum` konfigurieren; er entdeckt Authorization Server und Protected Resource automatisch. Dynamic Client Registration ist aktiviert, Client ID Metadata Documents sind deaktiviert.
+2. Beim ersten Zugriff meldet sich die Person mit einem registrierten Passkey an. Der Consent-Dialog nennt die konkrete Berechtigung ausdrücklich (`aktenplan.lernzentrum`) und beschreibt sie als Bearbeitung des Lernzentrums.
+3. Die Freigabe wird persistent in der Betriebsdatenbank gespeichert. Sie lässt sich unter `/konto` einzeln widerrufen; Administration kann mit `./aktenplan users --revoke USER-ID` alle Freigaben und Sitzungen eines Kontos sperren.
+4. Für einen vollständigen Ablauf wird genau diese Freigabe benötigt. Getrennte Autorisierungsanfragen sind erforderlich, wenn zusätzlich die Lese- oder Ablagewerkzeuge genutzt werden sollen.
 
-## Clientregistrierung und Verwendung
+## Werkzeuge des Lernzentrums
 
-MCP-Clients sollen den Streamable-HTTP-Endpunkt `${APP_URL}/mcp` als Resource verwenden und OAuth-Metadaten automatisch entdecken. Dynamic Client Registration ist aktiviert. Für die Verwendung wird eine erreichbare HTTPS-Instanz mit gültigem Zertifikat benötigt; `localhost` ist nur für lokale Entwicklung vorgesehen. Client ID Metadata Documents (CIMD) sind deaktiviert: Eine synchrone Hostnamenprüfung kann DNS-Rebinding und Ziele auf privaten IP-Adressen nicht zuverlässig ausschließen. Der Dynamic-Client-Registration-Endpunkt bleibt verfügbar.
+Alle Werkzeuge arbeiten auf demselben atomar aktivierten YAML-Snapshot wie die Weboberfläche. Antworten sind JSON-Textblöcke mit `ok: true` bzw. `ok: false` und einem strukturierten `fehler`-Objekt (`code`, `nachricht`, Zusatzdetails). Fachfehler enthalten keine Stacktraces, Belegtexte oder Geheimnisse.
 
-Beim ersten Zugriff meldet sich die Person mit einem registrierten Passkey an und bestätigt die angefragte Leseberechtigung. Erteilte Freigaben lassen sich unter `/konto` einzeln widerrufen. Administration kann mit `./aktenplan users --revoke USER-ID` alle Freigaben und Sitzungen eines Kontos sperren. OAuth-Freigaben werden persistent in der Betriebsdatenbank gespeichert; der MCP-Zugriff prüft den Widerruf bei jedem Aufruf.
+- `lernvorschlaege_auflisten` – stabile Pagination (`offset`, `limit`), `gesamt`, Filter für `status`, `art`, `ziel` und `konflikt`. Jeder Eintrag enthält ID, Bearbeitungsstand, Konfliktflag, Belegzahlen, Snapshot-Commit und `version`.
+- `lernvorschlag_details` – Begriff, Ziel mit Titel und YAML-Pfad, vollständige Alternativen, bestehende Stichwortzuordnungen, fachliche Hinweise, qualifizierte unabhängige Belege je Ziel, Konfliktgrund, erlaubte Aktionen, Freigabehindernisse, Snapshot und `version`. Fehlende oder unzureichende Belege werden ausdrücklich gekennzeichnet. Es werden nur validierte Dokumentreferenzen und Zählungen ausgegeben; keine OCR-Volltexte, HMAC-Werte oder personenbezogenen Inhalte.
+- `lernvorschlag_bearbeiten` – zulässige Korrektur von `begriff` und/oder `ziel` mit Begründung und `erwarteteVersion`. Begriff und Ziel werden erneut geprüft; eine Zielkorrektur innerhalb eines Konflikts durchläuft dieselbe Konfliktprüfung wie `lernkonflikt_aufloesen`.
+- `lernvorschlaege_entscheiden` – `ablehnen`, `ignorieren` oder `wiedereroeffnen` mit Begründung, einzeln oder atomar für explizite IDs. Nur der lokale Bearbeitungsstand ändert sich; kein Git-Commit.
+- `lernkonflikt_aufloesen` – `id`, `ziel`, `begruendung`, `erwarteteVersion`. Antwort enthält gewähltes Ziel, betroffene IDs, neuen Status, verbleibende Alternativen, bereits veröffentlichte Zuordnungen, Freigabefähigkeit und nächsten Schritt. **Die Entscheidung erzeugt keinen Commit.** Bei fehlenden Belegen bleibt der Konflikt offen und die Antwort enthält eine konkrete Rückfrage an den Nutzer. Es wird keine Wahl allein nach Häufigkeit getroffen; Ablehnen und dauerhaftes Ignorieren bleiben explizite Alternativen.
+- `lernvorschlaege_vorschau` – konkrete Änderungen und Blocker für explizit ausgewählte IDs, ohne jede Schreibwirkung.
+- `lernvorschlaege_uebernehmen` – veröffentlicht freigabefähige Stichwörter explizit ausgewählter IDs über den bestehenden Publisher in genau einem Commit. Antwort enthält Commit-SHA, Status je ID, lokale Entscheidungen, Git-Veröffentlichung, aktiven Snapshot und Synchronisationsstand. Wiederholungen erzeugen keinen zweiten Commit.
 
-## Verifikation und externe Tests
+Freigaberegeln, Konfliktprüfung und Berechtigung werden mit der Weboberfläche geteilt (`src/learning/service.ts`); es gibt keine zweite Implementierung und keinen direkten YAML-Schreibzugriff durch den Client. Die Weboberfläche zeigt dieselben Entscheidungen und Commits.
 
-`./aktenplan e2e` baut eine isolierte HTTPS-Testumgebung mit synthetischen Konten, YAML-Fixtures und Chromium-Virtual-Authenticator. Die Browserprüfungen decken Passkey-Einladung und Anmeldung, mehrere Credentials, Discovery, Resource Metadata, Registrierung, Consent, PKCE, MCP-Aufruf und Widerruf ab. Der zusammenhängende Passkey-OAuth-Lauf erreicht derzeit die Consent-Seite, aber nach der Freigabe nicht den registrierten Callback. Deshalb sind Tokenaustausch, MCP-Aufruf und Widerruf in diesem vollständigen Browserlauf noch nicht bestätigt. Der Fehler ist in `test/e2e/passkey-oauth.spec.ts` reproduzierbar.
+## Beispielablauf mit Konfliktentscheidung
 
-Die Interoperabilität mit gehosteten ChatGPT- und Codex-Clients wurde nicht extern verifiziert. Diese Integrationstests bleiben bis zu einem erreichbaren bereitgestellten HTTPS-Endpunkt offen.
+Angenommen, ein Stichwort wurde für `A11` und `A11.1` beobachtet. Der Assistent arbeitet den Auftrag „Arbeite das Lernzentrum durch" vollständig über MCP ab:
+
+1. `lernvorschlaege_auflisten` mit `{"konflikt": true}` – offene Konflikte finden und `version` merken.
+2. `lernvorschlag_details` – Alternativen samt Titel/Pfad, Belege je Ziel und Freigabehindernisse lesen.
+3. `lernkonflikt_aufloesen` mit `{"id": "<ID>", "ziel": "A11.1", "begruendung": "...", "erwarteteVersion": "<Version>"}` – das alternative Ziel fachlich bestätigen. Bei unzureichenden Belegen stattdessen die Rückfrage an den Nutzer weitergeben und den Konflikt offen lassen.
+4. `lernvorschlag_details` erneut aufrufen – neuer Status, neue Version, Freigabefähigkeit prüfen.
+5. `lernvorschlaege_vorschau` mit dem entschiedenen und einem zweiten freigabefähigen Stichwort – Änderungen und Blocker prüfen.
+6. `lernvorschlaege_uebernehmen` mit denselben IDs – genau ein Commit, Status je ID und Synchronisationsstand auslesen.
+7. In der Weboberfläche `/lernzentrum` prüfen; nach dem signierten Push-Webhook erscheint der Commit auch im aktiven Snapshot. Der Commit-SHA und der Snapshot-Commit sind bewusst verschiedene Werte.
+
+Parallele Änderungen in der UI, ein neuer Konflikt oder ein Snapshotwechsel ändern die `version`. Mutationen mit veralteter `erwarteteVersion` werden mit `code: "VERALTET"` und der aktuellen Version zurückgewiesen; der Client muss erneut lesen. Jede Änderung ist mit OAuth-Konto, Zeitpunkt, Begründung, Vorher/Nachher und gegebenenfalls Commit in `learning_audit` nachvollziehbar.
+
+## Fehlerbehandlung
+
+| Situation                                  | Antwort                                                                                                                       |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Scope fehlt oder falsch                    | HTTP 401/403 der Bearer-Prüfung (`insufficient_scope`, `invalid_token`)                                                       |
+| Widerrufene Freigabe / gesperrter Benutzer | HTTP 401 (`invalid_token`)                                                                                                    |
+| Keine Admin-/Bearbeiterrolle               | HTTP 403                                                                                                                      |
+| Lernen deaktiviert                         | HTTP 404                                                                                                                      |
+| Kein geladener Snapshot                    | HTTP 503                                                                                                                      |
+| Fachlicher Fehler                          | `ok: false`, `fehler.code` (z. B. `VERALTET`, `ZIEL_UNBEKANNT`, `UNZUREICHENDE_BELEGE`, `NICHT_FREIGABEFAEHIG`, `GIT_FEHLER`) |
+| Git-Fehler / paralleler Push               | Vorschläge bleiben offen; kein Datenverlust, erneuter Versuch nach dem Lesen                                                  |
+
+## Weitere Werkzeuge und Verifikation
+
+Die sieben lesenden Basiswerkzeuge (`search_aktenplan`, `get_aktenzeichen`, `list_children`, `get_ancestors`, `search_stichwortverzeichnis`, `suggest_aktenzeichen`, `get_aktenplan_info`) bleiben unter `/mcp` mit `aktenplan.read` unverändert. Bei aktivierter Ablage-Orchestrierung kommen dort `liste_auftraege`, `auftrag_details` und `auftrag_protokoll` hinzu. Der zweite Endpunkt `/mcp/verwaltung` bietet mit `aktenplan.verwalten` die Werkzeuge `auftrag_anlegen`, `auftrag_pausieren`, `auftrag_fortsetzen` und `auftrag_abbrechen`; der Trockenlauf ist voreingestellt, Freigaben setzen Administratorrecht voraus. Die Identität stammt immer aus dem OAuth-Token, nie aus Werkzeugparametern.
+
+`./aktenplan check` prüft Format, Lint, Typen, alle Tests und den Build. Die Integrationstests unter `test/mcp/learning-http.test.ts` rufen den Lernzentrum-Endpunkt mit echten JSON-RPC-/MCP-Nachrichten auf und decken vollständigen Ablauf, Scope-, Rollen-, Widerruf-, Audience-, Deaktivierungs- und Datenschutzfälle ab. `./aktenplan e2e` baut eine isolierte HTTPS-Testumgebung mit Passkey und Virtual Authenticator. Externe ChatGPT-/Codex-Client-Tests bleiben bis zu einem erreichbaren bereitgestellten HTTPS-Endpunkt offen.

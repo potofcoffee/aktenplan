@@ -16,7 +16,12 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../config/env.js';
 import type Provider from 'oidc-provider';
-import { MCP_RESOURCE_SCOPES } from './oauth-provider.js';
+import {
+  LERNZENTRUM_SCOPE,
+  MCP_RESOURCE_SCOPES,
+  mcpResources,
+  scopesFuerRessource,
+} from './oauth-provider.js';
 import { createInteractionCsrfToken, isSameOrigin, verifyInteractionCsrfToken } from './origin.js';
 import { renderAuthLayout, renderLayout } from '../ui/layout.js';
 
@@ -589,6 +594,36 @@ export function registerAuthRoutes(
   });
 }
 
+/** Liest die angefragten Fach-Scopes aus einem OIDC-Interactionsdetails-Objekt. */
+function angefragteFachScopes(details: {
+  readonly params: Record<string, unknown>;
+  readonly prompt: { readonly details: Record<string, unknown> };
+}): string[] {
+  const raw = details.params['scope'];
+  const ausParametern = typeof raw === 'string' ? raw.split(/\s+/u) : [];
+  const fehlend = details.prompt.details['missingResourceScopes'];
+  const ausFehlenden =
+    typeof fehlend === 'object' && fehlend !== null && !Array.isArray(fehlend)
+      ? Object.values(fehlend).flatMap((wert) =>
+          Array.isArray(wert)
+            ? wert.filter((scope): scope is string => typeof scope === 'string')
+            : [],
+        )
+      : [];
+  return [...new Set([...ausParametern, ...ausFehlenden])].filter((scope) =>
+    (MCP_RESOURCE_SCOPES as readonly string[]).includes(scope),
+  );
+}
+
+/** Beschreibt die konkrete Freigabe, damit der Scope ausdrücklich bestätigt wird. */
+function consentBeschreibung(scopes: readonly string[]): string {
+  if (scopes.includes(LERNZENTRUM_SCOPE))
+    return 'möchte das Lernzentrum bearbeiten: Vorschläge prüfen, Zielkonflikte auflösen und freigabefähige Stichwörter veröffentlichen.';
+  if (scopes.includes('aktenplan.verwalten'))
+    return 'möchte Ablage-Aufträge anlegen, pausieren, fortsetzen und abbrechen.';
+  return 'möchte lesend auf den Aktenplan zugreifen: Suche, Aktenzeichen und Stichwortverzeichnis.';
+}
+
 /** Führt den OAuth-Consent nur nach einer bestehenden Passkey-Sitzung aus. */
 export function registerOAuthInteractionRoutes(
   app: FastifyInstance,
@@ -629,9 +664,13 @@ export function registerOAuthInteractionRoutes(
     const clientId = typeof rawClientId === 'string' ? rawClientId : '';
     const clientName = clientId || 'Unbekannter Client';
     const csrfToken = createInteractionCsrfToken(request.params.uid, user.id, config.APP_SECRET);
+    const scopes = angefragteFachScopes(details);
+    const scopeListe = scopes.length
+      ? `<p>Freigegebene Berechtigungen: ${scopes.map((scope) => `<code>${escapeHtml(scope)}</code>`).join(' ')}</p>`
+      : '';
     const content = renderAuthLayout(
       'Freigabe',
-      `<h1>Zugriff freigeben</h1><p>Die Anwendung <strong>${escapeHtml(clientName)}</strong> möchte lesend auf den Aktenplan zugreifen.</p><p>Freigegebener Zugriff: Suche, Aktenzeichen und Stichwortverzeichnis.</p><form method="post" class="d-flex flex-wrap gap-2"><input type="hidden" name="csrf" value="${csrfToken}"><button class="btn btn-primary" name="entscheidung" value="zustimmen" type="submit">Freigeben</button><button class="btn btn-outline-secondary" name="entscheidung" value="ablehnen" type="submit">Ablehnen</button></form>`,
+      `<h1>Zugriff freigeben</h1><p>Die Anwendung <strong>${escapeHtml(clientName)}</strong> ${consentBeschreibung(scopes)}</p>${scopeListe}<form method="post" class="d-flex flex-wrap gap-2"><input type="hidden" name="csrf" value="${csrfToken}"><button class="btn btn-primary" name="entscheidung" value="zustimmen" type="submit">Freigeben</button><button class="btn btn-outline-secondary" name="entscheidung" value="ablehnen" type="submit">Ablehnen</button></form>`,
     );
     return reply.header('Cache-Control', 'no-store').type('text/html; charset=utf-8').send(content);
   });
@@ -673,11 +712,9 @@ export function registerOAuthInteractionRoutes(
           : Array.isArray(rawResource) && typeof rawResource[0] === 'string'
             ? rawResource[0]
             : undefined;
-      const selectedResource = resource ?? `${config.APP_URL.replace(/\/$/, '')}/mcp`;
-      if (
-        typeof selectedResource !== 'string' ||
-        selectedResource !== `${config.APP_URL.replace(/\/$/, '')}/mcp`
-      )
+      const issuer = config.APP_URL.replace(/\/$/, '');
+      const selectedResource = resource ?? mcpResources(issuer)[0];
+      if (typeof selectedResource !== 'string' || !mcpResources(issuer).includes(selectedResource))
         return reply.code(400).send('Ungültige MCP-Ressource.');
       const promptDetails = details.prompt.details;
       const missingOidcScopes = Array.isArray(promptDetails['missingOIDCScope'])
@@ -697,6 +734,7 @@ export function registerOAuthInteractionRoutes(
         Array.isArray(missingResources)
       )
         return reply.code(400).send('Ungültiger Umfang der OAuth-Freigabe.');
+      const erlaubteScopes = scopesFuerRessource(issuer, selectedResource);
       const grant = details.grantId
         ? await provider.Grant.find(details.grantId)
         : new provider.Grant({ accountId: user.id, clientId });
@@ -709,9 +747,7 @@ export function registerOAuthInteractionRoutes(
           requestedResource !== selectedResource ||
           !Array.isArray(rawScopes) ||
           rawScopes.some(
-            (scope: unknown) =>
-              typeof scope !== 'string' ||
-              !MCP_RESOURCE_SCOPES.includes(scope as (typeof MCP_RESOURCE_SCOPES)[number]),
+            (scope: unknown) => typeof scope !== 'string' || !erlaubteScopes.includes(scope),
           )
         )
           return reply.code(400).send('Ungültiger Umfang der OAuth-Freigabe.');
@@ -719,20 +755,22 @@ export function registerOAuthInteractionRoutes(
         for (const scope of rawScopes as string[]) grantedScopes.add(scope);
       }
       const grantId = await grant.save();
-      const existingScopes = database
-        .prepare('SELECT scopes FROM oauth_grants WHERE id=? AND user_id=?')
-        .get(grantId, user.id) as { scopes: string } | undefined;
-      const persistedScopes = [
-        ...new Set([
-          ...(existingScopes?.scopes.split(/\s+/u).filter(Boolean) ?? []),
-          ...grantedScopes,
-        ]),
-      ].join(' ');
+      const vorhanden = database
+        .prepare('SELECT scopes, resource FROM oauth_grants WHERE id=? AND user_id=?')
+        .get(grantId, user.id) as { scopes: string; resource: string } | undefined;
+      const persist = (values: readonly string[], neu: Iterable<string>): string =>
+        [...new Set([...values.filter(Boolean), ...neu])].join(' ');
+      const persistedScopes = persist(vorhanden?.scopes.split(/\s+/u) ?? [], grantedScopes);
+      // Ein Client kann dieselbe Freigabe für mehrere Ressourcen erteilen;
+      // bisherige Ressourcen bleiben erhalten, damit alte Tokens gültig bleiben.
+      const persistedResources = persist(vorhanden?.resource.split(/\s+/u) ?? [], [
+        selectedResource,
+      ]);
       database
         .prepare(
           'INSERT OR REPLACE INTO oauth_grants(id, user_id, client_id, scopes, resource, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL)',
         )
-        .run(grantId, user.id, clientId, persistedScopes, selectedResource, now());
+        .run(grantId, user.id, clientId, persistedScopes, persistedResources, now());
       reply.hijack();
       await provider.interactionFinished(
         request.raw,

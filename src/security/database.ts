@@ -84,6 +84,29 @@ export async function openDatabase(dataDirectory: string): Promise<Database.Data
       last_error TEXT,
       last_batch_at TEXT
     );
+    CREATE TABLE IF NOT EXISTS learning_conflict_resolutions (
+      repo_id TEXT NOT NULL,
+      term TEXT NOT NULL,
+      target_code TEXT NOT NULL,
+      decided_by TEXT NOT NULL,
+      decided_at TEXT NOT NULL,
+      begruendung TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY(repo_id, term)
+    );
+    CREATE TABLE IF NOT EXISTS learning_audit (
+      id TEXT PRIMARY KEY,
+      repo_id TEXT NOT NULL,
+      suggestion_id TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      actor_type TEXT NOT NULL,
+      aktion TEXT NOT NULL,
+      begruendung TEXT NOT NULL DEFAULT '',
+      vorher TEXT NOT NULL,
+      nachher TEXT NOT NULL,
+      commit_sha TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS learning_audit_suggestion ON learning_audit(suggestion_id, created_at);
   `);
   const observationColumns = database.pragma('table_info(learning_observations)') as Array<{
     name: string;

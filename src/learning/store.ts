@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { normalizeTerm } from './normalize.js';
 import type {
+  AuditEntry,
   BatchDecisionAction,
   DecisionAction,
   LearningFilters,
@@ -73,7 +74,11 @@ function mapRow(row: SuggestionRecord): SuggestionRow {
 const SELECT = `SELECT s.*,
   (SELECT COUNT(*) FROM learning_observations o WHERE o.repo_id=s.repo_id AND o.term=s.term AND o.target_code=s.target_code) AS observations,
   (SELECT COUNT(*) FROM learning_observations o WHERE o.repo_id=s.repo_id AND o.term=s.term AND o.target_code=s.target_code AND o.origin='produktiv' AND o.document_confirmed=1 AND o.independent_evidence=1) AS qualified,
-  (SELECT GROUP_CONCAT(DISTINCT o.target_code) FROM learning_observations o WHERE o.repo_id=s.repo_id AND o.term=s.term AND o.target_code<>s.target_code) AS conflicting
+  (SELECT GROUP_CONCAT(DISTINCT o.target_code) FROM learning_observations o
+     WHERE o.repo_id=s.repo_id AND o.term=s.term AND o.target_code<>s.target_code
+       AND NOT EXISTS (SELECT 1 FROM learning_conflict_resolutions r
+         WHERE r.repo_id=s.repo_id AND r.term=s.term AND r.target_code=s.target_code
+           AND o.created_at<=r.decided_at)) AS conflicting
   FROM learning_suggestions s`;
 
 export class LearningStore {
@@ -214,7 +219,8 @@ export class LearningStore {
     return row ? mapRow(row) : null;
   }
 
-  list(filters: LearningFilters = {}): SuggestionRow[] {
+  /** Filtert ohne Pagination; die Reihenfolge ist über created_at und id stabil. */
+  private filtered(filters: LearningFilters = {}): SuggestionRow[] {
     const clauses = ['s.repo_id=?'];
     const params: string[] = [this.repoId];
     if (filters.status && filters.status !== 'alle') {
@@ -229,6 +235,7 @@ export class LearningStore {
       clauses.push('(s.target_code LIKE ? OR s.parent_code LIKE ?)');
       params.push(`%${filters.az}%`, `%${filters.az}%`);
     }
+    if (filters.konflikt === true) clauses.push("s.status='konflikt'");
     const rows = this.database
       .prepare(
         `${SELECT} WHERE ${clauses.join(' AND ')}
@@ -240,6 +247,17 @@ export class LearningStore {
     if (filters.haeufigkeit === '3+') return mapped.filter((row) => row.qualifiedObservations >= 3);
     if (filters.haeufigkeit === '1-2') return mapped.filter((row) => row.qualifiedObservations < 3);
     return mapped;
+  }
+
+  list(filters: LearningFilters = {}): SuggestionRow[] {
+    const rows = this.filtered(filters);
+    const offset = Math.max(0, Math.trunc(filters.offset ?? 0));
+    if (filters.limit === undefined) return rows.slice(offset);
+    return rows.slice(offset, offset + Math.max(1, Math.trunc(filters.limit)));
+  }
+
+  count(filters: LearningFilters = {}): number {
+    return this.filtered(filters).length;
   }
 
   stats(): LearningStats {
@@ -297,10 +315,33 @@ export class LearningStore {
     this.refresh(id);
   }
 
-  resolveConflict(id: string, targetCode: string, userId: string): void {
+  /** Korrigiert ein Ziel ohne die fachliche Identität des Vorschlags zu verändern. */
+  editTarget(id: string, targetCode: string, userId: string): void {
+    this.database
+      .prepare(
+        `UPDATE learning_suggestions SET target_code=?, decided_by=?, decided_at=?, updated_at=? WHERE id=?`,
+      )
+      .run(targetCode, userId, new Date().toISOString(), new Date().toISOString(), id);
+  }
+
+  /** Löst einen Konflikt; bereits veröffentlichte Zuordnungen bleiben unberührt. */
+  resolveConflict(
+    id: string,
+    targetCode: string,
+    userId: string,
+    begruendung = '',
+  ): { readonly affectedIds: readonly string[]; readonly chosenId: string } {
     const row = this.get(id);
-    if (!row) return;
+    if (!row) return { affectedIds: [], chosenId: id };
     const timestamp = new Date().toISOString();
+    const affectedIds = (
+      this.database
+        .prepare(
+          `SELECT id FROM learning_suggestions
+           WHERE repo_id=? AND kind='stichwort' AND term=? AND target_code<>? AND status='konflikt'`,
+        )
+        .all(this.repoId, row.term, targetCode) as Array<{ id: string }>
+    ).map((entry) => entry.id);
     this.database.transaction(() => {
       this.database
         .prepare(
@@ -314,7 +355,17 @@ export class LearningStore {
          WHERE repo_id=? AND kind='stichwort' AND term=? AND target_code=?`,
         )
         .run(userId, timestamp, timestamp, this.repoId, row.term, targetCode);
+      this.database
+        .prepare(
+          `INSERT INTO learning_conflict_resolutions(repo_id, term, target_code, decided_by, decided_at, begruendung)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(repo_id, term) DO UPDATE SET target_code=excluded.target_code,
+             decided_by=excluded.decided_by, decided_at=excluded.decided_at,
+             begruendung=excluded.begruendung`,
+        )
+        .run(this.repoId, row.term, targetCode, userId, timestamp, begruendung.slice(0, 2000));
     })();
+    return { affectedIds, chosenId: id };
   }
 
   block(id: string, blocked: boolean): void {
@@ -421,6 +472,69 @@ export class LearningStore {
       summary: row.summary,
       createdAt: row.created_at,
     }));
+  }
+
+  /** Dokumentiert UI- und MCP-Änderungen revisionssicher ohne Belegtexte. */
+  recordAudit(entries: readonly AuditEntry[]): void {
+    if (entries.length === 0) return;
+    const insert = this.database.prepare(
+      `INSERT INTO learning_audit
+       (id, repo_id, suggestion_id, actor, actor_type, aktion, begruendung, vorher, nachher, commit_sha, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    this.database.transaction(() => {
+      for (const entry of entries)
+        insert.run(
+          entry.id,
+          entry.repoId,
+          entry.suggestionId,
+          entry.actor,
+          entry.actorType,
+          entry.aktion,
+          entry.begruendung.slice(0, 2000),
+          JSON.stringify(entry.vorher),
+          JSON.stringify(entry.nachher),
+          entry.commitSha,
+          entry.createdAt,
+        );
+    })();
+  }
+
+  /** Aggregierte, datensparsame Beleglage je Ziel ohne OCR-Texte. */
+  evidence(term: string): Array<{
+    ziel: string;
+    beobachtungen: number;
+    qualifizierteBelege: number;
+  }> {
+    const rows = this.database
+      .prepare(
+        `SELECT target_code AS ziel, COUNT(*) AS beobachtungen,
+           SUM(CASE WHEN origin='produktiv' AND document_confirmed=1 AND independent_evidence=1 THEN 1 ELSE 0 END) AS qualifizierteBelege
+         FROM learning_observations WHERE repo_id=? AND term=? GROUP BY target_code ORDER BY target_code`,
+      )
+      .all(this.repoId, term) as Array<{
+      ziel: string;
+      beobachtungen: number;
+      qualifizierteBelege: number;
+    }>;
+    return rows.map((row) => ({
+      ziel: row.ziel,
+      beobachtungen: row.beobachtungen,
+      qualifizierteBelege: row.qualifizierteBelege,
+    }));
+  }
+
+  /** Validierte Dokumentreferenzen, begrenzt auf wenige Einträge pro Begriff. */
+  documentReferences(term: string, limit = 20): Array<{ ziel: string; referenz: string }> {
+    const rows = this.database
+      .prepare(
+        `SELECT DISTINCT target_code AS ziel, source_id AS referenz
+         FROM learning_observations
+         WHERE repo_id=? AND term=? AND source_id IS NOT NULL
+         ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(this.repoId, term, limit) as Array<{ ziel: string; referenz: string }>;
+    return rows.filter(({ referenz }) => /^[A-Za-z0-9._:-]{1,120}$/u.test(referenz));
   }
 
   setState(error: string | null, batchCompleted = false): void {

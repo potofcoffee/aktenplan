@@ -14,6 +14,12 @@ import {
 } from '../security/origin.js';
 import { LearningStore } from './store.js';
 import { publishLearningChange } from './publisher.js';
+import {
+  freigabePruefung,
+  istBearbeiter,
+  konfliktZielPruefung,
+  learningRepoId,
+} from './service.js';
 import { isLikelyPersonalName, isSpecificTerm, normalizeTerm } from './normalize.js';
 import type { SuggestionRow } from './types.js';
 
@@ -80,7 +86,7 @@ function wantsJson(request: FastifyRequest): boolean {
 }
 
 function repoId(config: AppConfig): string {
-  return (config.AKTENPLAN_REPOSITORY_ID || config.AKTENPLAN_REPOSITORY).toLocaleLowerCase('en');
+  return learningRepoId(config);
 }
 
 function authorizedEditor(
@@ -89,11 +95,8 @@ function authorizedEditor(
   config: AppConfig,
 ): UserSession | null {
   const user = getUserSession(database, request, config.NODE_ENV === 'production');
-  if (!user) return null;
-  const editors = config.CLASSIFIER_LEARNING_EDITORS.split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-  return user.isAdmin || editors.includes(user.id) ? user : null;
+  if (!user || !istBearbeiter(database, config, user.id)) return null;
+  return user;
 }
 
 function page(content: string, user: UserSession, config: AppConfig): string {
@@ -289,31 +292,15 @@ export function registerLearningRoutes(
     const plan = getPlan();
     if (!plan) return reply.code(503).send({ fehler: 'Datenbestand nicht verfügbar.' });
     const validRows = rows.filter((row): row is SuggestionRow => row !== null);
-    if (
-      validRows.some(
-        (row) =>
-          row.kind !== 'stichwort' ||
-          row.status !== 'offen' ||
-          row.blocked ||
-          row.conflictingCodes.length > 0 ||
-          !plan.snapshot.byCode.has(row.targetCode),
-      )
-    )
-      return reply
-        .code(400)
-        .send({ fehler: 'Die Auswahl enthält einen nicht freigabefähigen Vorschlag.' });
-    if (
-      validRows.some(
-        (row) =>
-          isLikelyPersonalName(row.termLabel) || !isSpecificTerm(normalizeTerm(row.termLabel)),
-      )
-    )
-      return reply.code(400).send({ fehler: 'Die Auswahl enthält einen ungeeigneten Begriff.' });
-    const changes = validRows.map((row) => ({
-      kind: 'stichwort' as const,
-      term: row.termLabel,
-      targetCode: row.targetCode,
-    }));
+    const pruefungen = validRows.map((row) => freigabePruefung(row, plan));
+    const hindernis = pruefungen.find((pruefung) => !pruefung.freigabefaehig);
+    if (hindernis)
+      return reply.code(400).send({
+        fehler:
+          hindernis.blocker[0]?.nachricht ??
+          'Die Auswahl enthält einen nicht freigabefähigen Vorschlag.',
+      });
+    const changes = pruefungen.flatMap((pruefung) => pruefung.aenderungen);
     try {
       const sha = await publishLearningChange(config, changes);
       store.recordManualCommit(targetIds, sha, user.id);
@@ -352,13 +339,10 @@ export function registerLearningRoutes(
         store.edit(row.id, term, row.rationale, user.id);
       } else if (action === 'zuordnen') {
         const plan = getPlan();
-        if (!plan || !parsed.data.code || !plan.snapshot.byCode.has(parsed.data.code))
-          return reply
-            .code(400)
-            .send({ fehler: 'Das Ziel-Aktenzeichen ist nicht im aktiven Datenstand vorhanden.' });
-        if (![row.targetCode, ...row.conflictingCodes].includes(parsed.data.code))
-          return reply.code(400).send({ fehler: 'Das Ziel gehört nicht zu diesem Konflikt.' });
-        store.resolveConflict(row.id, parsed.data.code, user.id);
+        const zielPruefung = konfliktZielPruefung(row, plan, parsed.data.code ?? '');
+        if (!zielPruefung.ok)
+          return reply.code(400).send({ fehler: zielPruefung.grund ?? 'Ungültiges Ziel.' });
+        store.resolveConflict(row.id, parsed.data.code ?? '', user.id);
       } else if (action === 'annehmen') {
         const plan = getPlan();
         if (!plan) return reply.code(503).send({ fehler: 'Datenbestand nicht verfügbar.' });

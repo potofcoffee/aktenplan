@@ -17,7 +17,15 @@ import type Provider from 'oidc-provider';
 import type { AuthInfo } from '@modelcontextprotocol/server';
 import { createOrchestrationWriteTools } from '../orchestration/mcp-write.js';
 import { FILING_STRATEGIES, INFORMATION_PROFILES, JOB_PURPOSES } from '../orchestration/types.js';
-import { MCP_RESOURCE_SCOPES } from '../security/oauth-provider.js';
+import {
+  LERNZENTRUM_SCOPE,
+  MCP_RESOURCE_SCOPES,
+  lernzentrumResource,
+  mcpResource,
+  scopesFuerRessource,
+} from '../security/oauth-provider.js';
+import { LearningService, istBearbeiter } from '../learning/service.js';
+import { createLearningTools, lernSchemas } from './learning.js';
 
 /** Ordered bounded map from access token to account for write-tool attribution. */
 const tokenAccounts = new Map<string, string>();
@@ -31,16 +39,21 @@ export function registerMcpHttp(
   provider: Provider,
 ): void {
   const issuer = config.APP_URL.replace(/\/$/, '');
-  const resource = `${issuer}/mcp`;
-  const verifier = {
+  const resource = mcpResource(issuer);
+  const lernResource = lernzentrumResource(issuer);
+  /** Audience und Freigabe werden je Endpunkt gegen dessen eigene Ressource geprüft. */
+  const verifierFuer = (
+    erwarteteRessource: URL,
+  ): { verifyAccessToken(token: string): Promise<AuthInfo> } => ({
     async verifyAccessToken(token: string): Promise<AuthInfo> {
+      const resourceId = erwarteteRessource.href.replace(/\/$/u, '');
       const accessToken = await provider.AccessToken.find(token);
       if (
         !accessToken ||
         accessToken.isExpired ||
         (Array.isArray(accessToken.aud)
-          ? !accessToken.aud.includes(resource)
-          : accessToken.aud !== resource) ||
+          ? !accessToken.aud.includes(resourceId)
+          : accessToken.aud !== resourceId) ||
         !accessToken.client
       )
         throw new OAuthError(
@@ -50,14 +63,15 @@ export function registerMcpHttp(
       const scopes = (accessToken.scope ?? '').split(/\s+/).filter(Boolean);
       const grant = database
         .prepare(
-          `SELECT 1 FROM oauth_grants WHERE id=? AND user_id=? AND client_id=? AND resource=?
+          `SELECT 1 FROM oauth_grants WHERE id=? AND user_id=? AND client_id=?
+          AND instr(' ' || resource || ' ', ?) > 0
           AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM users WHERE id=? AND revoked_at IS NULL)`,
         )
         .get(
           accessToken.grantId,
           accessToken.accountId,
           accessToken.client.clientId,
-          resource,
+          ` ${resourceId} `,
           accessToken.accountId,
         );
       if (!grant)
@@ -73,12 +87,12 @@ export function registerMcpHttp(
         clientId: accessToken.client.clientId,
         scopes,
         expiresAt: accessToken.exp ?? Math.floor(Date.now() / 1000) + accessToken.remainingTTL,
-        resource: new URL(resource),
+        resource: erwarteteRessource,
       };
     },
-  };
+  });
   const authenticate = requireBearerAuth({
-    verifier,
+    verifier: verifierFuer(new URL(resource)),
     expectedResource: new URL(resource),
     requiredScopes: ['aktenplan.read'],
     resourceMetadataUrl: `${issuer}/.well-known/oauth-protected-resource/mcp`,
@@ -103,14 +117,28 @@ export function registerMcpHttp(
       resource,
       authorization_servers: [issuer],
       bearer_methods_supported: ['header'],
-      scopes_supported: [...MCP_RESOURCE_SCOPES],
+      scopes_supported: [...scopesFuerRessource(issuer, resource)],
+    }),
+  );
+  app.get('/.well-known/oauth-protected-resource/mcp-lernzentrum', async (_request, reply) =>
+    reply.header('Cache-Control', 'public, max-age=300').send({
+      resource: lernResource,
+      authorization_servers: [issuer],
+      bearer_methods_supported: ['header'],
+      scopes_supported: [...scopesFuerRessource(issuer, lernResource)],
     }),
   );
   const writeAuthenticate = requireBearerAuth({
-    verifier,
+    verifier: verifierFuer(new URL(resource)),
     expectedResource: new URL(resource),
     requiredScopes: ['aktenplan.verwalten'],
     resourceMetadataUrl: `${issuer}/.well-known/oauth-protected-resource/mcp`,
+  });
+  const lernAuthenticate = requireBearerAuth({
+    verifier: verifierFuer(new URL(lernResource)),
+    expectedResource: new URL(lernResource),
+    requiredScopes: [LERNZENTRUM_SCOPE],
+    resourceMetadataUrl: `${issuer}/.well-known/oauth-protected-resource/mcp-lernzentrum`,
   });
   app.get('/.well-known/oauth-protected-resource/mcp-verwaltung', async (_request, reply) =>
     reply.header('Cache-Control', 'public, max-age=300').send({
@@ -381,6 +409,127 @@ export function registerMcpHttp(
         return server;
       });
       const response = await writeHandler.fetch(webRequest, { authInfo });
+      for (const [name, value] of response.headers) reply.header(name, value);
+      reply.hijack();
+      reply.raw.writeHead(response.status);
+      if (response.body) {
+        for await (const chunk of response.body) {
+          if (!reply.raw.write(Buffer.from(chunk))) await once(reply.raw, 'drain');
+        }
+      }
+      reply.raw.end();
+      return reply;
+    },
+  });
+  app.route({
+    method: ['GET', 'POST', 'DELETE'],
+    url: '/mcp/lernzentrum',
+    handler: async (request, reply) => {
+      if (!config.CLASSIFIER_LEARNING_ENABLED)
+        return reply.code(404).send({ error: 'Nicht gefunden' });
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(request.headers)) {
+        if (typeof value === 'string') headers.set(name, value);
+        else if (Array.isArray(value)) headers.set(name, value.join(', '));
+      }
+      const body = request.body === undefined ? undefined : JSON.stringify(request.body);
+      const webRequest = new Request(new URL(request.url, issuer), {
+        method: request.method,
+        headers,
+        ...(body === undefined || request.method === 'GET' || request.method === 'HEAD'
+          ? {}
+          : { body }),
+      });
+      const authInfo = await lernAuthenticate(webRequest);
+      if (authInfo instanceof Response) {
+        for (const [name, value] of authInfo.headers) reply.header(name, value);
+        return reply.code(authInfo.status).send(Buffer.from(await authInfo.arrayBuffer()));
+      }
+      const userId = tokenAccounts.get(authInfo.token);
+      if (!userId) return reply.code(401).send({ error: 'Benutzerkonto nicht ermittelt.' });
+      if (!istBearbeiter(database, config, userId))
+        return reply.code(403).send({ error: 'Keine Berechtigung für das Lernzentrum.' });
+      if (!getPlan()) return reply.code(503).send({ error: 'Datenbestand nicht verfügbar.' });
+      const tools = createLearningTools(new LearningService(database, config, getPlan), {
+        id: userId,
+        art: 'oauth',
+      });
+      const handler = createMcpHandler(() => {
+        const server = new McpServer({ name: 'aktenplan-lernzentrum', version: '0.1.0' });
+        const lesend = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+        const schreibend = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
+        server.registerTool(
+          'lernvorschlaege_auflisten',
+          {
+            description:
+              'Listet Lernvorschläge stabil mit Gesamtzahl, Filtern und Versionen; offene Konflikte sind auffindbar.',
+            inputSchema: lernSchemas.lernvorschlaege_auflisten,
+            annotations: lesend,
+          },
+          (input) => tools.lernvorschlaege_auflisten(input),
+        );
+        server.registerTool(
+          'lernvorschlag_details',
+          {
+            description:
+              'Liefert Begriff, Ziel, Alternativen, Stichwortzuordnungen, Belege, Konfliktgrund und Freigabehindernisse.',
+            inputSchema: lernSchemas.lernvorschlag_details,
+            annotations: lesend,
+          },
+          (input) => tools.lernvorschlag_details(input),
+        );
+        server.registerTool(
+          'lernvorschlag_bearbeiten',
+          {
+            description: 'Korrigiert Begriff oder Ziel eines Vorschlags unter erneuter Prüfung.',
+            inputSchema: lernSchemas.lernvorschlag_bearbeiten,
+            annotations: schreibend,
+          },
+          (input) => tools.lernvorschlag_bearbeiten(input),
+        );
+        server.registerTool(
+          'lernvorschlaege_entscheiden',
+          {
+            description:
+              'Lehnt Vorschläge ab, ignoriert sie dauerhaft oder öffnet sie atomar mit Begründung wieder.',
+            inputSchema: lernSchemas.lernvorschlaege_entscheiden,
+            annotations: schreibend,
+          },
+          (input) => tools.lernvorschlaege_entscheiden(input),
+        );
+        server.registerTool(
+          'lernkonflikt_aufloesen',
+          {
+            description:
+              'Löst einen Zielkonflikt fachlich auf und meldet verbleibende Alternativen und Freigabefähigkeit; ohne Commit.',
+            inputSchema: lernSchemas.lernkonflikt_aufloesen,
+            annotations: schreibend,
+          },
+          (input) => tools.lernkonflikt_aufloesen(input),
+        );
+        server.registerTool(
+          'lernvorschlaege_vorschau',
+          {
+            description:
+              'Zeigt konkrete Änderungen und Blocker für explizit ausgewählte Vorschläge, ohne zu schreiben.',
+            inputSchema: lernSchemas.lernvorschlaege_vorschau,
+            annotations: lesend,
+          },
+          (input) => tools.lernvorschlaege_vorschau(input),
+        );
+        server.registerTool(
+          'lernvorschlaege_uebernehmen',
+          {
+            description:
+              'Veröffentlicht freigabefähige Stichwörter explizit ausgewählter IDs in genau einem Commit über den bestehenden Publisher.',
+            inputSchema: lernSchemas.lernvorschlaege_uebernehmen,
+            annotations: schreibend,
+          },
+          (input) => tools.lernvorschlaege_uebernehmen(input),
+        );
+        return server;
+      });
+      const response = await handler.fetch(webRequest, { authInfo });
       for (const [name, value] of response.headers) reply.header(name, value);
       reply.hijack();
       reply.raw.writeHead(response.status);
