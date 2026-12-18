@@ -28,6 +28,8 @@ interface RuleContext {
   readonly ocr: string | null;
   /** Nur echte Konflikte; verworfene Datumswerte mit anderer Rolle zählen nicht. */
   readonly conflicts: readonly string[];
+  /** Ein Datumswert ist im OCR ausdrücklich als Ausstellungsdatum belegt. */
+  readonly explicitIssueRole: boolean;
 }
 
 const monthNames: Readonly<Record<string, number>> = {
@@ -48,7 +50,7 @@ const monthNames: Readonly<Record<string, number>> = {
 
 /** Rollen, die kein Abrechnungsmonat des Hauptdokuments sind. */
 const excludedRole =
-  /elstam|lieferdatum|geliefert am|übermittelt am|gültig bis|valid through|gültig ab|gueltig ab|gilt ab|gilt-ab|geboren|geburtsdatum|geburts|formularstand|druckdatum|importdatum|stammdaten|vertragsbeginn|versicherungsbeginn|eintritt|eintrittsdatum|rückrechnung|nachzahlung/iu;
+  /elstam|lieferdatum|geliefert am|übermittelt am|gültig bis|valid through|gültig ab|gueltig ab|gilt ab|gilt-ab|geboren|geburtsdatum|geburts|formularstand|druckdatum|importdatum|stammdaten|vertragsbeginn|versicherungsbeginn|eintritt|eintrittsdatum|rückrechnung|nachzahlung|kaufdatum|gekauft am|kassendatum|bon vom/iu;
 
 const billingContext =
   /abrechnungszeitraum|abrechnungsmonat|abrechnungszeit|bezugszeitraum|gehaltsmitteilung|gehaltsabrechnung|lohnabrechnung|entgeltabrechnung|besoldungsmitteilung|abrechnung/iu;
@@ -118,20 +120,24 @@ function monthFromExpression(value: string): string | null {
  * dazwischenstehende Abrechnungsnummern werden überbrückt; Daten mit anderer
  * Rolle (etwa Gilt-ab, Rückrechnung oder Lieferdatum) werden ausgeschlossen.
  */
-function headingMonths(ocr: string): readonly string[] {
+function monthsInOcr(ocr: string, headingOnly: boolean): readonly string[] {
   const text = ocr.replace(/\r?\n/gu, ' ').replace(/\s+/gu, ' ');
-  const heading = text.slice(0, headingLength);
+  const source = headingOnly ? text.slice(0, headingLength) : text;
   const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(${monthExpression})(?![\\p{L}\\p{N}])`, 'giu');
   const months = new Set<string>();
-  for (const match of heading.matchAll(pattern)) {
+  for (const match of source.matchAll(pattern)) {
     const index = match.index ?? 0;
-    const prefix = heading.slice(Math.max(0, index - contextWindow), index);
+    const prefix = source.slice(Math.max(0, index - contextWindow), index);
     if (excludedRole.test(prefix)) continue;
     if (!billingContext.test(prefix)) continue;
     const month = monthFromExpression(match[1] ?? '');
     if (month) months.add(month);
   }
   return [...months];
+}
+
+function headingMonths(ocr: string): readonly string[] {
+  return monthsInOcr(ocr, true);
 }
 
 function modelMonths(facts: DocumentFacts): readonly string[] {
@@ -181,7 +187,8 @@ function issuerMatches(
  * bewusst keine Ableitung vorgenommen und das Verhalten aus Issue #18 bleibt erhalten.
  */
 export function evaluateDateRules(context: RuleContext): DateRuleEvaluation {
-  const { rules, facts, code, canonicalDocumentType, aliases, ocr, conflicts } = context;
+  const { rules, facts, code, canonicalDocumentType, aliases, ocr, conflicts, explicitIssueRole } =
+    context;
   const reject = (reason: string): DateRuleEvaluation => ({
     application: null,
     ruleId: null,
@@ -194,7 +201,9 @@ export function evaluateDateRules(context: RuleContext): DateRuleEvaluation {
   if (conflicts.length > 0)
     return reject('Die Datumsauflösung hat einen echten Konflikt; keine Ableitung.');
   const explicit = facts.issueDate ?? facts.dates?.explicitIssueDate ?? null;
-  if (explicit !== null && explicit.trim() !== '')
+  // Ein neutral im Text stehendes Altdatum ist kein belegtes Ausstellungsdatum.
+  // Nur ein ausdrücklich als solches bezeichnetes Datum verdrängt die Archivregel.
+  if (explicit !== null && explicit.trim() !== '' && explicitIssueRole)
     return reject('Ein belegtes Ausstellungsdatum hat Vorrang; keine Ableitung.');
   const issuer = context.issuer ?? facts.issuer ?? null;
   if (!issuer) return reject('Kein eindeutiger Aussteller im Dokument belegt.');
@@ -217,8 +226,13 @@ export function evaluateDateRules(context: RuleContext): DateRuleEvaluation {
   const proposed = modelMonths(facts);
   if (proposed.length > 1)
     return reject('Mehr unterschiedliche Abrechnungsmonate in den Fakten; keine Ableitung.');
-  if (proposed.length === 1 && proposed[0] !== evidenced[0])
-    return reject('Der Abrechnungsmonat im OCR-Text weicht von den Fakten ab.');
+  const proposedMonth = proposed[0];
+  if (proposed.length === 1 && proposedMonth !== evidenced[0]) {
+    // Eine abweichende Modellperiode ohne jeden OCR-Beleg ist fachfremdes
+    // Bestandsdatum; sie verdrängt nicht den eindeutig belegten Hauptmonat.
+    if (proposedMonth && monthsInOcr(ocr, false).includes(proposedMonth))
+      return reject('Der Abrechnungsmonat im OCR-Text weicht von den Fakten ab.');
+  }
   const billingMonth = evidenced[0]!;
   if (!billingContext.test(ocr)) return reject('Kein Abrechnungskontext im OCR-Text belegt.');
 

@@ -1,6 +1,7 @@
 import type { PlanSnapshot } from '../data/types.js';
 import { allowedOutputTags, aclTagFor, type DocumentTypeResolution } from './metadata.js';
 import type { IdentityResolution } from './persons.js';
+import type { RefundEvidence } from './refunds.js';
 import type { DocumentFacts } from './types.js';
 
 export interface TagProposal {
@@ -32,6 +33,7 @@ export function deriveTags(
   additionalAllowedTags: readonly string[] = [],
   suspiciousFirm = false,
   dateUncertain = false,
+  refund?: RefundEvidence | null,
 ): TagProposal {
   const warnings: string[] = [];
   const proposed = new Set<string>();
@@ -80,9 +82,12 @@ export function deriveTags(
     /buchungsbeleg|kirchlich|amtlich|dienstreise|dienstauftrag|verwaltung|reisekosten/iu.test(
       contextText,
     );
-  if (facts.privateContext === false || (privatePayroll && leadingOfficial)) {
+  // Eine belegte private Erstattung bleibt privat, auch wenn das Formular aus
+  // einer kirchlichen Stelle stammt; der Bon allein begründet keinen Berufszweck.
+  const privateRefund = refund?.detected === true;
+  if (!privateRefund && (facts.privateContext === false || (privatePayroll && leadingOfficial))) {
     proposed.add(dienstlich);
-  } else if (explicitOfficial && !privatePayroll) {
+  } else if (!privateRefund && explicitOfficial && !privatePayroll) {
     proposed.add(dienstlichPruefen);
     warnings.push('Beruflicher Bezug bei privater Archivierung; Zuordnung prüfen.');
   }

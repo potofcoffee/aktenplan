@@ -307,6 +307,14 @@ export interface ClassificationTrace {
     readonly unknown: boolean;
     readonly matchedSynonym: string | null;
   } | null;
+  /** Erkannte private Erstattungskonvention ohne Namen, Beträge oder OCR-Inhalt. */
+  refund: {
+    readonly detected: boolean;
+    readonly settled: boolean;
+    readonly application: boolean;
+    readonly hintCodes: readonly string[];
+    readonly reason: string;
+  } | null;
   /** Deterministisch abgeleitete Tags inklusive ACL und Regelbegründung. */
   tagProposal: {
     readonly tags: readonly string[];
@@ -397,6 +405,7 @@ export function createClassificationTrace(
     persons: null,
     titleWork: null,
     documentTypeResolution: null,
+    refund: null,
     tagProposal: null,
     search: {
       queries: [],

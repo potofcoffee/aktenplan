@@ -116,10 +116,13 @@ export function jointSupportedByOcr(
 export function ocrIllegible(ocr: string): boolean {
   const normalized = normalizeOcr(ocr);
   if (!normalized) return true;
-  if (/\b(?:unleserlich|xxxx|xx xx|xx xx xxxx|\?\?)\b/iu.test(normalized)) return true;
+  if (/\b(?:xxxx|xx xx|xx xx xxxx|\?\?)\b/iu.test(normalized)) return true;
   // Praktisch unleserlicher Scan: fast keine Buchstaben, nur Rauschen oder Fragmente.
   const letters = normalized.replace(/[^\p{L}]/gu, '').length;
-  return normalized.length >= 8 && letters / normalized.length < 0.3;
+  const noisy = normalized.length >= 8 && letters / normalized.length < 0.3;
+  if (noisy) return true;
+  // Der bloße Hinweis „unleserlich“ entwertet sonst lesbaren, kurzen Text nicht.
+  return /\bunleserlich\b/iu.test(normalized) && normalized.length < 40;
 }
 
 /**
@@ -136,10 +139,17 @@ export function documentFunctionEvidenced(ocr: string, facts: DocumentFacts): bo
     ...(facts.documentTypeSynonyms ?? []),
     facts.mainConcern,
   ];
+  const illegible = ocrIllegible(ocr);
   for (const value of values) {
     const tokens = ocrTokens(value).filter((token) => token.length >= 4);
-    if (tokens.length >= 2 && tokens.every((token) => normalized.includes(token))) return true;
-    if (tokens.some((token) => token.length >= 7 && normalized.includes(token))) return true;
+    if (tokens.length >= 2 && tokens.every((token) => normalized.includes(token))) {
+      // Bei praktisch unleserlichem Text genügen verstreute Einzelwörter nicht;
+      // die Funktion muss als zusammenhängende Formulierung erkennbar sein.
+      if (!illegible || normalized.includes(tokens.join(' '))) return true;
+      continue;
+    }
+    if (!illegible && tokens.some((token) => token.length >= 7 && normalized.includes(token)))
+      return true;
   }
   return false;
 }
@@ -196,7 +206,7 @@ export interface DateOccurrence {
 const issueRolePattern =
   /\b(?:ausgestellt|ausstellungsdatum|dokumentdatum|datum vom|rechnungsdatum|rechnung vom|bescheiddatum|bescheid vom|briefdatum|schreiben vom|date of issue|issue date|issued on|issued)\b/iu;
 const excludedRolePattern =
-  /\b(?:geboren|geburtsdatum|geboren am|formularstand|stand vom|druckdatum|gedruckt am|importdatum|importiert am|stammdatum|stammdaten|gescannt|scandatum|scannt am|frist|gültig bis|gueltig bis|gültig ab|gueltig ab|gilt ab|gilt-ab|valid through|valid until|lieferdatum|geliefert am|elstam|übermittelt am|einführung|einführungstermin|eintritt|eintrittsdatum|leistungsende|vertragsbeginn|vertragsende|versicherungsbeginn)\b/iu;
+  /\b(?:geboren|geburtsdatum|geboren am|formularstand|stand vom|druckdatum|gedruckt am|importdatum|importiert am|stammdatum|stammdaten|gescannt|scandatum|scannt am|frist|gültig bis|gueltig bis|gültig ab|gueltig ab|gilt ab|gilt-ab|valid through|valid until|lieferdatum|geliefert am|elstam|übermittelt am|einführung|einführungstermin|eintritt|eintrittsdatum|leistungsende|vertragsbeginn|vertragsende|versicherungsbeginn|kaufdatum|gekauft am|kassendatum|bon vom|gultig ab|gultig bis)\b/iu;
 
 /** Alle OCR-Fundstellen eines Datumswerts samt kategorialer Rolle. */
 export function dateOccurrencesInOcr(ocr: string, isoDate: string): readonly DateOccurrence[] {

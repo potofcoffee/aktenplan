@@ -244,6 +244,15 @@ export function sanitizeDiagnosticTrace(
           }
       : null,
     documentTypeResolution: trace.documentTypeResolution,
+    refund: trace.refund
+      ? {
+          detected: trace.refund.detected,
+          settled: trace.refund.settled,
+          application: trace.refund.application,
+          hintCodes: trace.refund.hintCodes,
+          reason: safeText(trace.refund.reason, includeFacts),
+        }
+      : null,
     tagProposal: trace.tagProposal
       ? {
           tags: trace.tagProposal.tags,

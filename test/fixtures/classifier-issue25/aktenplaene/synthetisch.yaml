@@ -1,0 +1,66 @@
+version: '0.1'
+prefix: P
+groups:
+  P1:
+    title: Familie und Soziales
+    subjects:
+      P13:
+        - title: Familienangelegenheiten
+        - title: Spenden und Zuwendungen
+          classification_hint: 'Spendenbescheinigungen und Zuwendungsnachweise; keine allgemeinen Rechnungen.'
+  P2:
+    title: Gesundheit
+    subjects:
+      P21:
+        - title: Medizinische Versorgung
+        - title: Befundberichte
+          classification_hint: 'Befundberichte mit Diagnose, auch bei Therapieempfehlungen.'
+  P3:
+    title: Finanzen und Steuern
+    subjects:
+      P31:
+        - title: Finanzangelegenheiten
+        - title: Kontoführung
+        - title: OP-Bericht
+          classification_hint: 'Offene-Posten-Berichte mit Kontobezug; keine Gehaltsabrechnung.'
+      P33:
+        - title: Steuerunterlagen
+        - title: Lohnsteuerbescheinigung
+          classification_hint: 'Steuerlicher Jahresnachweis; keine monatliche Entgeltabrechnung.'
+  P5:
+    title: Fahrzeuge und Mobilität
+    subjects:
+      P51:
+        - title: Fahrzeugangelegenheiten
+        - title: Fahrzeuge
+          classification_hint: 'Kauf und Leasing eigener Fahrzeuge; nicht die Anmietung.'
+        - title: Leasingabrechnung
+          classification_hint: 'Abrechnung eines Leasingvertrags für ein eigenes Fahrzeug.'
+      P55:
+        - title: Verkehrsangelegenheiten
+        - title: Mietfahrzeuge
+          classification_hint: 'Anmietung von Kraftfahrzeugen, auch mit Versicherungsbedingungen.'
+  P6:
+    title: Personal
+    subjects:
+      P64:
+        - title: Personalangelegenheiten
+        - title: Beschäftigung
+        - title: Dienstrecht
+        - title: IT-Projekte
+        - title: Entgelt und Bezüge
+          classification_hint: 'Gehaltsabrechnungen; Bank- und Steuerdaten sind Nebeninformationen.'
+        - title: Arbeitszeiten
+        - title: Fortbildung
+        - title: Berufliche Auslagen und Erstattungen
+          classification_hint: 'Private Nachweise über beruflich verauslagte Beträge und deren Erstattung. Beigefügte Kassenbons belegen die Auslage. Rein dienstliche Buchungsbelege bleiben außerhalb des privaten Aktenplans. Die Empfängerangabe allein belegt keinen privaten Vorgang.'
+  P8:
+    title: Bildung
+    subjects:
+      P82:
+        - title: Bildungsangelegenheiten
+        - title: Buchkauf
+      P83:
+        - title: Ausbildung und Nachweise
+        - title: Fahrschulnachweis
+          classification_hint: 'Fahrschul- und Ausbildungsnachweise; keine Fahrzeugmiete.'

@@ -1,4 +1,4 @@
-import type { PersonResolution } from './persons.js';
+import { cleanSubject, normalizePersonName, type PersonResolution } from './persons.js';
 import type { TitleDiagnostics } from './types.js';
 
 const dangling =
@@ -11,6 +11,21 @@ const collapsed = (value: string): string => value.replace(/\s+/gu, ' ').trim();
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+/** Entfernt einen vollständigen Namen in normaler und umgekehrter Reihenfolge. */
+function removeName(text: string, value: string): string {
+  const tokens = value.split(/\s+/u).filter((token) => token.length > 1);
+  if (tokens.length < 2) return text;
+  let cleaned = text;
+  for (const ordered of [tokens, [...tokens].reverse()]) {
+    const pattern = new RegExp(
+      `(?<![\\p{L}\\p{N}])${ordered.map(escapeRegExp).join('\\s*[,;.]?\\s+')}(?![\\p{L}\\p{N}])`,
+      'giu',
+    );
+    cleaned = cleaned.replace(pattern, ' ');
+  }
+  return collapsed(cleaned);
 }
 
 /** Erkennt verwaiste Präpositionen, Fragmente und doppelte Namen. */
@@ -44,25 +59,49 @@ export function buildSubject(
   documentType: string,
   referencePeriod: string | null | undefined,
   resolution: PersonResolution,
+  configuredNames: readonly string[] = [],
+  addendum: string | null = null,
 ): SubjectCleanup {
   const original = collapsed(rawSubject);
-  const names = [...resolution.matchedSubjects, ...(resolution.label ? [resolution.label] : [])]
-    .map((name) => collapsed(name))
+  const validatedNames = [
+    ...resolution.matchedSubjects,
+    ...(resolution.label ? [resolution.label] : []),
+  ]
+    .map((name) => collapsed(normalizePersonName(name)))
     .filter((name) => name.length >= 3);
   const removed: string[] = [];
-  let cleaned = original;
-  for (const name of names) {
+  let cleaned = cleanSubject(original, resolution);
+  const stripped = validatedNames.filter((name) =>
+    original.toLowerCase().includes(name.toLowerCase()),
+  );
+  removed.push(...stripped);
+
+  // Namen aus der geschützten Konfiguration dürfen den Betreff nicht umgehen:
+  // nur die validierte Personenauflösung darf einen Namen liefern.
+  const validatedKeys = new Set(validatedNames.map((name) => name.split(' ').sort().join(' ')));
+  for (const configured of configuredNames) {
+    const name = collapsed(normalizePersonName(configured));
+    if (name.length < 3 || validatedKeys.has(name.split(' ').sort().join(' '))) continue;
     const before = cleaned;
-    cleaned = cleaned
-      .replace(new RegExp(`^${escapeRegExp(name)}\\s*[,;-]?\\s*`, 'iu'), '')
-      .replace(new RegExp(`\\s*[,;-]?\\s*${escapeRegExp(name)}\\s*$`, 'iu'), '');
+    cleaned = removeName(cleaned, name);
     if (cleaned !== before) removed.push(name);
   }
+
+  // Nach dem Entfernen doppelter Namen bleiben keine verwaisten Präpositionen.
+  cleaned = cleaned
+    .replace(/^[\s,;:-]+/u, '')
+    .replace(
+      /\s+(?:für|von|vom|zu|zum|zur|mit|an|auf|über|wegen|durch|als|und|oder|der|die|das)\s*$/iu,
+      '',
+    )
+    .replace(/^(?:für|von|vom|zu|zum|zur|mit|an|auf|über|wegen|durch|als|und|oder)\s+/iu, '');
   cleaned = collapsed(cleaned);
+  if (addendum && addendum.trim() && cleaned)
+    cleaned = collapsed(`${cleaned} – Kaufgegenstand ${collapsed(addendum).slice(0, 60)}`);
 
   let fallbackUsed = false;
   let rule = 'Betreff übernommen';
-  if (!cleaned || !validSubject(cleaned, names)) {
+  if (!cleaned || !validSubject(cleaned, validatedNames)) {
     fallbackUsed = true;
     rule = cleaned
       ? 'Ungültiger Betreff: Ersatz durch Dokumenttyp und Bezugszeitraum'

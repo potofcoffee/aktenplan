@@ -21,9 +21,11 @@ import {
 import {
   correspondentOnlyInLocationRole,
   documentFunctionEvidenced,
+  hasIssueDateRoleInOcr,
   ocrIllegible,
   redactedFirmPlaceholder,
 } from './ocr-evidence.js';
+import { detectRefundEvidence, isGenericCorrespondentRole } from './refunds.js';
 import { resolveDocumentDate } from './dates.js';
 import { evaluateDateRules } from './date-rules.js';
 import { buildSubject } from './title.js';
@@ -245,6 +247,18 @@ async function classifyDocumentPipeline(
     'Der OCR-Text ist leserlich oder die Dokumentfunktion ist belegt.',
   );
 
+  // Keine hartcodierten Aktenzeichen, Namen oder Organisationen: die private
+  // Erstattungskonvention kommt aus Snapshot-Hinweisen und geschützter Konfiguration.
+  const refund = detectRefundEvidence(facts, input.content, options, plan.snapshot);
+  if (trace)
+    trace.refund = {
+      detected: refund.detected,
+      settled: refund.settled,
+      application: refund.application,
+      hintCodes: refund.hintCodes,
+      reason: refund.reason,
+    };
+
   const dateResolution = resolveDocumentDate(facts, input.today, input.content);
   const discardedDateCandidates = [...dateResolution.diagnostics.discardedCandidates];
   if (
@@ -300,7 +314,34 @@ async function classifyDocumentPipeline(
     plan.snapshot,
     facts.preciseDocumentType,
   );
-  if (trace)
+  // Abgewickelte private Erstattungen sind Abrechnungen, echte Anträge Anträge.
+  // Die kanonischen Namen stammen aus dem aktiven Metadatenverzeichnis.
+  let effectiveType = typeResolution;
+  if (refund.detected) {
+    const targetName = refund.settled ? 'Abrechnung' : refund.application ? 'Antrag' : null;
+    const target = plan.snapshot.metadata.documentTypes.find((entry) => entry.name === targetName);
+    const needsMapping = refund.application
+      ? typeResolution.canonical !== 'Antrag'
+      : typeResolution.canonical !== 'Abrechnung';
+    if (target && needsMapping) {
+      effectiveType = {
+        ...typeResolution,
+        canonical: target.name,
+        matchedSynonym: typeResolution.matchedSynonym ?? 'Erstattungskonvention',
+        unknown: false,
+        ambiguous: false,
+      };
+      if (trace)
+        trace.documentTypeResolution = {
+          recognized: effectiveType.precise,
+          canonical: effectiveType.canonical,
+          ambiguous: false,
+          unknown: false,
+          matchedSynonym: effectiveType.matchedSynonym,
+        };
+    }
+  }
+  if (trace && effectiveType === typeResolution)
     trace.documentTypeResolution = {
       recognized: typeResolution.precise,
       canonical: typeResolution.canonical,
@@ -368,7 +409,13 @@ async function classifyDocumentPipeline(
       : 'Keine gültigen Sachgruppen; die lexikalische Suche übernimmt.',
   );
 
-  const { candidates, diagnostics } = buildCandidates(plan, facts, options.maxCandidates, trace);
+  const { candidates, diagnostics } = buildCandidates(
+    plan,
+    facts,
+    options.maxCandidates,
+    trace,
+    refund,
+  );
   if (candidates.length === 0) {
     markRule(
       trace,
@@ -420,6 +467,11 @@ async function classifyDocumentPipeline(
       conflict: null,
       deviationJustification: null,
     };
+  if (refund.detected && !candidates.some((candidate) => refund.hintCodes.includes(candidate.code)))
+    recordRejection(
+      trace,
+      'Erstattungsposition mit Fachhinweis fehlt im Kandidatenangebot (Suche oder Kandidatenlimit).',
+    );
   if (dateUncertain) {
     for (const reason of dateResolution.diagnostics.roleConflicts) recordRejection(trace, reason);
     recordRejection(
@@ -434,7 +486,7 @@ async function classifyDocumentPipeline(
     selection = await model.complete(
       [
         { role: 'system', content: SELECTION_SYSTEM_PROMPT },
-        { role: 'user', content: buildSelectionPayload(facts, candidates) },
+        { role: 'user', content: buildSelectionPayload(facts, candidates, refund) },
       ],
       SELECTION_JSON_SCHEMA,
       signal,
@@ -671,7 +723,9 @@ async function classifyDocumentPipeline(
 
   const correspondence = resolveCorrespondence(facts, options);
   const identityResolution = resolveIdentityTags(facts, options, plan.snapshot, input.content);
-  const suspiciousFirm = redactedFirmPlaceholder(correspondence.correspondent);
+  const suspiciousFirm =
+    redactedFirmPlaceholder(correspondence.correspondent) ||
+    isGenericCorrespondentRole(correspondence.correspondent);
   const locatedOnly = correspondentOnlyInLocationRole(input.content, correspondence.correspondent);
   const correspondent = suspiciousFirm || locatedOnly ? null : correspondence.correspondent;
   const correspondentRole = correspondent ? correspondence.role : 'none';
@@ -686,7 +740,7 @@ async function classifyDocumentPipeline(
       correspondentRole,
       evidenceRejections: [
         ...identityResolution.rejections,
-        ...(suspiciousFirm ? ['Korrespondent als Platzhalter erkannt.'] : []),
+        ...(suspiciousFirm ? ['Korrespondent als Platzhalter oder generische Rolle erkannt.'] : []),
         ...(locatedOnly ? ['Korrespondent nur als Orts- oder Schadensstelle belegt.'] : []),
       ],
     };
@@ -699,15 +753,19 @@ async function classifyDocumentPipeline(
   // Aussteller auflösen und vor Titelbildung und Tag-Ableitung anwenden (Issue #20).
   // Datumswerte mit anderer Rolle sind bereits verworfen und blockieren die
   // Regel nicht (Issue #24); nur echte Konflikte bleiben Sperrgründe.
+  const explicitCandidate = facts.issueDate ?? facts.dates?.explicitIssueDate ?? null;
   const ruleEvaluation = evaluateDateRules({
     rules: plan.snapshot.metadata.dateRules,
     facts,
     code: node.code,
-    canonicalDocumentType: typeResolution.canonical,
+    canonicalDocumentType: effectiveType.canonical,
     issuer: facts.issuer ?? correspondence.issuer ?? correspondent,
     aliases: options.aliases,
     ocr: input.content,
     conflicts: dateResolution.blockingConflicts,
+    explicitIssueRole: Boolean(
+      explicitCandidate && hasIssueDateRoleInOcr(input.content, explicitCandidate),
+    ),
   });
   const ruleApplication = ruleEvaluation.application;
   if (trace)
@@ -769,13 +827,14 @@ async function classifyDocumentPipeline(
   }
   const tagProposal = deriveTags(
     facts,
-    typeResolution,
+    effectiveType,
     identityResolution,
     input.today,
     plan.snapshot,
     (options.personIdentities ?? []).map((identity) => identity.tag),
     suspiciousFirm,
     dateUncertain,
+    refund,
   );
   if (trace) {
     for (const reason of identityResolution.rejections) recordRejection(trace, reason);
@@ -820,11 +879,18 @@ async function classifyDocumentPipeline(
         ? 'Dokument enthält keinen erkannten Personenbezug.'
         : 'Keine betroffene Person im OCR-Text belegt; kein Name im Titel.',
   );
+  const configuredNames = [
+    ...options.archiveMembers,
+    ...Object.keys(options.aliases),
+    ...Object.values(options.aliases),
+  ];
   const cleanup = buildSubject(
     facts.subject,
     facts.documentType,
     facts.referencePeriod,
     resolution,
+    configuredNames,
+    refund.purchaseSubject,
   );
   if (trace)
     trace.titleWork = {
@@ -854,13 +920,13 @@ async function classifyDocumentPipeline(
     title,
     documentDate,
     correspondent,
-    documentType: typeResolution.canonical,
+    documentType: effectiveType.canonical,
     language: facts.language,
     tags: tagProposal.tags,
     personTags: tagProposal.personTags,
     aclTag: tagProposal.aclTag,
     aclRule: tagProposal.aclRule,
-    canonicalDocumentType: typeResolution.canonical,
+    canonicalDocumentType: effectiveType.canonical,
     warnings: [
       ...tagProposal.warnings,
       ...dateResolution.conflicts,

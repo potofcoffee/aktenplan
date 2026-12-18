@@ -79,6 +79,31 @@ regeln:
 
 Verbindlich sind `schema_version: 1`, eindeutige `id` (normalisiert auf Doppelte geprüft), nichtleere Kriterien, mindestens ein Korrespondent und die einzige erlaubte Strategie `erster_tag_abrechnungsmonat`. Unbekannte Felder, unbekannte Strategien und Schemaabweichungen werden abgelehnt; höchstens 100 Regeln. Die Strategie setzt ausschließlich bei fehlendem Ausstellungsdatum und genau einem im OCR-Text belegten Abrechnungsmonat mit Jahr den Monatsersten. Korrespondenten werden als normalisierte vollständige Namen oder konfigurierte Aliase abgeglichen, nicht als Textfundstelle. Details und Aktivierung im privaten Datenrepository unter [Paperless-AI-Klassifikation](paperless-ai-klassifikation.md#v323--archivdatum-aus-abrechnungsmonat-issue-20) und [ADR 0011](adr/0011-archivdatum-aus-abrechnungsmonat.md).
 
+## Fachkonvention für private Erstattungen (Issue #25)
+
+Es werden **keine neuen YAML-Felder** eingeführt. Die Archivkonvention wird über den vorhandenen `classification_hint` einer Position und das Stichwortregister abgebildet. Der echte Snapshot (Commit d93aa95 und später) enthält:
+
+```yaml
+# aktenplaene/privat.yaml – Ausschnitt aus P64
+      P64:
+        - title: Besoldung und Vergütung
+          classification_hint: Abrechnungen und Nachweise über Gehalt, Lohn, Besoldung und Dienstbezüge. Persönliche Gehaltsmitteilungen sind privat.
+        - Berufliche Übergänge
+        - Ordination und Beauftragung
+        - title: Berufliche Auslagen und Erstattungen
+          classification_hint: Private Nachweise über beruflich verauslagte Beträge und deren Erstattung. Beigefügte Kassenbons belegen die Auslage. Rein dienstliche Buchungsbelege einer Kirchengemeinde bleiben außerhalb des privaten Aktenplans. Die Empfängerangabe allein belegt keinen privaten Vorgang.
+
+# register/stichwoerter.yaml – Ausschnitt
+  Auslagenersatz: [ P64.7 ]
+  Auslagenerstattung: [ P64.7 ]
+  Buchungsbeleg Ausgabe: [ P64.7 ]
+  Erstattung beruflicher Auslagen: [ P64.7 ]
+```
+
+Die Anwendung erkennt daraus keine festen Codes, Namen oder Organisationen: sie sucht Positionen, deren Hinweis „private/persönliche Nachweise … Erstattung/Auslagen" beschreibt, und verlangt zusätzlich eine im OCR belegte Auszahlung an eine Person aus der geschützten Konfiguration (`CLASSIFIER_ARCHIVE_MEMBERS`, `CLASSIFIER_ALIASES`, `CLASSIFIER_PERSONS`). Ohne passenden Hinweis oder ohne Auszahlungsbeleg bleibt die bisherige Zuordnung aktiv. Eine rein institutionelle Buchung, eine Drittzahlung und ein Privatkauf werden nicht als private Erstattung gewertet.
+
+Kanonische Typen bleiben in `metadaten/dokumenttypen.yaml` führend. Für abgewickelte Auslagenerstattungen ist `Abrechnung` mit Synonymen wie `Auslagenabrechnung` und `Kirchliche Ausgabeabrechnung` zuständig; echte Anträge gehören zu `Erstattungsantrag` (`Antrag auf Auslagenerstattung`). Fehlt ein solches Synonym im Datenrepository, wird die erkannte Bezeichnung nicht erfunden, sondern der kanonische Auffangtyp gemeldet. Das Datenrepository kann Synonyme und Hinweise ohne Anwendungsänderung ergänzen; die Positionen selbst werden nicht umsortiert oder wiederverwendet.
+
 ## Normalisiertes internes Modell (kein YAML-Format)
 
 Ein Knoten enthält code, title, kind (group/subject/subsubject/file), prefix, parentCode (null für Hauptgruppen), keywords und classificationHint (String oder null). Der Hinweis wird im Suchindex mitgeführt, in der Positionsansicht, in JSON-/Markdown-Exporten, im KI-Kompaktexport und in den Kandidateninformationen der zweiten Modellstufe ausgegeben. Bestehende YAML-Dateien ohne Hinweis bleiben unverändert gültig; classificationHint ist dann null. Kinder und Vorfahren werden aus Elternbeziehungen abgeleitet. Der Arbeitsspeicher-Snapshot führt zusätzlich die normalisierten Stichwortziele und die originalgetreue Schreibweise jedes Stichworts. Index und API werden aus demselben unveränderlichen Snapshot erzeugt. Git-Commit als Snapshot-Metadatum führen.

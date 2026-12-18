@@ -1,5 +1,6 @@
 import type { PlanService } from '../data/index.js';
 import type { PlanNode } from '../data/types.js';
+import type { RefundEvidence } from './refunds.js';
 import type {
   ClassificationCandidate,
   ClassificationTrace,
@@ -247,6 +248,7 @@ function scoreNode(
   node: PlanNode,
   facts: DocumentFacts,
   preselect: number,
+  refund?: RefundEvidence | null,
 ): NodeScore {
   const parts = emptyParts();
   const sources: EvidenceSource[] = [];
@@ -345,6 +347,27 @@ function scoreNode(
     }
   }
 
+  // Bei belegter privater Erstattung zählt der fachliche Snapshot-Hinweis der
+  // passenden Position als eigene Evidenz – ohne fest verdrahtetes Aktenzeichen.
+  if (refund?.detected && refund.hintCodes.includes(node.code) && node.classificationHint) {
+    const hintTokens = tokenize(node.classificationHint);
+    const hits = entries
+      .filter((entry) => entry.legacy !== 'secondary')
+      .flatMap((entry) =>
+        entry.tokens.filter((token) =>
+          hintTokens.some((hintToken) => Boolean(wordMatch(hintToken, token)?.strong)),
+        ),
+      );
+    if (hits.length)
+      add(
+        'labelMatch',
+        'mainConcern',
+        Math.min(4, 1 + hits.length),
+        'Erstattungshinweis',
+        'lexikalisch',
+      );
+  }
+
   // Konkrete Objektidentifikation (nur bei tatsächlich benannten Objekten).
   const genericWords = new Set(genericGroups.flat());
   for (const object of facts.objects) {
@@ -425,6 +448,7 @@ export function buildCandidates(
   facts: DocumentFacts,
   max: number,
   trace?: ClassificationTrace,
+  refund?: RefundEvidence | null,
 ): CandidateBuildResult {
   const scores = new Map<string, ScoreState>();
   const queries = [
@@ -506,7 +530,7 @@ export function buildCandidates(
       }
     }
     for (const result of hits) {
-      const score = scoreNode(plan, result.node, facts, 0);
+      const score = scoreNode(plan, result.node, facts, 0, refund);
       if (score.parts.total <= 0) {
         filtered(result.node.code, query, 'Keine fachliche Übereinstimmung');
         continue;
@@ -533,7 +557,7 @@ export function buildCandidates(
       filtered(code, 'Modellvorauswahl', 'Position nicht im Snapshot');
       continue;
     }
-    const score = scoreNode(plan, node, facts, points);
+    const score = scoreNode(plan, node, facts, points, refund);
     score.parts.hierarchy = Math.max(score.parts.hierarchy, points >= 5 ? 4 : 3);
     finalize(score.parts);
     add(node, 'hierarchie', score, 'Modellvorauswahl', 0, node.kind === 'subsubject' ? 2 : 0);
@@ -550,7 +574,7 @@ export function buildCandidates(
         filtered(child.code, code, 'Einzelakte ohne konkreten Objektbezug');
         continue;
       }
-      const childScore = scoreNode(plan, child, facts, 0);
+      const childScore = scoreNode(plan, child, facts, 0, refund);
       if (child.kind === 'file' && childScore.parts.objectIdentification <= 0 && !explicitFile) {
         filtered(child.code, code, 'Einzelakte ohne konkreten Objektbezug');
         continue;
@@ -576,7 +600,7 @@ export function buildCandidates(
     for (const query of objectQueries) {
       for (const result of plan.search.search(query, 40)) {
         if (result.node.kind !== 'file') continue;
-        const score = scoreNode(plan, result.node, facts, 0);
+        const score = scoreNode(plan, result.node, facts, 0, refund);
         if (score.parts.objectIdentification <= 0) {
           filtered(result.node.code, query, 'Einzelakte ohne konkreten Objektbezug');
           continue;
@@ -594,20 +618,33 @@ export function buildCandidates(
   );
   const cap = Math.max(1, Math.ceil(max / 2));
   const chosen: ScoreState[] = [];
+  const selected = new Set<string>();
   const counts: Record<SearchOrigin, number> = { hierarchie: 0, lexikalisch: 0, einzelakte: 0 };
   const primary = (state: ScoreState): SearchOrigin => [...state.origins][0] ?? 'lexikalisch';
+  // Eine belegte Erstattungskonvention darf nicht im Kandidatenlimit verloren gehen.
+  if (refund?.detected) {
+    for (const state of ordered) {
+      if (chosen.length >= Math.min(2, max)) break;
+      if (!refund.hintCodes.includes(state.code)) continue;
+      chosen.push(state);
+      selected.add(state.code);
+      counts[primary(state)] += 1;
+    }
+  }
   for (const state of ordered) {
+    if (selected.has(state.code)) continue;
     const origin = primary(state);
     if (counts[origin] >= cap) continue;
     chosen.push(state);
+    selected.add(state.code);
     counts[origin] += 1;
     if (chosen.length >= max) break;
   }
   if (chosen.length < max) {
-    const selected = new Set(chosen.map((state) => state.code));
     for (const state of ordered) {
       if (selected.has(state.code)) continue;
       chosen.push(state);
+      selected.add(state.code);
       if (chosen.length >= max) break;
     }
   }

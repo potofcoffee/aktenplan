@@ -43,4 +43,13 @@ Vor jeder erneuten Analyse oder Wiederholung: gespeicherten Zustand prüfen. Ein
 5. In der isolierten Testinstanz nur neue, eigentümerlose synthetische Dokumente verwenden. Nach dem Speichern Titel, Datum, Textfeld `Aktenzeichen` und Tags erneut auslesen; Bestandsdokumente und Produktivarchiv bleiben unberührt.
 6. Die Beobachtungen aus Fall A und Fall B getrennt dokumentieren. Ohne Logbeleg bleibt die Rubrik „Ursache" leer; diese Anleitung behauptet keine Ursache und fordert keine pauschale Wiederholung.
 
-Die automatisierten Tests ersetzen keine Live-Prüfung. Ohne echten Modellzugang und echte PATCH-Logs bleiben die Schritte 4 bis 6 manuelle Betriebsprüfungen.
+## Ergänzender Nachtest nach Issue #25
+
+1. `./aktenplan check` ausführen. Die 40 synthetischen Fälle aus `test/classifier/issue25.test.ts` laufen ohne echten Modellzugang; insgesamt sind 424 Tests grün.
+2. Im authentifizierten Playground vier Varianten desselben synthetischen Vorgangs analysieren: kurzer Buchungsbeleg mit schwer lesbarem Verwendungszweck sowie Belege mit Lebensmittel-, Möbelhaus- und Baumarktbon, jeweils mit Auszahlung an eine konfigurierte Archivperson und privatem Kontext. Erwartung: HTTP 200, `P64.7`, kanonischer Typ `Abrechnung`, korrespondierende auszahlende Stelle, kein `dienstlich` und kein `Dienstlich – prüfen` allein wegen des Formulars.
+3. Negativfälle im selben Playground: identischer Bon ohne Buchungsbeleg, Zahlung an eine fremde Person und rein institutioneller Beleg. Erwartung: keine private Erstattung, unveränderte Review-Schwelle, kein ACL-Freigabe-Tag.
+4. Datumsfälle mit den Synthetiktexten „Gehaltsmitteilung 123 456 000 für Januar 2025", „… für September 2025" und „Gehaltsmitteilung für März 2026" prüfen – jeweils mit einem neutralen Bestandsdatum im OCR. Erwartung: `2025-01-01`, `2025-09-01`, `2026-03-01`, Titelpräfix `P64.4_…`, Regelstatus „Angewendet". Ein ausdrücklich belegtes Ausstellungsdatum behält Vorrang; zwei belegte Monate bleiben datumsfrei.
+5. Diagnoseexport prüfen: `refund.detected`, `refund.settled`, `refund.hintCodes` und eine datensparsame Begründung vorhanden; ohne Faktenfreigabe ist die Begründung `[redigiert]`. Datumswerte und Namen erscheinen auch hier nicht im Klartext.
+6. Paperless-AI-Vertrag erneut prüfen: höchstens zwei Modellaufrufe, unveränderte Statuscodes (200, 400, 422, 429, 503), keine Änderung an Rechten, Besitzern, Freigaben oder Workflows und keine Verarbeitung produktiver Bestandsdokumente. Alte gespeicherte Titel eines fehlgeschlagenen Versuchs sind kein Nachweis für eine neue Auswahl.
+
+Die automatisierten Tests ersetzen keine Live-Prüfung. Ohne echten Modellzugang und echte PATCH-Logs bleiben die Schritte 4 bis 6 des ursprünglichen Nachtests sowie die Punkte 2 bis 6 dieses Abschnitts manuelle Betriebsprüfungen.

@@ -1,0 +1,8 @@
+status: entwurf
+akten:
+  P51.1-001:
+    title: Synthetisches Referenzfahrzeug
+    classification_hint: 'Nur bei eindeutig benanntem Fahrzeug aus der Modellvorauswahl.'
+  P55.1-001:
+    title: Synthetischer Mietvertrag Transporter
+    classification_hint: 'Nur bei eindeutig benanntem Mietfahrzeug.'

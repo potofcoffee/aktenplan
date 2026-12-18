@@ -1,0 +1,85 @@
+schema_version: 1
+dokumenttypen:
+  - name: Abrechnung
+    synonyme:
+      [
+        Nebenkostenabrechnung,
+        Leistungsabrechnung,
+        OP-Bericht,
+        Leasingabrechnung,
+        Auslagenabrechnung,
+        Kirchliche Ausgabeabrechnung,
+      ]
+  - name: Angebot
+    synonyme: [Kostenvoranschlag]
+  - name: Anleitung
+    synonyme: [Bedienungsanleitung]
+  - name: Antrag
+    synonyme: [Antragsformular]
+  - name: Auftragsbestätigung
+    synonyme: [Bestellbestätigung]
+  - name: Ausweis
+    synonyme: [Schwerbehindertenausweis]
+  - name: Befundbericht
+    synonyme: [Arztbrief, Laborbefund, Befund]
+  - name: Bescheid
+    synonyme: [Rentenbescheid, Steuerbescheid, Bußgeldbescheid, BAföG-Bescheid, Leistungsbescheid]
+  - name: Bescheinigung
+    synonyme:
+      [
+        Arbeitsunfähigkeitsbescheinigung,
+        Lohnsteuerbescheinigung,
+        Spendenbescheinigung,
+        Fahrschulnachweis,
+      ]
+  - name: Buchungsbestätigung
+    synonyme: []
+  - name: E-Mail
+    synonyme: []
+  - name: Erstattungsantrag
+    synonyme: [Reisekostenantrag, Antrag auf Auslagenerstattung]
+  - name: Gehaltsabrechnung
+    synonyme: [Besoldungsmitteilung, Lohnabrechnung]
+  - name: Gutachten
+    synonyme: []
+  - name: Informationsmaterial
+    synonyme: [Merkblatt]
+  - name: Kontoauszug
+    synonyme: []
+  - name: Kündigung
+    synonyme: []
+  - name: Protokoll
+    synonyme: []
+  - name: Quittung
+    synonyme: [Kassenbon, Kaufbeleg]
+  - name: Rechnung
+    synonyme: [Domainrechnung]
+  - name: Schreiben
+    synonyme: [Brief, Gehaltsrundschreiben]
+  - name: SEPA-Mandat
+    synonyme: [SEPA Mandat]
+  - name: Sonstiges
+    synonyme: []
+  - name: Ticket
+    synonyme: [Fahrkarte]
+  - name: Todesanzeige
+    synonyme: []
+  - name: Urkunde
+    synonyme: []
+  - name: Versicherungsschein
+    synonyme: [Police]
+  - name: Vertrag
+    synonyme: [Leasing, Mietvertrag, Kfz-Mietvertrag]
+  - name: Vollmacht
+    synonyme: []
+  - name: Zahlungsnachweis
+    synonyme: []
+  - name: Zertifikat
+    synonyme: []
+  - name: Zeugnis
+    synonyme: []
+regeln:
+  neuanlage_durch_ki: false
+  unbekannt: Sonstiges
+  pruefung_bei_unsicherheit: true
+  hinweis: 'Synonyme sind kontextabhängige Vorschläge; unklare Fälle prüfen.'
