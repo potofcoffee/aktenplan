@@ -1,0 +1,79 @@
+version: '0.1'
+prefix: P
+groups:
+  P7:
+    title: Kirchengemeinde und Ehrenamt
+    classification_hint: 'Historische berufliche und ehrenamtliche Unterlagen; keine heutigen dienstlichen Vorgänge und keine Auslagenerstattungen.'
+    subjects:
+      P70:
+        - title: Gottesdienst und Verkündigung
+          classification_hint: 'Historische Gottesdienstabläufe, Predigten und theologische Materialien; kein aktueller dienstlicher Vorgang.'
+        - title: Gottesdienstabläufe
+          classification_hint: 'Abläufe und Ordnungen für Gottesdienste.'
+        - title: Predigten und theologische Materialien
+          classification_hint: 'Predigt- und theologische Arbeitsmaterialien.'
+      P71:
+        - title: Ökumene und Gemeindeleitung
+          classification_hint: 'Ökumenische Zusammenarbeit, Gemeindeleitung und Gremienprotokolle.'
+        - title: Ökumenische Zusammenarbeit
+          classification_hint: 'Gemeinsame Vorhaben und Arbeitskreise mit anderen Kirchen.'
+        - title: Gremienprotokolle und Anlagen
+          classification_hint: 'Protokolle von Gemeinde- und Gremiensitzungen samt Anlagen.'
+      P72:
+        - title: Veranstaltungen und Öffentlichkeitsarbeit
+          classification_hint: 'Veranstaltungsplanung, Einladungen, Konzerte, Newsletter und Pressearbeit.'
+        - title: Veranstaltungsplanung
+          classification_hint: 'Planung und Ablauf von Veranstaltungen.'
+        - title: Einladungen und Konzerteinladungen
+          classification_hint: 'Einladungen zu Veranstaltungen und Konzerten; keine Tickets.'
+        - title: Newsletter und Pressearbeit
+          classification_hint: 'Newsletter, Gemeindebriefe und Pressearbeit.'
+      P73:
+        - title: Kinder- und Jugendarbeit
+          classification_hint: 'Kinder- und Jugendarbeit sowie Schutzkonzepte.'
+        - title: Kinder- und Jugendarbeit
+          classification_hint: 'Gruppen, Freizeiten und Angebote der Kinder- und Jugendarbeit.'
+        - title: Schutzkonzepte
+          classification_hint: 'Schutzkonzepte und Präventionsunterlagen der Kinder- und Jugendarbeit.'
+      P74:
+        - title: Vereins- und Verbandsarbeit
+          classification_hint: 'Unterlagen aus Vereins- und Verbandsarbeit.'
+        - title: Vereins- und Verbandsarbeit
+          classification_hint: 'Satzungen, Berichte und Korrespondenz von Vereinen und Verbänden.'
+  P8:
+    title: Alltag und Nachweise
+    subjects:
+      P82:
+        - title: Gesundheit und Medizin
+          classification_hint: 'Medizinische Dokumente; Befund und allgemeine Vorbereitungshinweise sind zu trennen.'
+        - title: Medizinische Vorbereitungshinweise
+          classification_hint: 'Vorbereitungs- und Patienteninformationen sowie Anleitungen; keine Befundberichte.'
+        - title: Befundberichte
+          classification_hint: 'Befundberichte und Arztbriefe mit Diagnose, auch bei Therapieempfehlungen.'
+      P80:
+        - title: Haushalt und Lebensmittel
+          classification_hint: 'Haushaltsbelege und Lebensmitteleinkäufe.'
+        - title: Lebensmittelbelege
+          classification_hint: 'Quittungen und Belege über Lebensmitteleinkäufe; keine Erstattungsformulare.'
+      P81:
+        - title: Fahrzeug und Versicherung
+          classification_hint: 'Kraftfahrzeugsteuer, SEPA-Mandate und Versicherungsbeiträge.'
+        - title: Kfz-Steuer und SEPA-Mandate
+          classification_hint: 'SEPA-Mandate und Zahlungsnachweise mit Sachzweck Kraftfahrzeugsteuer; Zahlungsform allein ist kein Sachbeleg.'
+        - title: Versicherungsbeitragsanpassung
+          classification_hint: 'Mitteilungen über Anpassung von Versicherungsbeiträgen; keine allgemeine Rechnung.'
+      P83:
+        - title: Dokumente und Nachweise
+          classification_hint: 'Nachrufe, Lieferscheine, Gutscheine, Tickets, Bankmitteilungen, Führungszeugnisse und allgemeine Rechtsinformationen.'
+        - title: Nachrufe
+          classification_hint: 'Nachrufe und Gedenktexte; keine allgemeine Todesanzeige.'
+        - title: Lieferscheine
+          classification_hint: 'Lieferscheine zu Warenlieferungen; keine Rechnung.'
+        - title: Gutscheine und Tickets
+          classification_hint: 'Gutscheine und Tickets für Veranstaltungen oder Leistungen.'
+        - title: Bankmitteilungen
+          classification_hint: 'Allgemeine Bankmitteilungen; keine Kontoauszüge.'
+        - title: Führungszeugnisse
+          classification_hint: 'Führungszeugnisse und entsprechende Bescheinigungen; keine allgemeine Schutzinformation.'
+        - title: Allgemeine Rechts- und Schutzinformationen
+          classification_hint: 'Allgemeine Rechtsinformationen und Schutzhinweise; keine Führungszeugnisse.'

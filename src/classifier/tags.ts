@@ -34,6 +34,7 @@ export function deriveTags(
   suspiciousFirm = false,
   dateUncertain = false,
   refund?: RefundEvidence | null,
+  fallbackUncertain = false,
 ): TagProposal {
   const warnings: string[] = [];
   const proposed = new Set<string>();
@@ -57,6 +58,10 @@ export function deriveTags(
   if (dateUncertain) {
     reviewRequired = true;
     warnings.push('Dokumentdatum nicht gesichert; fachliche Prüfung erforderlich.');
+  }
+  if (fallbackUncertain) {
+    reviewRequired = true;
+    warnings.push('Fachlicher Rückfall oder unsichere Auswahl; Zuordnung prüfen.');
   }
 
   const contextText = [
@@ -85,9 +90,24 @@ export function deriveTags(
   // Eine belegte private Erstattung bleibt privat, auch wenn das Formular aus
   // einer kirchlichen Stelle stammt; der Bon allein begründet keinen Berufszweck.
   const privateRefund = refund?.detected === true;
-  if (!privateRefund && (facts.privateContext === false || (privatePayroll && leadingOfficial))) {
+  // Historische berufliche/ehrenamtliche Unterlagen (Gottesdienst, Predigt,
+  // Ökumene, Gemeindeleitung, Gremien, Veranstaltungen, Vereins-/Verbandsarbeit)
+  // sind Archivgut und keine heutigen dienstlichen Vorgänge.
+  const historicalContext =
+    /gottesdienst|predigt|theolog|ökumen|oekumen|gemeindeleitung|gemeindebrief|gremienprotokoll|ehrenamt|vereinsarbeit|verbandsarbeit|kinder-?\s*und\s*jugendarbeit|jugendarbeit|schutzkonzept|kirchenchor|kirchengemeinde|synode|konvent|pressearbeit/iu.test(
+      contextText,
+    );
+  if (historicalContext)
+    warnings.push(
+      'Historischer beruflicher oder ehrenamtlicher Kontext; kein aktueller dienstlicher Vorgang.',
+    );
+  if (
+    !historicalContext &&
+    !privateRefund &&
+    (facts.privateContext === false || (privatePayroll && leadingOfficial))
+  ) {
     proposed.add(dienstlich);
-  } else if (!privateRefund && explicitOfficial && !privatePayroll) {
+  } else if (!historicalContext && !privateRefund && explicitOfficial && !privatePayroll) {
     proposed.add(dienstlichPruefen);
     warnings.push('Beruflicher Bezug bei privater Archivierung; Zuordnung prüfen.');
   }

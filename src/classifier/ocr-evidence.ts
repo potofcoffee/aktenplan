@@ -112,16 +112,101 @@ export function jointSupportedByOcr(
   return false;
 }
 
-/** Erkennt unleserliche Datumsangaben, aus denen kein genaues Datum abgeleitet werden darf. */
-export function ocrIllegible(ocr: string): boolean {
+export interface OcrQualityAssessment {
+  readonly quality: 'readable' | 'unreadable' | 'empty';
+  readonly characters: number;
+  readonly letters: number;
+  readonly digits: number;
+  readonly meaningfulWords: number;
+  readonly reason: string;
+}
+
+const ocrNoiseWords = new Set([
+  'unleserlich',
+  'unleserlich?',
+  'unreadable',
+  'scan',
+  'scanned',
+  'seite',
+  'page',
+  'kopie',
+  'copy',
+  'dokument',
+  'document',
+  'datei',
+  'file',
+  'bild',
+  'image',
+  'foto',
+  'photo',
+  'xxx',
+  'xxxx',
+]);
+
+/**
+ * Bewertet OCR-Text ausschließlich anhand nachvollziehbarer Textmerkmale. Kurze,
+ * aber lesbare Texte und zahlreiche Belege mit Nummern/Daten werden nicht wegen
+ * einer zu strengen Zeichenanteilsheuristik verworfen; reine Platzhalter- oder
+ * Rauschreste bleiben unleserlich. Es werden keine Inhalte gespeichert.
+ */
+export function assessOcrQuality(ocr: string): OcrQualityAssessment {
+  const trimmed = ocr.trim();
+  if (!trimmed) {
+    return {
+      quality: 'empty',
+      characters: 0,
+      letters: 0,
+      digits: 0,
+      meaningfulWords: 0,
+      reason: 'Kein OCR-Text vorhanden.',
+    };
+  }
   const normalized = normalizeOcr(ocr);
-  if (!normalized) return true;
-  if (/\b(?:xxxx|xx xx|xx xx xxxx|\?\?)\b/iu.test(normalized)) return true;
-  // Praktisch unleserlicher Scan: fast keine Buchstaben, nur Rauschen oder Fragmente.
   const letters = normalized.replace(/[^\p{L}]/gu, '').length;
-  // Der bloße Hinweis „unleserlich“ entwertet lesbaren Text nicht; die Funktion
-  // muss bei unleserlichem Scan als zusammenhängende Formulierung belegt sein.
-  return normalized.length >= 8 && letters / normalized.length < 0.3;
+  const digits = normalized.replace(/[^\p{N}]/gu, '').length;
+  const tokens = normalized
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const meaningfulWords = tokens.filter(
+    (token) =>
+      /^\p{L}{3,}$/u.test(token) && !ocrNoiseWords.has(token) && !/^(?:x+|y+|z+)$/u.test(token),
+  ).length;
+  const alphanumeric = letters + digits;
+  const letterRatio = alphanumeric > 0 ? letters / alphanumeric : 0;
+  const placeholderOnly =
+    /(?:^|[^\p{L}\p{N}])(?:x{2,}|\?{2,}|#{2,}|%{2,})(?=$|[^\p{L}\p{N}])/iu.test(normalized) &&
+    meaningfulWords === 0;
+  const tooLittle = letters < 3 || meaningfulWords === 0;
+  const noiseDominated = alphanumeric >= 12 && letterRatio < 0.2;
+  if (tooLittle || placeholderOnly || noiseDominated) {
+    return {
+      quality: 'unreadable',
+      characters: ocr.length,
+      letters,
+      digits,
+      meaningfulWords,
+      reason: placeholderOnly
+        ? 'OCR-Text enthält überwiegend Platzhalter oder Rauschen.'
+        : tooLittle
+          ? 'OCR-Text enthält keine auswertbaren Wörter.'
+          : 'OCR-Text besteht überwiegend aus Zahlen oder Rauschen.',
+    };
+  }
+  return {
+    quality: 'readable',
+    characters: ocr.length,
+    letters,
+    digits,
+    meaningfulWords,
+    reason: 'OCR-Text enthält auswertbare Wörter.',
+  };
+}
+
+/** Erkennt unleserliche Texte; ein lesbarer Kurzbeleg gilt ausdrücklich als lesbar. */
+export function ocrIllegible(ocr: string): boolean {
+  const assessment = assessOcrQuality(ocr);
+  return assessment.quality !== 'readable';
 }
 
 /**
@@ -147,7 +232,18 @@ export function documentFunctionEvidenced(ocr: string, facts: DocumentFacts): bo
       if (!illegible || normalized.includes(tokens.join(' '))) return true;
       continue;
     }
-    if (!illegible && tokens.some((token) => token.length >= 7 && normalized.includes(token)))
+    // Lesbare Kurztexte wie „Ticket“ oder „AGB“ sind ebenfalls belegt, wenn
+    // mindestens ein aussagekräftiger Begriff als Wort vorkommt.
+    if (
+      !illegible &&
+      tokens.some(
+        (token) =>
+          (token.length >= 4 && normalized.includes(token)) ||
+          new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(token)}(?![\\p{L}\\p{N}])`, 'u').test(
+            normalized,
+          ),
+      )
+    )
       return true;
   }
   return false;

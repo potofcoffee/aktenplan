@@ -66,6 +66,15 @@ const envSchema = z
     CLASSIFIER_PERSONS: z.string().default('[]'),
     CLASSIFIER_FAMILY_TAG: z.string().max(80).default('Person-Familie'),
     CLASSIFIER_TEMPERATURE: z.coerce.number().min(0).max(2).default(0),
+    /** Best-Effort für die automatische Ablage; streng für Diagnostik und Vertragstests. */
+    CLASSIFIER_MODE: z.enum(['best-effort', 'strict']).default('best-effort'),
+    /** Optionaler, im Snapshot zu validierender Auffang für fachliche Rückfälle. */
+    CLASSIFIER_FALLBACK_CODE: z
+      .string()
+      .trim()
+      .max(40)
+      .regex(/^[A-Za-z0-9._-]*$/u, 'Ungültiges Aktenzeichen für die Auffangposition')
+      .default(''),
     CLASSIFIER_LEARNING_ENABLED: z.stringbool().default(false),
     CLASSIFIER_LEARNING_AUTO_COMMIT: z.stringbool().default(false),
     CLASSIFIER_LEARNING_MIN_EVIDENCE: z.coerce.number().int().min(1).max(20).default(3),

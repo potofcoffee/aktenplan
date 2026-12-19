@@ -10,7 +10,7 @@ import { autoArchiveConfig } from './config.js';
 import { createAutoArchiveRoutes } from './routes.js';
 import { PaperlessClient } from './paperless-client.js';
 import { processJob, type ClassifyFn, type ProcessorDependencies } from './processor.js';
-import { enqueueReclassifications } from './reclassify.js';
+import { enqueueFailedReclassifications, enqueueReclassifications } from './reclassify.js';
 import {
   claimNext,
   createJob,
@@ -28,6 +28,7 @@ export interface AutoArchivierung {
   enqueue(): Promise<number>;
   tick(maxJobs?: number): Promise<number>;
   reclassify(): { readonly geprueft: number; readonly vorgemerkt: number };
+  requeueFailed(): { readonly geprueft: number; readonly vorgemerkt: number };
   readonly status: () => Readonly<Record<string, number>>;
   readonly review: () => readonly ReviewEintrag[];
 }
@@ -66,6 +67,8 @@ function classifierOptions(config: AppConfig): ClassifierOptions {
     archiveFamily: config.CLASSIFIER_ARCHIVE_FAMILY ?? '',
     personIdentities: parsePersonIdentities(config.CLASSIFIER_PERSONS),
     familyPersonTag: config.CLASSIFIER_FAMILY_TAG || undefined,
+    mode: config.CLASSIFIER_MODE === 'strict' ? 'strict' : 'best-effort',
+    fallbackCode: config.CLASSIFIER_FALLBACK_CODE || undefined,
   };
 }
 
@@ -151,6 +154,8 @@ export function createAutoArchivierung(
     },
     reclassify: (): { geprueft: number; vorgemerkt: number } =>
       enqueueReclassifications(database, settings, getPlan),
+    requeueFailed: (): { geprueft: number; vorgemerkt: number } =>
+      enqueueFailedReclassifications(database, settings, getPlan),
     status: (): Readonly<Record<string, number>> => jobCounts(database),
     review: (): readonly ReviewEintrag[] => listReview(database, 100),
   };

@@ -250,6 +250,7 @@ describe('Issue #31 – realistisches Paperless-AI-Schema und Applier-Verhalten'
       KI_BASE_URL: 'https://api.mistral.ai/v1',
       CLASSIFIER_MODEL: 'synthetic-model',
       CLASSIFIER_MAX_CANDIDATES: 12,
+      CLASSIFIER_MODE: 'strict',
       CLASSIFIER_ARCHIVE_MEMBERS: '[]',
       CLASSIFIER_ALIASES: '{}',
     }) as AppConfig;

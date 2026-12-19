@@ -135,6 +135,10 @@ interface Trace {
     titleMatches?: boolean | null;
   };
   outcome: Record<string, unknown> | null;
+  mode?: string;
+  ocr?: Record<string, unknown>;
+  secondaryEvidence?: Record<string, unknown> | null;
+  decision?: Record<string, unknown> | null;
 }
 interface Run {
   trace: Trace;
@@ -161,6 +165,8 @@ const suggestions = document.querySelector<HTMLElement>('#expected-results')!;
 let controller: AbortController | null = null;
 let runs: Run[] = [];
 let activeDateRules: string[] = [];
+let classifierMode = 'strict';
+let fallbackCode: string | null = null;
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let sortBy = 'rank';
 let sortDirection = -1;
@@ -280,7 +286,12 @@ async function submitClassification(event: SubmitEvent): Promise<void> {
   const totalRuns = repeat?.checked ? 3 : 1;
   try {
     for (let index = 0; index < totalRuns && !controller.signal.aborted; index += 1) {
-      const response = await postJson<{ runs: Run[]; activeDateRules?: string[] }>(
+      const response = await postJson<{
+        runs: Run[];
+        activeDateRules?: string[];
+        classifierMode?: string;
+        fallbackCode?: string | null;
+      }>(
         '/api/classifier-playground/run',
         {
           content: ocr.value,
@@ -299,6 +310,8 @@ async function submitClassification(event: SubmitEvent): Promise<void> {
       );
       runs.push(...response.runs);
       activeDateRules = response.activeDateRules ?? [];
+      classifierMode = response.classifierMode ?? 'strict';
+      fallbackCode = response.fallbackCode ?? null;
       renderRuns();
       status.textContent = `Lauf ${runs.length} von ${totalRuns} abgeschlossen.`;
     }
@@ -320,7 +333,7 @@ cancelButton.addEventListener('click', () => controller?.abort());
 
 function renderRuns(): void {
   if (!results) return;
-  const ruleOverview = `<p class="text-muted">Aktive Datumsregeln im Snapshot: ${escapeHtml(activeDateRules.join(', ') || 'keine')}</p>`;
+  const ruleOverview = `<p class="text-muted">Entscheidungsmodus: <strong>${escapeHtml(classifierMode)}</strong>; Auffangposition: ${escapeHtml(fallbackCode || 'nicht konfiguriert')}; aktive Datumsregeln im Snapshot: ${escapeHtml(activeDateRules.join(', ') || 'keine')}</p>`;
   results.innerHTML =
     ruleOverview + comparisonHtml() + runs.map((run, index) => runHtml(run, index)).join('');
   results.querySelectorAll<HTMLButtonElement>('[data-export]').forEach((button) => {
@@ -361,11 +374,21 @@ function acceptedCode(run: Run): string {
     : '';
 }
 
+function decisionLabel(run: Run): string {
+  const decision =
+    run.trace.decision && typeof run.trace.decision === 'object' ? run.trace.decision : null;
+  const mode =
+    textValue(decision?.['mode'] ?? run.result['decisionMode'] ?? run.trace.mode) || classifierMode;
+  const used = decision?.['fallbackUsed'] === true || run.result['uncertain'] === true;
+  const reason = textValue(decision?.['fallbackReason']);
+  return used ? `${mode} (unsicher${reason ? `: ${reason}` : ''})` : mode;
+}
+
 function comparisonHtml(): string {
   if (runs.length < 2) return '';
   const codes = runs.map(acceptedCode);
   const first = codes[0] ?? '';
-  return `<section class="card mb-4" aria-labelledby="comparison-heading"><div class="card-body"><h2 id="comparison-heading" class="h3">Vergleich der Wiederholungen</h2><div class="table-responsive"><table class="table table-sm"><caption>Nur tatsächlich akzeptierte Aktenzeichen zählen als erfolgreiche Klassifikation</caption><thead><tr><th scope="col">Lauf</th><th scope="col">KI-Auswahl</th><th scope="col">Akzeptiertes Aktenzeichen</th><th scope="col">Abweichung</th><th scope="col">Erwartung</th><th scope="col">Ablehnungsgrund</th><th scope="col">Tokens</th><th scope="col">Laufzeit</th></tr></thead><tbody>${runs.map((run, index) => `<tr><th scope="row">${index + 1}</th><td>${escapeHtml(run.trace.selection?.['code'] ?? '–')}</td><td>${escapeHtml(codes[index] || '–')}</td><td>${index === 0 ? 'Referenzlauf' : codes[index] === first ? 'Keine' : 'Aktenzeichen weicht ab'}</td><td>${run.expectedMatch === null ? 'Nicht angegeben' : run.expectedMatch ? 'Übereinstimmung' : 'Abweichung'}</td><td>${escapeHtml(Array.isArray(run.trace.selection?.['rejectionReasons']) && run.trace.selection['rejectionReasons'].length ? (run.trace.selection['rejectionReasons'] as string[]).join('; ') : run.result['kind'] === 'review' || run.result['kind'] === 'technical_error' ? run.result['message'] : '–')}</td><td>${run.trace.modelCalls.reduce((sum, call) => sum + Number(call['promptTokens'] ?? 0) + Number(call['completionTokens'] ?? 0), 0)}</td><td>${run.trace.durationMs} ms</td></tr>`).join('')}</tbody></table></div></div></section>`;
+  return `<section class="card mb-4" aria-labelledby="comparison-heading"><div class="card-body"><h2 id="comparison-heading" class="h3">Vergleich der Wiederholungen</h2><div class="table-responsive" tabindex="0" role="region" aria-label="Vergleichstabelle"><table class="table table-sm"><caption>Nur tatsächlich akzeptierte Aktenzeichen zählen als erfolgreiche Klassifikation</caption><thead><tr><th scope="col">Lauf</th><th scope="col">KI-Auswahl</th><th scope="col">Akzeptiertes Aktenzeichen</th><th scope="col">Entscheidung</th><th scope="col">Abweichung</th><th scope="col">Erwartung</th><th scope="col">Ablehnungsgrund</th><th scope="col">Tokens</th><th scope="col">Laufzeit</th></tr></thead><tbody>${runs.map((run, index) => `<tr><th scope="row">${index + 1}</th><td>${escapeHtml(run.trace.selection?.['code'] ?? '–')}</td><td>${escapeHtml(codes[index] || '–')}</td><td>${escapeHtml(decisionLabel(run))}</td><td>${index === 0 ? 'Referenzlauf' : codes[index] === first ? 'Keine' : 'Aktenzeichen weicht ab'}</td><td>${run.expectedMatch === null ? 'Nicht angegeben' : run.expectedMatch ? 'Übereinstimmung' : 'Abweichung'}</td><td>${escapeHtml(Array.isArray(run.trace.selection?.['rejectionReasons']) && (run.trace.selection?.['rejectionReasons'] as unknown[]).length ? (run.trace.selection?.['rejectionReasons'] as string[]).join('; ') : run.result['kind'] === 'review' || run.result['kind'] === 'technical_error' ? run.result['message'] : '–')}</td><td>${run.trace.modelCalls.reduce((sum, call) => sum + Number(call['promptTokens'] ?? 0) + Number(call['completionTokens'] ?? 0), 0)}</td><td>${run.trace.durationMs} ms</td></tr>`).join('')}</tbody></table></div></div></section>`;
 }
 
 function runHtml(run: Run, index: number): string {
@@ -376,7 +399,7 @@ function runHtml(run: Run, index: number): string {
   const aiCode =
     typeof run.trace.selection?.['code'] === 'string' ? run.trace.selection['code'] : '';
   const rejectionReasons = Array.isArray(run.trace.selection?.['rejectionReasons'])
-    ? (run.trace.selection['rejectionReasons'] as string[])
+    ? (run.trace.selection?.['rejectionReasons'] as string[])
     : [];
   const selected = run.trace.search.candidates.find((candidate) => candidate.code === resultCode);
   const path = selected?.path.join(' › ') ?? resultCode;
@@ -388,6 +411,13 @@ function runHtml(run: Run, index: number): string {
     ? `<dt class="col-sm-3">Titel</dt><dd class="col-sm-9">${escapeHtml(result['title'])}</dd>`
     : '';
   const dateUncertain = result['dateUncertain'] === true;
+  const decision =
+    run.trace.decision && typeof run.trace.decision === 'object' ? run.trace.decision : null;
+  const fallback =
+    result['fallback'] && typeof result['fallback'] === 'object'
+      ? (result['fallback'] as Record<string, unknown>)
+      : null;
+  const decisionBlock = `<dt class="col-sm-3">Entscheidungsmodus</dt><dd class="col-sm-9">${escapeHtml(textValue(decision?.['mode'] ?? result['decisionMode'] ?? run.trace.mode) || '–')}</dd><dt class="col-sm-3">Unsicherheit / Rückfall</dt><dd class="col-sm-9">${fallback?.['used'] === true || result['uncertain'] === true || decision?.['fallbackUsed'] === true ? 'Ja' : 'Nein'}${fallback?.['used'] === true ? ` (${escapeHtml(textValue(fallback?.['kind']) || 'Rückfall')}: ${escapeHtml(textValue(fallback?.['reason']) || 'ohne Grund')})` : ''}</dd><dt class="col-sm-3">Alternativen</dt><dd class="col-sm-9">${escapeHtml((Array.isArray(fallback?.['alternatives']) ? (fallback?.['alternatives'] as string[]).join(', ') : '') || '–')}</dd>`;
   const metadata = classified
     ? `<dt class="col-sm-3">Dokumentdatum</dt><dd class="col-sm-9">${escapeHtml(result['documentDate'] || '– (unbekannt; vorhandenes Datum bleibt erhalten)')}</dd>${dateUncertain ? `<dt class="col-sm-3">Datums-Prüfbedarf</dt><dd class="col-sm-9">${escapeHtml(result['dateReviewReason'] ?? 'Dokumentdatum nicht gesichert.')}</dd>` : ''}<dt class="col-sm-3">Korrespondent</dt><dd class="col-sm-9">${escapeHtml(result['correspondent'])}</dd><dt class="col-sm-3">Dokumenttyp</dt><dd class="col-sm-3">${escapeHtml(result['documentType'])}</dd><dt class="col-sm-3">Tags</dt><dd class="col-sm-9">${escapeHtml(result['tags'])}</dd><dt class="col-sm-3">ACL-Vorschlag</dt><dd class="col-sm-9">${escapeHtml(aclOf(run))}</dd><dt class="col-sm-3">Personenbezug</dt><dd class="col-sm-9">${escapeHtml(run.trace.facts?.['subjects'])}</dd><dt class="col-sm-3">Tags</dt><dd class="col-sm-9">${escapeHtml(result['tags'])}</dd><dt class="col-sm-3">Weitere Metadaten</dt><dd class="col-sm-9">${escapeHtml(result['customFields'])}</dd>`
     : '';
@@ -422,7 +452,7 @@ function runHtml(run: Run, index: number): string {
   const learningPreview = run.learningProposals?.length
     ? `<section class="mt-3" aria-label="Lernvorschläge als Vorschau"><h3 class="h5">Lernvorschläge (Vorschau)</h3><p>Dieser Testlauf erzeugt keine produktiven Belege und keine Commits.</p><ul>${run.learningProposals.map((proposal) => `<li><strong>${escapeHtml(proposal.term)}</strong> → ${escapeHtml(proposal.targetCode || 'manuelle Zielwahl')} (${escapeHtml(proposal.kind)}): ${escapeHtml(proposal.rationale)}</li>`).join('')}</ul></section>`
     : '<p class="mt-3">Keine passenden Lernvorschläge.</p>';
-  return `<article class="card mb-4" aria-labelledby="run-${index}-heading"><div class="card-body"><h2 class="h3" id="run-${index}-heading">Lauf ${index + 1}: ${statusLabel}</h2><dl class="row"><dt class="col-sm-3">KI-Auswahl</dt><dd class="col-sm-9">${escapeHtml(aiCode || '–')}</dd><dt class="col-sm-3">Akzeptiertes Aktenzeichen</dt><dd class="col-sm-9">${escapeHtml(resultCode || '–')}</dd><dt class="col-sm-3">Vollständiger Pfad</dt><dd class="col-sm-9">${escapeHtml(path || '–')}</dd>${title}${metadata}<dt class="col-sm-3">Laufzeit</dt><dd class="col-sm-9">${run.trace.durationMs} ms</dd><dt class="col-sm-3">Tokenverbrauch</dt><dd class="col-sm-9">${usage}</dd><dt class="col-sm-3">Metadatenvollständigkeit</dt><dd class="col-sm-9">${classified && result['documentDate'] && !dateUncertain && result['title'] ? 'Vollständig' : classified && dateUncertain ? 'Prüfbedarf Datum' : 'Unvollständig'}</dd><dt class="col-sm-3">Modell</dt><dd class="col-sm-9">${escapeHtml(run.trace.model)}</dd><dt class="col-sm-3">Aktenplan-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(run.trace.snapshotCommit)}</code></dd></dl>${comparison}<p>${escapeHtml(result['message'] ?? '')}</p>${rejectionReasons.length ? `<p class="text-danger"><strong>Ablehnungsgründe:</strong> ${escapeHtml(rejectionReasons.join('; '))}</p>` : ''}${learningPreview}<div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="json">JSON exportieren</button><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="markdown">Markdown exportieren</button></div>${diagnosticHtml(run.trace, index, run)}</div></article>`;
+  return `<article class="card mb-4" aria-labelledby="run-${index}-heading"><div class="card-body"><h2 class="h3" id="run-${index}-heading">Lauf ${index + 1}: ${statusLabel}</h2><dl class="row"><dt class="col-sm-3">KI-Auswahl</dt><dd class="col-sm-9">${escapeHtml(aiCode || '–')}</dd><dt class="col-sm-3">Akzeptiertes Aktenzeichen</dt><dd class="col-sm-9">${escapeHtml(resultCode || '–')}</dd><dt class="col-sm-3">Vollständiger Pfad</dt><dd class="col-sm-9">${escapeHtml(path || '–')}</dd>${title}${metadata}${decisionBlock}<dt class="col-sm-3">Laufzeit</dt><dd class="col-sm-9">${run.trace.durationMs} ms</dd><dt class="col-sm-3">Tokenverbrauch</dt><dd class="col-sm-9">${usage}</dd><dt class="col-sm-3">Metadatenvollständigkeit</dt><dd class="col-sm-9">${classified && result['documentDate'] && !dateUncertain && result['title'] ? 'Vollständig' : classified && dateUncertain ? 'Prüfbedarf Datum' : 'Unvollständig'}</dd><dt class="col-sm-3">Modell</dt><dd class="col-sm-9">${escapeHtml(run.trace.model)}</dd><dt class="col-sm-3">Aktenplan-Commit</dt><dd class="col-sm-9"><code>${escapeHtml(run.trace.snapshotCommit)}</code></dd></dl>${comparison}<p>${escapeHtml(result['message'] ?? '')}</p>${rejectionReasons.length ? `<p class="text-danger"><strong>Ablehnungsgründe:</strong> ${escapeHtml(rejectionReasons.join('; '))}</p>` : ''}${learningPreview}<div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="json">JSON exportieren</button><button class="btn btn-outline-secondary" type="button" data-export="${index}" data-format="markdown">Markdown exportieren</button></div>${diagnosticHtml(run.trace, index, run)}</div></article>`;
 }
 
 function validationLists(trace: Trace): string {
@@ -479,7 +509,7 @@ function refundDetail(trace: Trace): string {
 }
 
 function diagnosticHtml(trace: Trace, index: number, run: Run): string {
-  return `<section class="mt-3" aria-label="Detaillierte Diagnose Lauf ${index + 1}">${detail('Eingabe und Vorverarbeitung', `<dl class="row"><dt class="col-sm-4">OCR-Zeichen</dt><dd class="col-sm-8">${Number(trace.input['ocrCharacters'] ?? 0)}</dd><dt class="col-sm-4">Hinweiszeichen</dt><dd class="col-sm-8">${Number(trace.input['instructionCharacters'] ?? 0)}</dd><dt class="col-sm-4">Geschätzte Eingabetokens</dt><dd class="col-sm-8">${Number(trace.input['estimatedInputTokens'] ?? 0)}</dd><dt class="col-sm-4">Referenzdatum</dt><dd class="col-sm-8">${escapeHtml(trace.input['referenceDate'])}</dd><dt class="col-sm-4">Übersichtszeichen</dt><dd class="col-sm-8">${Number(trace.extraction['overviewCharacters'] ?? 0)}</dd><dt class="col-sm-4">Personen in Extraktion</dt><dd class="col-sm-8">${Number(trace.extraction['membersProvided'] ?? 0)}</dd></dl>`)}${detail('Sachgruppenvorauswahl und Normalisierung', `<dl class="row"><dt class="col-sm-4">Vorgeschlagen</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.proposed.join(', ') || '–')}</dd><dt class="col-sm-4">Gültig</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.valid.join(', ') || '–')}</dd><dt class="col-sm-4">Verworfen</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.invalid.join(', ') || '–')}</dd><dt class="col-sm-4">Begründung</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.rationale || '–')}</dd></dl>${validationLists(trace)}`)}${extraDiagnostics(trace, run)}${refundDetail(trace)}${detail('Faktenextraktion', `<pre class="text-break"><code>${escapeHtml(JSON.stringify({ facts: trace.facts, validation: trace.factsValidation }, null, 2))}</code></pre>${calls(trace, 'facts')}`)}${detail('Kandidatensuche', `<p>Suchanfragen: ${escapeHtml(trace.search.queries.join(' · '))}</p><p>Treffer je Suchweg: ${escapeHtml(trace.search.originCounts)}</p>${candidateTable(trace)}<h4 class="h6 mt-3">Ausgeschlossene Treffer</h4><pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.search.filtered, null, 2))}</code></pre>`)}${detail('Fachliche Auswahl', `<pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.selection, null, 2))}</code></pre>${calls(trace, 'selection')}`)}${detail('Deterministische Validierung', `<ul>${trace.validation.map((rule) => `<li><strong>${escapeHtml(rule.label)}:</strong> ${rule.passed === null ? 'nicht bestanden' : rule.passed ? 'bestanden' : 'abgelehnt'} – ${escapeHtml(rule.detail)}</li>`).join('')}</ul><h4 class="h6">Wegen vorherigem Abbruch übersprungen</h4><ul>${trace.skippedRules.map((rule) => `<li>${escapeHtml(rule)}</li>`).join('')}</ul>`)}${detail('Technische Fehler', `<pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.error, null, 2))}</code></pre>`)}</section>`;
+  return `<section class="mt-3" aria-label="Detaillierte Diagnose Lauf ${index + 1}">${detail('Entscheidung und OCR-Qualität', `<dl class="row"><dt class="col-sm-4">OCR-Qualität</dt><dd class="col-sm-8">${escapeHtml(textValue(trace.ocr?.['quality']) || '–')} (${escapeHtml(textValue(trace.ocr?.['reason']) || '–')}${trace.ocr?.['required'] === true ? '; OCR-Bedarf' : ''})</dd><dt class="col-sm-4">Entscheidung</dt><dd class="col-sm-8"><pre class="mb-0 text-break"><code>${escapeHtml(JSON.stringify({ decision: trace.decision, ocr: trace.ocr, secondaryEvidence: trace.secondaryEvidence }, null, 2))}</code></pre></dd></dl>`)}${detail('Eingabe und Vorverarbeitung', `<dl class="row"><dt class="col-sm-4">OCR-Zeichen</dt><dd class="col-sm-8">${Number(trace.input['ocrCharacters'] ?? 0)}</dd><dt class="col-sm-4">Hinweiszeichen</dt><dd class="col-sm-8">${Number(trace.input['instructionCharacters'] ?? 0)}</dd><dt class="col-sm-4">Geschätzte Eingabetokens</dt><dd class="col-sm-8">${Number(trace.input['estimatedInputTokens'] ?? 0)}</dd><dt class="col-sm-4">Referenzdatum</dt><dd class="col-sm-8">${escapeHtml(trace.input['referenceDate'])}</dd><dt class="col-sm-4">Übersichtszeichen</dt><dd class="col-sm-8">${Number(trace.extraction['overviewCharacters'] ?? 0)}</dd><dt class="col-sm-4">Personen in Extraktion</dt><dd class="col-sm-8">${Number(trace.extraction['membersProvided'] ?? 0)}</dd></dl>`)}${detail('Sachgruppenvorauswahl und Normalisierung', `<dl class="row"><dt class="col-sm-4">Vorgeschlagen</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.proposed.join(', ') || '–')}</dd><dt class="col-sm-4">Gültig</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.valid.join(', ') || '–')}</dd><dt class="col-sm-4">Verworfen</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.invalid.join(', ') || '–')}</dd><dt class="col-sm-4">Begründung</dt><dd class="col-sm-8">${escapeHtml(trace.suggestedGroups?.rationale || '–')}</dd></dl>${validationLists(trace)}`)}${extraDiagnostics(trace, run)}${refundDetail(trace)}${detail('Faktenextraktion', `<pre class="text-break"><code>${escapeHtml(JSON.stringify({ facts: trace.facts, validation: trace.factsValidation }, null, 2))}</code></pre>${calls(trace, 'facts')}`)}${detail('Kandidatensuche', `<p>Suchanfragen: ${escapeHtml(trace.search.queries.join(' · '))}</p><p>Treffer je Suchweg: ${escapeHtml(trace.search.originCounts)}</p>${candidateTable(trace)}<h4 class="h6 mt-3">Ausgeschlossene Treffer</h4><pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.search.filtered, null, 2))}</code></pre>`)}${detail('Fachliche Auswahl', `<pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.selection, null, 2))}</code></pre>${calls(trace, 'selection')}`)}${detail('Deterministische Validierung', `<ul>${trace.validation.map((rule) => `<li><strong>${escapeHtml(rule.label)}:</strong> ${rule.passed === null ? 'nicht bestanden' : rule.passed ? 'bestanden' : 'abgelehnt'} – ${escapeHtml(rule.detail)}</li>`).join('')}</ul><h4 class="h6">Wegen vorherigem Abbruch übersprungen</h4><ul>${trace.skippedRules.map((rule) => `<li>${escapeHtml(rule)}</li>`).join('')}</ul>`)}${detail('Technische Fehler', `<pre class="text-break"><code>${escapeHtml(JSON.stringify(trace.error, null, 2))}</code></pre>`)}</section>`;
 }
 function detail(title: string, content: string): string {
   return `<details class="mb-2"><summary class="py-2 fw-semibold">${escapeHtml(title)}</summary><div class="pt-2">${content}</div></details>`;
@@ -507,7 +537,7 @@ function candidateTable(trace: Trace): string {
         : text(left).localeCompare(text(right), 'de')) * sortDirection
     );
   });
-  return `<div class="table-responsive"><table class="table table-sm table-striped"><caption>Kandidaten und tatsächlich angebotene Positionen</caption><thead><tr>${[
+  return `<div class="table-responsive" tabindex="0" role="region" aria-label="Kandidatentabelle"><table class="table table-sm table-striped"><caption>Kandidaten und tatsächlich angebotene Positionen</caption><thead><tr>${[
     ['code', 'Aktenzeichen'],
     ['label', 'Bezeichnung'],
     ['rank', 'Gesamtranking'],

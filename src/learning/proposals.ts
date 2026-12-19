@@ -62,6 +62,8 @@ function factTerms(result: ClassificationResult): RawTerm[] {
  */
 function independentSupport(result: ClassificationResult): boolean {
   if (result.kind !== 'classified') return false;
+  // Unsichere Rückfälle und Auffangpositionen sind keine qualifizierten Lernbelege.
+  if (result.fallback?.used || result.uncertain) return false;
   if (result.candidates.length === 0) return false;
   const candidate = result.candidates.find((entry) => entry.code === result.code);
   if (!candidate) return false;
@@ -123,11 +125,17 @@ export function buildLearningProposals(context: LearningContext): LearningPropos
       sources,
       rationale:
         result.kind === 'classified'
-          ? 'Im Dokument belegt; fachliche Zuordnung ohne dieses Stichwort gestützt.'
+          ? result.fallback?.used || result.uncertain
+            ? 'Im Dokument belegt; fachlicher Rückfall oder unsichere Zuordnung – nicht als qualifizierter Lernbeleg gezählt.'
+            : 'Im Dokument belegt; fachliche Zuordnung ohne dieses Stichwort gestützt.'
           : 'Im Dokument belegt; Klassifikation unsicher, Ziel-Aktenzeichen muss manuell geprüft werden.',
       byModel: true,
       inDocument,
-      independent: result.kind === 'classified' && independentSupport(result),
+      independent:
+        result.kind === 'classified' &&
+        !result.fallback?.used &&
+        !result.uncertain &&
+        independentSupport(result),
     });
   }
 

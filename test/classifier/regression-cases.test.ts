@@ -5,6 +5,7 @@ import { classifyDocument } from '../../src/classifier/pipeline.js';
 import type { ClassifierOptions, ModelClient } from '../../src/classifier/types.js';
 
 const options: ClassifierOptions = {
+  mode: 'strict',
   maxCandidates: 12,
   archiveMembers: [],
   aliases: {},

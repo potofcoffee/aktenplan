@@ -3,6 +3,22 @@ import type { PaperlessDocumentInput } from './prompt.js';
 
 export type SearchOrigin = 'hierarchie' | 'lexikalisch' | 'einzelakte';
 
+/** Entscheidungsprofil: Best-Effort für die automatische Ablage, strikt für Diagnostik. */
+export type ClassifierMode = 'best-effort' | 'strict';
+
+export type OcrQuality = 'readable' | 'unreadable' | 'empty';
+
+export type FallbackKind =
+  'model' | 'parent' | 'best-evidence' | 'fallback-position' | 'unreadable' | 'none';
+
+/** Transparente Kennzeichnung deterministischer fachlicher Rückfälle. */
+export interface FallbackInfo {
+  readonly used: boolean;
+  readonly kind: FallbackKind;
+  readonly reason: string | null;
+  readonly alternatives: readonly string[];
+}
+
 /** Semantisch getrennte Datumsangaben aus der Extraktion (keine erfundenen Werte). */
 export interface DocumentDates {
   readonly explicitIssueDate: string | null;
@@ -270,6 +286,39 @@ export interface ClassificationTrace {
   readonly model: string;
   readonly snapshotCommit: string;
   readonly startedAt: string;
+  mode: ClassifierMode;
+  /** Maschinenlesbare OCR-Qualitätsdiagnose ohne Dokumenttext. */
+  ocr: {
+    readonly quality: OcrQuality;
+    readonly characters: number;
+    readonly letters: number;
+    readonly digits: number;
+    readonly meaningfulWords: number;
+    readonly reason: string;
+    readonly required: boolean;
+  };
+  /** Sekundäre Evidenz aus Dateiname und vorhandenem Titel, ausschließlich datensparsam. */
+  secondaryEvidence: {
+    readonly fileNamePresent: boolean;
+    readonly fileNameHints: readonly string[];
+    readonly existingTitleHints: readonly string[];
+    readonly used: boolean;
+  };
+  /** Transparente Entscheidung inklusive Rückfall und Alternativen. */
+  decision: {
+    readonly mode: ClassifierMode;
+    readonly fallbackUsed: boolean;
+    readonly fallbackKind: FallbackKind;
+    readonly fallbackReason: string | null;
+    readonly uncertainty: boolean;
+    readonly alternatives: readonly string[];
+    readonly modelCandidateId: string | null;
+    readonly modelCode: string | null;
+    readonly acceptedCode: string | null;
+    readonly fallbackCodeConfigured: string | null;
+    readonly fallbackCodeValid: boolean;
+    readonly missingFallback: boolean;
+  } | null;
   readonly input: {
     ocrCharacters: number;
     instructionCharacters: number;
@@ -351,6 +400,14 @@ export interface ClassificationTrace {
     conflict: string | null;
     /** Begründung der abweichenden Auswahl aus der Modellantwort. */
     deviationJustification: string | null;
+    /** Entscheidungsprofil und Rückfallinformationen (Issue #33). */
+    decisionMode?: ClassifierMode;
+    fallbackUsed?: boolean;
+    fallbackKind?: FallbackKind;
+    fallbackReason?: string | null;
+    alternatives?: readonly string[];
+    modelCandidateId?: string | null;
+    modelCode?: string | null;
   } | null;
   readonly validation: { id: string; label: string; passed: boolean | null; detail: string }[];
   readonly skippedRules: string[];
@@ -417,6 +474,23 @@ export function createClassificationTrace(
       queryCount: 0,
       sensitiveTermsRemoved: 0,
     },
+    mode: 'strict',
+    ocr: {
+      quality: input.content.trim() === '' ? 'empty' : 'readable',
+      characters: input.content.length,
+      letters: 0,
+      digits: 0,
+      meaningfulWords: 0,
+      reason: 'nicht geprüft',
+      required: false,
+    },
+    secondaryEvidence: {
+      fileNamePresent: Boolean(input.fileName?.trim()),
+      fileNameHints: [],
+      existingTitleHints: [],
+      used: false,
+    },
+    decision: null,
     selection: null,
     validation: [],
     skippedRules: [],
@@ -454,11 +528,22 @@ export type ClassificationResult =
       readonly warnings?: readonly string[];
       readonly snapshotCommit: string;
       readonly candidates: readonly ClassificationCandidate[];
+      /** Entscheidungsprofil und transparente Rückfallkennzeichnung (Issue #33). */
+      readonly decisionMode?: ClassifierMode;
+      readonly uncertain?: boolean;
+      readonly fallback?: FallbackInfo;
+      readonly ocrQuality?: OcrQuality;
     }
   | {
       readonly kind: 'review';
       readonly message: string;
       readonly code: 'classification_review_required';
+      readonly decisionMode?: ClassifierMode;
+      readonly reasonCode?: string;
+      readonly uncertain?: boolean;
+      readonly ocrQuality?: OcrQuality;
+      readonly alternatives?: readonly string[];
+      readonly fallbackMissing?: boolean;
     }
   | { readonly kind: 'technical_error'; readonly code: string; readonly message: string };
 
@@ -475,6 +560,12 @@ export interface ClassifierOptions {
   readonly personIdentities?: readonly PersonIdentity[] | undefined;
   /** Ergebnis-Tag für tatsächlich gemeinsame Familienangelegenheiten. */
   readonly familyPersonTag?: string | undefined;
+  /** Entscheidungsprofil; Standard ist das Best-Effort-Profil der automatischen Ablage. */
+  readonly mode?: ClassifierMode;
+  /** Konfigurierte, im Snapshot zu validierende Auffangposition für fachliche Rückfälle. */
+  readonly fallbackCode?: string | undefined;
+  /** Vorhandener Dokumenttitel als sekundäre Evidenz, nur wenn tatsächlich übermittelt. */
+  readonly existingTitle?: string | null | undefined;
 }
 
 export interface ModelClient {

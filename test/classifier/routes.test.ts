@@ -26,6 +26,7 @@ const appConfig = (enabled: boolean, overrides: Record<string, unknown> = {}): A
     KI_BASE_URL: 'https://api.mistral.ai/v1',
     CLASSIFIER_MODEL: 'mistral-small-latest',
     CLASSIFIER_MAX_CANDIDATES: 12,
+    CLASSIFIER_MODE: 'strict',
     CLASSIFIER_ARCHIVE_MEMBERS: '["Erika Muster"]',
     CLASSIFIER_ALIASES: '{"Erika Muster":"Muster, Erika"}',
     ...overrides,

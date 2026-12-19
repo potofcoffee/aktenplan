@@ -114,6 +114,45 @@ describe('Metadatenvereinigung', () => {
     expect(result.tagsAdd).toContain('Zuordnung prüfen');
   });
 
+  it('erhält bei unleserlichem OCR vorhandene manuelle Werte und kennzeichnet den Prüfbedarf', () => {
+    const result = classifiedResult({
+      title: 'P21 Unleserliches Dokument',
+      documentDate: '',
+      dateUncertain: true,
+      tags: ['Zuordnung prüfen', 'ACL-Prüfen'],
+      aclTag: 'ACL-Prüfen',
+      fallback: {
+        used: true,
+        kind: 'unreadable',
+        reason: 'ocr_unreadable',
+        alternatives: [],
+      },
+      uncertain: true,
+      warnings: ['OCR-Text unleserlich.'],
+    });
+    const classification = classificationFromResult(result, null, kontext());
+    expect(classification.title).toBeNull();
+    expect(classification.documentDate).toBeNull();
+    expect(classification.fachlichUnsicher).toBe(true);
+    expect(classification.preserveExisting).toBe(true);
+    const patch = mergeMetadata(
+      classification,
+      fakeDocument({
+        title: 'Manuell gepflegter Titel',
+        documentDate: '2026-01-01',
+        customFields: { Aktenzeichen: 'P21.1' },
+        tags: ['Inbox'],
+      }),
+      kontext(),
+      [],
+    );
+    expect(patch.title).toBeUndefined();
+    expect(patch.documentDate).toBeUndefined();
+    expect(patch.customFields).toEqual({});
+    expect(patch.tagsAdd).toContain('Zuordnung prüfen');
+    expect(patch.complete).toBe(true);
+  });
+
   it('entfernt nur selbst vergebene kontrollierte Tags', () => {
     const document = fakeDocument({ tags: ['Inbox', 'ACL-Person-1', 'Manuell'] });
     const result = mergeMetadata(klassifikation({ tags: [] }), document, kontext(), [

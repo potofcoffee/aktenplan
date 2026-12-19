@@ -1,6 +1,5 @@
 import type Database from 'better-sqlite3';
 import type { PlanService } from '../data/index.js';
-import { ocrIllegible } from '../classifier/ocr-evidence.js';
 import type { PaperlessDocumentInput } from '../classifier/prompt.js';
 import {
   createClassificationTrace,
@@ -187,7 +186,7 @@ export async function processJob(
     let completionTokens = 0;
     if (config.selbstKlassifizieren) {
       const text = await client.documentText(job.documentId);
-      if (!text.trim() || ocrIllegible(text)) {
+      if (!text.trim()) {
         return scheitern(dependencies, job, 'unleserlich');
       }
       const today = (dependencies.now?.() ?? new Date()).toISOString().slice(0, 10);
@@ -213,6 +212,10 @@ export async function processJob(
       if (result.kind === 'technical_error') {
         savePhase(database, job.id, { phase: 'klassifikation', promptTokens, completionTokens });
         return scheitern(dependencies, job, 'klassifikation_technisch');
+      }
+      if (result.kind === 'review' && result.reasonCode === 'ocr_unreadable') {
+        savePhase(database, job.id, { phase: 'klassifikation', promptTokens, completionTokens });
+        return scheitern(dependencies, job, 'unleserlich');
       }
       klassifikation = classificationFromResult(result, trace, kontext);
     } else {

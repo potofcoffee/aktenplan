@@ -40,6 +40,7 @@ const person: PersonIdentity = {
 };
 
 const options: ClassifierOptions = {
+  mode: 'strict',
   maxCandidates: 12,
   archiveMembers: [member],
   aliases: { 'M. Beispiel': member },
@@ -808,6 +809,7 @@ describe('Issue #25 – HTTP-Vertrag', () => {
       KI_BASE_URL: 'https://api.mistral.ai/v1',
       CLASSIFIER_MODEL: 'synthetic-model',
       CLASSIFIER_MAX_CANDIDATES: 12,
+      CLASSIFIER_MODE: 'strict',
       CLASSIFIER_ARCHIVE_MEMBERS: JSON.stringify([member]),
       CLASSIFIER_ALIASES: JSON.stringify({ 'M. Beispiel': member }),
       CLASSIFIER_PERSONS: JSON.stringify([person]),

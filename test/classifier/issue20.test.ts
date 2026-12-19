@@ -25,6 +25,7 @@ beforeAll(async () => {
 });
 
 const options: ClassifierOptions = {
+  mode: 'strict',
   maxCandidates: 12,
   archiveMembers: [],
   aliases: {},

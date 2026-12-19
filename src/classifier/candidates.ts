@@ -217,7 +217,7 @@ interface FactEntry {
   readonly origin: SearchOrigin;
 }
 
-function factEntries(facts: DocumentFacts): FactEntry[] {
+function factEntries(facts: DocumentFacts, secondaryHints: readonly string[] = []): FactEntry[] {
   const entries: FactEntry[] = [];
   const push = (text: string | undefined | null, legacy: LegacyBucket): void => {
     if (!text?.trim()) return;
@@ -231,7 +231,26 @@ function factEntries(facts: DocumentFacts): FactEntry[] {
   for (const term of facts.searchTerms) push(term, 'keyword');
   for (const object of facts.objects) push(object, 'object');
   for (const note of facts.secondaryInformation ?? []) push(note, 'secondary');
+  // Dateiname und vorhandener Titel sind ausschließlich schwache Sekundärevidenz.
+  for (const hint of secondaryHints.slice(0, 12)) push(hint, 'secondary');
   return entries;
+}
+
+/** Synonyme des kanonischen Dokumenttyps aus dem Snapshot (nicht fest verdrahtet). */
+function metadataTypeSynonyms(facts: DocumentFacts, plan: PlanService): string[] {
+  const keys = new Set(
+    [facts.documentType, facts.preciseDocumentType ?? '', ...(facts.documentTypeSynonyms ?? [])]
+      .map((value) => normalize(value))
+      .filter(Boolean),
+  );
+  const synonyms: string[] = [];
+  for (const entry of plan.snapshot.metadata.documentTypes) {
+    const names = [entry.name, ...entry.synonyms].map((value) => normalize(value));
+    if (!names.some((name) => keys.has(name))) continue;
+    for (const value of [entry.name, ...entry.synonyms])
+      if (!synonyms.includes(value)) synonyms.push(value);
+  }
+  return synonyms.slice(0, 16);
 }
 
 export interface NodeScore {
@@ -249,6 +268,7 @@ function scoreNode(
   facts: DocumentFacts,
   preselect: number,
   refund?: RefundEvidence | null,
+  secondaryHints: readonly string[] = [],
 ): NodeScore {
   const parts = emptyParts();
   const sources: EvidenceSource[] = [];
@@ -257,7 +277,7 @@ function scoreNode(
   const matchedAncestors = new Set<string>();
   const genericUsed = new Set<string>();
   const countedConcepts = new Set<string>();
-  const entries = factEntries(facts);
+  const entries = factEntries(facts, secondaryHints);
   const labelTokens = tokenize(node.title);
   const ancestorTokens = [
     ...new Set(ancestors(plan, node).flatMap((parent) => tokenize(parent.title))),
@@ -286,7 +306,9 @@ function scoreNode(
     const keywordKey = normalize(keyword);
     if (!keywordKey) continue;
     const exact = entries.find(
-      (entry) => normalize(entry.text) === keywordKey || entry.tokens.includes(keywordKey),
+      (entry) =>
+        entry.legacy !== 'secondary' &&
+        (normalize(entry.text) === keywordKey || entry.tokens.includes(keywordKey)),
     );
     if (exact) {
       // Spezifische Mehrwortbegriffe sind fachlich aussagekräftiger als Einworttreffer.
@@ -323,7 +345,16 @@ function scoreNode(
 
   // Positionsbezeichnung und übergeordnete Bezeichnungen.
   for (const entry of entries) {
-    if (entry.legacy === 'secondary') continue;
+    if (entry.legacy === 'secondary') {
+      // Dateiname/vorhandener Titel: ausschließlich schwache Sekundärevidenz auf
+      // der Positionsbezeichnung, niemals ein exakter Stichwort- oder Typbeleg.
+      const hintHits = entry.tokens.filter((token) =>
+        labelTokens.some((labelToken) => Boolean(wordMatch(labelToken, token))),
+      );
+      if (hintHits.length)
+        add('secondary', 'secondary', 0.5, hintHits[0] ?? node.title, 'lexikalisch');
+      continue;
+    }
     const labelHits = entry.tokens.filter((token) =>
       labelTokens.some((labelToken) => Boolean(wordMatch(labelToken, token))),
     );
@@ -443,25 +474,45 @@ export interface CandidateBuildResult {
   readonly originCounts: Readonly<Record<SearchOrigin, number>>;
 }
 
+export interface CandidateSearchContext {
+  /** Schwache Hinweise aus Dateiname und vorhandenem Titel. */
+  readonly secondaryHints?: readonly string[];
+  /** Erweiterte deterministische Suche für das Best-Effort-Profil. */
+  readonly expanded?: boolean;
+}
+
 export function buildCandidates(
   plan: PlanService,
   facts: DocumentFacts,
   max: number,
   trace?: ClassificationTrace,
   refund?: RefundEvidence | null,
+  context: CandidateSearchContext = {},
 ): CandidateBuildResult {
   const scores = new Map<string, ScoreState>();
-  const queries = [
-    ...new Set([
-      facts.mainConcern,
-      facts.documentType,
-      ...(facts.documentTypeSynonyms ?? []),
-      ...(facts.abstractTerms ?? []),
-      ...(facts.concreteTerms ?? []),
-      ...facts.searchTerms,
-      ...facts.objects,
-    ]),
-  ].slice(0, 24);
+  const secondaryHints = [...new Set(context.secondaryHints ?? [])].slice(0, 12);
+  const synonymHints = metadataTypeSynonyms(facts, plan);
+  // Synonyme erweitern ausschließlich die Suchanfragen; sie werden nicht als
+  // zusätzliche Fakten gewertet, damit ein Oberbegriff wie "Bescheinigung" nicht
+  // sämtliche Unterarten (etwa Lohnsteuerbescheinigung) fachlich aufwertet.
+  const searchFacts: DocumentFacts = facts;
+  const baseQueries = [
+    ...new Set(
+      [
+        facts.mainConcern,
+        facts.documentType,
+        facts.preciseDocumentType ?? '',
+        ...(facts.documentTypeSynonyms ?? []),
+        ...synonymHints,
+        ...(facts.abstractTerms ?? []),
+        ...(facts.concreteTerms ?? []),
+        ...facts.searchTerms,
+        ...facts.objects,
+        ...secondaryHints,
+      ].filter((value) => typeof value === 'string' && value.trim()),
+    ),
+  ];
+  const queries = baseQueries.slice(0, 32);
   trace?.search.queries.push(...queries);
   const hasObject = facts.objects.length > 0;
 
@@ -530,7 +581,7 @@ export function buildCandidates(
       }
     }
     for (const result of hits) {
-      const score = scoreNode(plan, result.node, facts, 0, refund);
+      const score = scoreNode(plan, result.node, searchFacts, 0, refund, secondaryHints);
       if (score.parts.total <= 0) {
         filtered(result.node.code, query, 'Keine fachliche Übereinstimmung');
         continue;
@@ -542,6 +593,32 @@ export function buildCandidates(
       const bonus =
         result.node.kind === 'file' && hasObject ? 3 : result.node.kind === 'subsubject' ? 2 : 0;
       add(result.node, 'lexikalisch', score, query, result.score, bonus);
+    }
+  }
+
+  // A2: Erweiterte deterministische Suche im Best-Effort-Profil, wenn die
+  // regulären Anfragen keine fachliche Übereinstimmung geliefert haben.
+  if (context.expanded && scores.size === 0) {
+    const tokens = [
+      ...new Set(
+        baseQueries
+          .flatMap((value) => tokenize(value))
+          .filter((token) => token.length >= 4)
+          .slice(0, 24),
+      ),
+    ];
+    for (const token of tokens) {
+      for (const result of plan.search.search(token, 40)) {
+        const score = scoreNode(plan, result.node, searchFacts, 0, refund, secondaryHints);
+        if (score.parts.total <= 0) continue;
+        if (result.node.kind === 'file' && (!hasObject || score.parts.objectIdentification <= 0)) {
+          filtered(result.node.code, token, 'Einzelakte ohne konkreten Objektbezug');
+          continue;
+        }
+        const bonus =
+          result.node.kind === 'file' && hasObject ? 3 : result.node.kind === 'subsubject' ? 2 : 0;
+        add(result.node, 'lexikalisch', score, token, result.score, bonus);
+      }
     }
   }
 
@@ -557,7 +634,7 @@ export function buildCandidates(
       filtered(code, 'Modellvorauswahl', 'Position nicht im Snapshot');
       continue;
     }
-    const score = scoreNode(plan, node, facts, points, refund);
+    const score = scoreNode(plan, node, searchFacts, points, refund, secondaryHints);
     score.parts.hierarchy = Math.max(score.parts.hierarchy, points >= 5 ? 4 : 3);
     finalize(score.parts);
     add(node, 'hierarchie', score, 'Modellvorauswahl', 0, node.kind === 'subsubject' ? 2 : 0);
@@ -574,7 +651,7 @@ export function buildCandidates(
         filtered(child.code, code, 'Einzelakte ohne konkreten Objektbezug');
         continue;
       }
-      const childScore = scoreNode(plan, child, facts, 0, refund);
+      const childScore = scoreNode(plan, child, searchFacts, 0, refund, secondaryHints);
       if (child.kind === 'file' && childScore.parts.objectIdentification <= 0 && !explicitFile) {
         filtered(child.code, code, 'Einzelakte ohne konkreten Objektbezug');
         continue;
@@ -600,7 +677,7 @@ export function buildCandidates(
     for (const query of objectQueries) {
       for (const result of plan.search.search(query, 40)) {
         if (result.node.kind !== 'file') continue;
-        const score = scoreNode(plan, result.node, facts, 0, refund);
+        const score = scoreNode(plan, result.node, searchFacts, 0, refund, secondaryHints);
         if (score.parts.objectIdentification <= 0) {
           filtered(result.node.code, query, 'Einzelakte ohne konkreten Objektbezug');
           continue;
@@ -609,6 +686,39 @@ export function buildCandidates(
         finalize(score.parts);
         add(result.node, 'einzelakte', score, query, result.score, 3);
       }
+    }
+  }
+
+  // Hierarchische Rückfälle: zu belegten Treffern werden vorhandene Oberpositionen
+  // als schwache, ablagefähige Kandidaten ergänzt (ohne Einzelakten zu erfinden).
+  for (const state of [...scores.values()]) {
+    if (state.ownEvidence <= 0) continue;
+    let parentCode = plan.snapshot.byCode.get(state.code)?.parentCode ?? null;
+    const seen = new Set<string>();
+    while (parentCode && !seen.has(parentCode)) {
+      seen.add(parentCode);
+      const parent = plan.snapshot.byCode.get(parentCode);
+      if (!parent) break;
+      if (!scores.has(parent.code) && parent.kind !== 'file') {
+        const parentScore = scoreNode(plan, parent, searchFacts, 0, refund, secondaryHints);
+        parentScore.parts.hierarchy = Math.max(parentScore.parts.hierarchy, 2);
+        const mutable = {
+          ...parentScore.parts,
+          hierarchy: Math.max(parentScore.parts.hierarchy, 2),
+        } as MutableParts;
+        let total = 0;
+        for (const key of Object.keys(primaryCaps) as PrimaryBucket[]) total += mutable[key];
+        mutable.total = Math.round(total * 10) / 10;
+        add(
+          parent,
+          'hierarchie',
+          { ...parentScore, parts: mutable },
+          'Hierarchische Oberposition',
+          0,
+          0,
+        );
+      }
+      parentCode = parent.parentCode;
     }
   }
 
@@ -631,13 +741,20 @@ export function buildCandidates(
       counts[primary(state)] += 1;
     }
   }
+  const branchCounts = new Map<string, number>();
+  const branchCap = Math.max(2, Math.ceil(max / 3));
+  const branchOf = (state: ScoreState): string =>
+    plan.snapshot.byCode.get(state.code)?.parentCode ?? state.code;
   for (const state of ordered) {
     if (selected.has(state.code)) continue;
     const origin = primary(state);
     if (counts[origin] >= cap) continue;
+    const branch = branchOf(state);
+    if ((branchCounts.get(branch) ?? 0) >= branchCap) continue;
     chosen.push(state);
     selected.add(state.code);
     counts[origin] += 1;
+    branchCounts.set(branch, (branchCounts.get(branch) ?? 0) + 1);
     if (chosen.length >= max) break;
   }
   if (chosen.length < max) {

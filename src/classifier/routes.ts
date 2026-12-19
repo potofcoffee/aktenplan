@@ -328,6 +328,8 @@ export function registerClassifierRoutes(
           archiveFamily: config.CLASSIFIER_ARCHIVE_FAMILY ?? '',
           personIdentities: parsePersonIdentities(config.CLASSIFIER_PERSONS),
           familyPersonTag: config.CLASSIFIER_FAMILY_TAG || undefined,
+          mode: config.CLASSIFIER_MODE === 'strict' ? 'strict' : 'best-effort',
+          fallbackCode: config.CLASSIFIER_FALLBACK_CODE || undefined,
         },
         controller.signal,
         trace,
@@ -357,10 +359,23 @@ export function registerClassifierRoutes(
             completionTokens: usage.completionTokens,
             snapshotCommit: plan.snapshot.commit,
             status: 422,
+            decisionMode:
+              result.decisionMode ??
+              (config.CLASSIFIER_MODE === 'strict' ? 'strict' : 'best-effort'),
+            reasonCode: result.reasonCode ?? null,
+            ocrRequired: result.reasonCode === 'ocr_unreadable',
+            fallbackMissing: result.fallbackMissing === true,
           },
           'Klassifikation zur manuellen Prüfung zurückgestellt',
         );
-        return reply.code(422).send(errorBody(result.message, result.code, 'classification_error'));
+        return reply.code(422).send(
+          errorBody(result.message, result.code, 'classification_error', null, {
+            ...(result.decisionMode ? { decisionMode: result.decisionMode } : {}),
+            ...(result.reasonCode ? { reasonCode: result.reasonCode } : {}),
+            ...(result.reasonCode === 'ocr_unreadable' ? { ocrRequired: true } : {}),
+            ...(result.fallbackMissing ? { fallbackMissing: true } : {}),
+          }),
+        );
       }
       if (result.kind === 'technical_error') {
         request.log.warn(
@@ -421,6 +436,12 @@ export function registerClassifierRoutes(
           candidateCount: result.candidates.length,
           snapshotCommit: result.snapshotCommit,
           dateUncertain: result.dateUncertain,
+          decisionMode:
+            result.decisionMode ?? (config.CLASSIFIER_MODE === 'strict' ? 'strict' : 'best-effort'),
+          fallbackUsed: result.fallback?.used === true,
+          fallbackKind: result.fallback?.kind ?? 'none',
+          fallbackReason: result.fallback?.reason ?? null,
+          ocrQuality: result.ocrQuality ?? 'readable',
           status: 200,
         },
         'Klassifikation abgeschlossen',

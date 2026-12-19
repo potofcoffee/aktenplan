@@ -90,6 +90,8 @@ function classifierOptions(config: AppConfig): ClassifierOptions {
     archiveFamily: config.CLASSIFIER_ARCHIVE_FAMILY ?? '',
     personIdentities: parsePersonIdentities(config.CLASSIFIER_PERSONS),
     familyPersonTag: config.CLASSIFIER_FAMILY_TAG || undefined,
+    mode: config.CLASSIFIER_MODE === 'strict' ? 'strict' : 'best-effort',
+    fallbackCode: config.CLASSIFIER_FALLBACK_CODE || undefined,
   };
 }
 

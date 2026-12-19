@@ -14,18 +14,20 @@ Der Adapter deckt nur Modellliste, Verbindungstest und nicht streamende Dokument
 
 Die Konfiguration gehört in die geschützte `.env` des Aktenplan-Dienstes. `.env.example` enthält leere Geheimnisse. Niemals Schlüssel in Git, Tickets, Prompts oder Logs eintragen.
 
-| Variable                     | Bedeutung                                                                             |
-| ---------------------------- | ------------------------------------------------------------------------------------- |
-| `CLASSIFIER_ENABLED`         | `true` registriert `/v1/models` und `/v1/chat/completions`; Standard `false`          |
-| `CLASSIFIER_TOKEN`           | Eigenständiger Paperless-Dienstschlüssel, mindestens 32 Zeichen                       |
-| `KI_BASE_URL`                | OpenAI-kompatible Basis-URL; `/chat/completions` wird angehängt; HTTPS oder localhost |
-| `KI_API_KEY`                 | Schlüssel des KI-Upstreams; `KI_API_KEY` gilt nur als veralteter Fallback             |
-| `CLASSIFIER_MODEL`           | Internes KI-Modell des gewählten Anbieters; Standard `mistral-small-latest`           |
-| `CLASSIFIER_MAX_CANDIDATES`  | Obergrenze fachlicher Kandidaten; Standard `12`, zulässig `1` bis `30`                |
-| `CLASSIFIER_ARCHIVE_MEMBERS` | Geschützte JSON-Liste zulässiger Personen-/Familienbezeichnungen, z. B. `[]`          |
-| `CLASSIFIER_ALIASES`         | Geschütztes JSON-Objekt von belegter Eingabebezeichnung zum Titelnamen, z. B. `{}`    |
-| `CLASSIFIER_ARCHIVE_FAMILY`  | Name der Archivfamilie für gemeinsame Familienbezüge; Standard leer                   |
-| `CLASSIFIER_TEMPERATURE`     | Explizite Temperatur beider KI-Stufen; Standard `0`, zulässig `0` bis `2`             |
+| Variable                     | Bedeutung                                                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `CLASSIFIER_ENABLED`         | `true` registriert `/v1/models` und `/v1/chat/completions`; Standard `false`                                |
+| `CLASSIFIER_TOKEN`           | Eigenständiger Paperless-Dienstschlüssel, mindestens 32 Zeichen                                             |
+| `KI_BASE_URL`                | OpenAI-kompatible Basis-URL; `/chat/completions` wird angehängt; HTTPS oder localhost                       |
+| `KI_API_KEY`                 | Schlüssel des KI-Upstreams; `KI_API_KEY` gilt nur als veralteter Fallback                                   |
+| `CLASSIFIER_MODEL`           | Internes KI-Modell des gewählten Anbieters; Standard `mistral-small-latest`                                 |
+| `CLASSIFIER_MAX_CANDIDATES`  | Obergrenze fachlicher Kandidaten; Standard `12`, zulässig `1` bis `30`                                      |
+| `CLASSIFIER_ARCHIVE_MEMBERS` | Geschützte JSON-Liste zulässiger Personen-/Familienbezeichnungen, z. B. `[]`                                |
+| `CLASSIFIER_ALIASES`         | Geschütztes JSON-Objekt von belegter Eingabebezeichnung zum Titelnamen, z. B. `{}`                          |
+| `CLASSIFIER_ARCHIVE_FAMILY`  | Name der Archivfamilie für gemeinsame Familienbezüge; Standard leer                                         |
+| `CLASSIFIER_TEMPERATURE`     | Explizite Temperatur beider KI-Stufen; Standard `0`, zulässig `0` bis `2`                                   |
+| `CLASSIFIER_MODE`            | Entscheidungsprofil: `best-effort` (Standard der Anwendung) oder `strict` (Diagnostik/Vertragstests)        |
+| `CLASSIFIER_FALLBACK_CODE`   | Optionales, im aktiven Snapshot validiertes Aktenzeichen einer ablagefähigen Auffangposition; Standard leer |
 
 Erzeuge einen eigenen Zufallsschlüssel, etwa mit `openssl rand -hex 32`, und trage ihn ausschließlich als `CLASSIFIER_TOKEN` ein. Bewahre ihn in einem Secret-Store auf. Für Rotation einen neuen Schlüssel in beiden Diensten gleichzeitig eintragen, Aktenplan neu starten und danach den alten Schlüssel verwerfen. Zum Deaktivieren `CLASSIFIER_ENABLED=false` setzen, den Container neu starten und den Paperless-Schlüssel widerrufen. Den KI-Schlüssel danach aus dem Dienst-Secret entfernen, wenn keine andere Funktion ihn nutzt.
 
@@ -321,6 +323,67 @@ Dieselbe Schemaableitung gilt für `document_type` und `language`: Ein fehlender
 In Paperless-AI 4.11.0 ist die Funktion **Korrespondent** ohne Einschränkung auf bestehende Korrespondenten die passende offene Konfiguration. Wird die Korrespondentenauswahl eingeschränkt, muss das erzeugte Profil im Pflicht-Enum `''` enthalten (die Standard-Schemaerzeugung von 4.11.0 tut dies) oder `null` ausdrücklich zulassen. Ein manuell erzeugtes oder abweichend konfiguriertes Pflicht-Enum ohne Leerwert ist mit dem Adapter unvereinbar; die Korrektur gehört dann in das Profil bzw. dessen Schemaerzeugung (Leerwert zulassen oder Einschränkung aufheben), nicht in eine Lockerung der Schemaprüfung. Die Anwendung ändert keine produktiven Paperless-AI-Profile, Dokumente, Berechtigungen oder Workflows.
 
 Regressions- und Integrationstests in `test/classifier/issue31.test.ts` decken fehlenden Korrespondenten bei optionalem Feld, nullable Pflichtfeld, zulässigen leeren String, Pflicht-Enum ohne Leerwert und bekannte Korrespondenten ab. Ein realistisches 4.11.0-Schema mit nachgebildetem Applier-Verhalten prüft, dass AGB ohne Aussteller Titel und Aktenzeichen erhalten, ein vorhandener Korrespondent unverändert bleibt und keine unerwünschte Metadatenanlage erfolgt. Fehlermeldung und strukturierte Logs enthalten weiterhin nur feste Feldpfade und Gründe, keine Dokumentinhalte, Werte oder Enum-Listen. Details in [ADR 0022](adr/0022-issue31-unbekannter-korrespondent.md); der Nachtest steht in [Diagnose und Nachtest](betrieb/diagnose-paperless-ai.md).
+
+## V3.3.0 – Best-Effort-Ablage, hierarchische Rückfälle und OCR-Diagnostik (Issue #33)
+
+Der erste vollständige Inbox-Lauf am 19.12.2026 zeigte zahlreiche fachliche HTTP-422-Abbrüche. Fachliche Unsicherheit allein löst im neuen Standardprofil `CLASSIFIER_MODE=best-effort` keinen technischen Fehler und keinen 422-Abbruch mehr aus. Der strenge Modus bleibt für Diagnostik und Vertragstests über `CLASSIFIER_MODE=strict` verfügbar. Details und Alternativen: [ADR 0024](adr/0024-issue33-best-effort-klassifikation.md).
+
+### Ursacheninventar statt Vermutungen
+
+Alle Abbruchpfade der Pipeline und des Paperless-Adapters wurden inventarisiert: unleserlicher Text/fehlender Funktionsbeleg, `facts.ambiguous`, fehlende Kandidaten, Enthaltung/Mehrdeutigkeit/unbegründeter Konflikt, Auswahl außerhalb der Kandidaten, Einzelakte ohne Objektbezug, Titel-/Plausibilitätsprüfung sowie echte Paperless-Profilfehler. Einzelne Pfade sind OCR-/Qualitätsheuristik (etwa kurze oder nummerreiche Texte), andere Suchabdeckung, Extraktion oder überstrenger Entscheidung. Die lokale Reproduktion nutzt ausschließlich synthetische Fixtures und simulierte Modellantworten; produktive Dokumentinhalte, IDs, Titel oder Queue-Exporte wurden nicht übernommen. Die fünf beobachteten 422-Kategorien sind in `test/classifier/issue33.test.ts` als eigene Fälle abgebildet. Ein Vorher/Nachher-Vergleich der produktiven Fehlerqueue bleibt wegen Datenschutz und fehlender Freigabe ein externer Betriebsnachtest; die Anwendung führt keine Queue-Resets oder pauschalen Wiederholungen aus.
+
+### Konfiguration und Modi
+
+- `CLASSIFIER_MODE=best-effort` ist der Standard der Anwendung. Fachliche Unsicherheit erzeugt mit gültigem Aktenzeichen eine Paperless-kompatible Antwort mit Prüf-Tag; technische Fehler (Providerausfall, Kontingent, ungültige Extraktionsantwort), echte Profilfehler und unzulässige Schemas bleiben getrennt.
+- `CLASSIFIER_MODE=strict` stellt das bisherige Diagnoseverhalten wieder her: Review-Ergebnisse werden als HTTP 422 `classification_review_required` gemeldet.
+- `CLASSIFIER_FALLBACK_CODE` benennt optional eine **im aktiven Snapshot vorhandene, ablagefähige** Auffangposition (Gruppe, Sachgruppe oder Untergruppe). Sie wird nie erfunden und nie automatisch angelegt. Ist der Wert leer oder nicht im Snapshot, bleibt bei fehlenden Treffern bzw. unleserlichem OCR der explizite fachliche Prüfstatus mit `fallbackMissing=true` und maschinenlesbaren Gründen sichtbar; das ist Konfigurations-/Aktenplanbedarf. Einzelakten sind keine generische Auffangposition.
+
+### Auswahl, Normalisierung und Rückfall
+
+Die zweite Modellstufe erhält jetzt ein JSON-Schema mit den stabilen angebotenen Kandidaten-IDs als Enum (plus `null`) für Haupt- und Alternativauswahl. Antworten werden getrimmt, case-insensitiv auf ID oder exakt angebotenen Code normalisiert und gegen das Angebot validiert. Nicht blind übernommen werden fremde IDs, nicht angebotene Codes, erfundene Aktenzeichen oder beliebige Strings.
+
+Im Best-Effort-Profil gilt bei Enthaltung, ungültiger/unparsebarer Auswahl, Auswahl außerhalb der Kandidaten, unbegründetem Konflikt gegen einen stärkeren Stichworttreffer, Mehrdeutigkeit oder nicht mehr zulässiger Einzelakte ein deterministischer Rückfall:
+
+1. eindeutig beste belegte zulässige Position mit `Zuordnung prüfen` und Unsicherheitskennzeichnung;
+2. bei gleichwertigen Unterpositionen die nächste gültige ablagefähige Oberposition;
+3. sonst die konfigurierte, im Snapshot validierte Auffangposition;
+4. ohne zulässige Wahl der explizite fachliche Prüfstatus (kein erfundenes Aktenzeichen, keine willkürliche lexikografische Auswahl).
+
+Ergebnis und Trace tragen `decisionMode`, `uncertain`, `fallback { used, kind, reason, alternatives }`; der Trace zusätzlich `selection.decisionMode`, `selection.fallbackUsed`, `selection.fallbackKind`, `selection.fallbackReason`, `selection.modelCandidateId`, `selection.modelCode`. Der Playground zeigt Modus, Auffangposition, Rückfallgrund, Alternativen und OCR-Qualität und exportiert diese Angaben datensparsam. Der Prüf-Tag `Zuordnung prüfen` ist ausdrücklich kein technischer Fehler; in der Autoarchivierung führt er zur Prüfkennzeichnung, nicht zu einem technischen Abbruch.
+
+### Erweiterte Suche und Sekundärevidenz
+
+- Der Suchindex berücksichtigt Aktenzeichen, Titel, vollständigen hierarchischen Pfad, Beschreibung/`classification_hint`, Stichwörter und Metadatensynonyme des kanonischen Dokumenttyps. Bei fehlendem exaktem Registertreffer folgen ODER-/Einzelbegriffsanfragen; im Best-Effort-Profil zusätzlich Einzeltoken aus den vorhandenen Begriffen.
+- Belegte Treffer ergänzen vorhandene ablagefähige Oberpositionen als Rückfallkandidaten. Eine Begrenzung je Zweig liefert Kandidatenvielfalt statt vieler nahezu identischer Treffer.
+- Aussagekräftige Bestandteile des Originaldateinamens und eines tatsächlich im Request vorhandenen Titels sind ausschließlich schwache Sekundärevidenz (`secondary`-Gewicht, kein exakter Stichwort-/Typbeleg). Generische Scan- und Rechnungsnamen, reine Nummern und Datumspräfixe werden verworfen; aus Dateinamen werden weder Dokumentart noch Aussteller erfunden. Der optionale Parser akzeptiert eine zusätzliche Zeile `Existing title: …` vor `Document content:`, und die Orchestrierung übergibt ihren vorhandenen Titel als `existingTitle`. Fehlen Metadaten im Request, werden sie nicht vorausgesetzt. Ein vorhandenes Aktenzeichen im Paperless-Bestand ist kein Wahrheitsbeweis und ersetzt keine Validierung; Autoarchivierung schützt bestehende manuelle Werte.
+
+### OCR-Qualität, kurze Texte und unleserliche Dokumente
+
+Die bisherige Qualitätsheuristik verwarf kurze oder zahlreiche Nummern/Daten enthaltende Texte zu leicht. Die neue Bewertung zählt auswertbare Wörter und das Verhältnis von Buchstaben zu Alphanumerik: `Rechnung Nr. 4711 vom 01.02.2025`, `Ticket`, `AGB` und kurze lesbare Belege bleiben lesbar; reine Platzhalter-/Rauschreste (`xxxx #### ???? ###`) oder überwiegend numerisches Rauschen bleiben unleserlich. Die Diagnose enthält `trace.ocr { quality, characters, letters, digits, meaningfulWords, reason, required }` sowie `ocrQuality` am Ergebnis; der Route-Fehler enthält bei Bedarf `reasonCode=ocr_unreadable`, `ocrRequired=true` und `fallbackMissing`.
+
+Bei tatsächlich unleserlichem Inhalt ohne Funktionsbeleg werden keine Personen, Daten, Korrespondenten oder Sachverhalte aus der Modellbehauptung übernommen. Mit gültiger Auffangposition entsteht eine sichere Zuordnung nur auf diese Position mit leerem Datum, leerem Korrespondent, ohne Personen-/Familien-Tag, `ACL-Prüfen` und `Zuordnung prüfen`; die Titelbildung enthält keine erfundenen Namen. Ohne Auffangposition gibt es den expliziten Prüfstatus mit `reasonCode=ocr_unreadable`, nicht einen technischen Fehler. Lesbare Fragmente mit Funktionsbeleg bleiben der bisherigen vorsichtigen Prüfung von Person, Datum, Korrespondent und Dokumentfunktion unterworfen. Die Autoarchivierung unterscheidet OCR-Bedarf (`unleserlich`, dauerhaft) von fachlicher Unsicherheit und erhält bei unleserlichem OCR vorhandene manuelle Titel-, Datums- und Aktenzeichenwerte.
+
+Die tatsächliche OCR-Verkettung (ob vor der Klassifikation ein OCR-Fallback lief, welcher Text übergeben wurde) liegt außerhalb des Klassifikators in Paperless/Paperless-AI. Der Klassifikator protokolliert ausschließlich Qualitätsmerkmale des tatsächlich übergebenen Textes, nicht den Inhalt. Passwortgeschützte PDFs, Paperless-404 (auch bei fehlender Sichtbarkeit), fehlender Text oder Textextraktionsfehler sind vorgelagerte Integrationsfehler: keine Rechteausweitung, kein Passwortumgehen, keine Löschung und keine Endlos-Wiederholung unveränderter Eingaben.
+
+### Kontext, Dokumentfamilien und historische Unterlagen
+
+Extraktion und Auswahl behandeln künftig dokumentübergreifend:
+
+- Sammeldokumente, Anlagen, Rundbriefe, Vorlagen, Programme, Protokolle, Informationsmaterial und Mehrthemen-Dokumente werden nach dem übergeordneten archivischen Zweck eingeordnet, statt allein wegen mehrerer Themen abzubrechen.
+- Historische berufliche und ehrenamtliche Unterlagen – Gottesdienstabläufe, Predigt-/theologische Materialien, ökumenische Zusammenarbeit, Gemeindeleitung, Gremienprotokolle und Anlagen, Veranstaltungsplanung, Einladungen, Konzerteinladungen, Newsletter, Pressearbeit, Kinder-/Jugendarbeit, Schutzkonzepte, Vereins-/Verbandsarbeit – sind Archivgut der archivierenden Personen (`privateContext=true`) und keine heutigen dienstlichen Vorgänge oder privaten Auslagenerstattungen. Die Tag-Ableitung vergibt für historische Kontexte nicht pauschal `dienstlich` oder `Dienstlich – prüfen`.
+- Dokumentfunktion und persönlicher Bezug werden getrennt beurteilt: Lebensmittelbeleg, Kfz-Steuer-SEPA-Mandat (Sachzweck statt Zahlungsform), medizinische Vorbereitungshinweise (kein Befundbericht), Versicherungsbeitragsanpassung (Mitteilung der Versicherung, keine beliebige Rechnung), Nachruf, Konzerteinladung, Lieferschein, Gutschein, Ticket, Bankmitteilung, Führungszeugnis (Bescheinigung/Zeugnis) gegenüber allgemeiner Rechts-/Schutzinformation (Informationsmaterial).
+
+Fehlende Sachgebiete, Registerbegriffe und Abgrenzungen im privaten Datenrepo werden getrennt und überprüfbar in [Datenrepo-Änderungsvorschläge Issue #33](datenrepo-aenderungsvorschlaege-issue33.md) dokumentiert. Im Anwendungscode stehen keine privaten Aktenzeichen oder Sonderregeln.
+
+### Sicherheit, ACL, Lernzentrum und Aufwandsgrenzen
+
+Fachliche Unsicherheit und Personen-/ACL-Sicherheit bleiben unabhängig: Personen-Tags und ACL-Vorschläge benötigen weiterhin OCR-Beleg, geschützte Identitäten und die bestehende Identitätsprüfung; `ACL-Freigabe` wird nie vorgeschlagen, bei unklarer Identität gilt `ACL-Prüfen`; vorhandene legitime Rechte bleiben unverändert. Ein unsicherer fachlicher Rückfall allein gewährt keine zusätzlichen Rechte. Unsichere Rückfälle und Auffangpositionen sind keine qualifizierten automatischen Lernbelege (`independent=false`); kontrollierte Korrekturen können weiterhin über das Lernzentrum laufen. Es bleiben höchstens zwei reguläre Modellaufrufe pro Dokument (unleserliche Fälle höchstens einer); Sucherweiterung und Rückfall sind deterministisch. Unbekannte optionale Metadaten werden weiterhin weggelassen bzw. schema-konform als unverändert behandelt (Issue #31).
+
+### Wiederverarbeitung, Rollout und Rückfall
+
+Erfolgreiche Dokumente werden nicht pauschal erneut verarbeitet. Die geschützte Autoarchivierungs-Oberfläche bietet für dauerhaft fehlgeschlagene Eingangsaufträge (`pruefung`) die ausdrückliche Aktion **Fehlgeschlagene gezielt erneut vormerken**, die ausschließlich `reklassifizierung`-Aufträge für diese Dokumente anlegt und protokolliert. Automatische Queue-Resets oder Bestandsläufe finden nicht statt.
+
+Rollout: `CLASSIFIER_MODE=best-effort` (Standard) und optional eine geprüfte `CLASSIFIER_FALLBACK_CODE`-Position in `.env`; danach Neustart und Playground-/Testinstanzprüfung. Rückfall auf das strenge Profil: `CLASSIFIER_MODE=strict` setzen, Auffangposition leeren und Aktenplan neu starten; technische Fehler- und Profilfehlerverträge bleiben unverändert. Eine fehlende Auffangposition wird sichtbar als Aktenplan-/Konfigurationsbedarf gemeldet und im Playground sowie in den Logs (`reasonCode`, `fallbackMissing`, `ocrRequired`) ausgewiesen.
 
 ## Verbleibende Einschränkungen
 

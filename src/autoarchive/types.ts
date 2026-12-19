@@ -127,6 +127,8 @@ export interface AutoKlassifikation {
   readonly dateUncertain: boolean;
   readonly personConfident: boolean;
   readonly fachlichUnsicher: boolean;
+  /** Bei unleserlichem OCR bleiben vorhandene manuelle Werte unangetastet. */
+  readonly preserveExisting?: boolean;
   readonly snapshotCommit: string;
   readonly quelle: 'aktenplan' | 'paperless-ai';
 }

@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createAutoArchivierung } from '../../src/autoarchive/index.js';
 import { processJob } from '../../src/autoarchive/processor.js';
-import { enqueueReclassifications } from '../../src/autoarchive/reclassify.js';
+import {
+  enqueueFailedReclassifications,
+  enqueueReclassifications,
+} from '../../src/autoarchive/reclassify.js';
 import {
   claimNext,
   createJob,
   finishJob,
   getJob,
+  getJobForDocument,
   listAudit,
   listReview,
   recoverAutoArchive,
@@ -219,6 +223,22 @@ describe('Neustart und Reklassifizierung', () => {
     expect(getJob(database, job.id)?.zweck).toBe('eingang');
     const wiederholt = enqueueReclassifications(database, config, () => testPlan('neu'));
     expect(wiederholt.vorgemerkt).toBe(0);
+  });
+
+  it('merkt nach Freigabe nur fehlgeschlagene Dokumente erneut zur Reklassifizierung vor', () => {
+    const database = testData();
+    const fehlgeschlagen = createJob(
+      database,
+      { documentId: 1, zweck: 'eingang', dryRun: false },
+      3,
+    );
+    finishJob(database, fehlgeschlagen.id, 'pruefung', { fehler: 'unleserlich' });
+    const erfolgreich = createJob(database, { documentId: 2, zweck: 'eingang', dryRun: false }, 3);
+    finishJob(database, erfolgreich.id, 'abgeschlossen', { code: 'P21.1' });
+    const ergebnis = enqueueFailedReclassifications(database, testConfig(), () => testPlan());
+    expect(ergebnis.vorgemerkt).toBe(1);
+    expect(getJobForDocument(database, 1, 'reklassifizierung')?.status).toBe('offen');
+    expect(getJobForDocument(database, 2, 'reklassifizierung')).toBeNull();
   });
 
   it('erzeugt die Autoarchivierung nur bei ausdrücklicher Aktivierung', () => {

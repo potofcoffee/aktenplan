@@ -24,6 +24,7 @@ beforeAll(async () => {
 });
 
 const options: ClassifierOptions = {
+  mode: 'strict',
   maxCandidates: 12,
   archiveMembers: ['Erika Muster'],
   aliases: { 'Erika Muster': 'Muster, Erika' },

@@ -60,6 +60,7 @@ const identities: readonly PersonIdentity[] = parsePersonIdentities(
 );
 
 const options: ClassifierOptions = {
+  mode: 'strict',
   maxCandidates: 12,
   archiveMembers: [],
   aliases: {},

@@ -135,6 +135,21 @@ export function sanitizeDiagnosticTrace(
     status: trace.status,
     snapshotCommit: trace.snapshotCommit,
     model: trace.model,
+    mode: trace.mode,
+    ocr: trace.ocr,
+    secondaryEvidence: trace.secondaryEvidence
+      ? {
+          fileNamePresent: trace.secondaryEvidence.fileNamePresent,
+          fileNameHints: includeFacts
+            ? trace.secondaryEvidence.fileNameHints.map(masked)
+            : trace.secondaryEvidence.fileNameHints.map(() => REDACTED),
+          existingTitleHints: includeFacts
+            ? trace.secondaryEvidence.existingTitleHints.map(masked)
+            : trace.secondaryEvidence.existingTitleHints.map(() => REDACTED),
+          used: trace.secondaryEvidence.used,
+        }
+      : null,
+    decision: trace.decision,
     durationMs: trace.durationMs,
     tokenUsage: trace.modelCalls.reduce(
       (total, call) => ({
@@ -313,6 +328,13 @@ export function sanitizeDiagnosticTrace(
             ? safeText(trace.selection.deviationJustification, includeFacts)
             : null,
           validation: sanitizeValidation(trace.selection.validation, includeFacts),
+          decisionMode: trace.selection.decisionMode,
+          fallbackUsed: trace.selection.fallbackUsed,
+          fallbackKind: trace.selection.fallbackKind,
+          fallbackReason: trace.selection.fallbackReason,
+          alternatives: trace.selection.alternatives,
+          modelCandidateId: trace.selection.modelCandidateId,
+          modelCode: trace.selection.modelCode,
         }
       : null,
     validation: trace.validation.map((rule) => ({
@@ -367,8 +389,21 @@ export function sanitizeDiagnosticTrace(
                 tags: outcome.tags,
                 customFields: outcome.customFields,
                 snapshotCommit: outcome.snapshotCommit,
+                decisionMode: outcome.decisionMode,
+                uncertain: outcome.uncertain,
+                fallback: outcome.fallback,
+                ocrQuality: outcome.ocrQuality,
               }
-            : { message: masked(outcome.message), code: outcome.code }),
+            : {
+                message: masked(outcome.message),
+                code: outcome.code,
+                decisionMode: outcome.kind === 'review' ? outcome.decisionMode : undefined,
+                reasonCode: outcome.kind === 'review' ? outcome.reasonCode : undefined,
+                uncertain: outcome.kind === 'review' ? outcome.uncertain : undefined,
+                ocrQuality: outcome.kind === 'review' ? outcome.ocrQuality : undefined,
+                fallbackMissing: outcome.kind === 'review' ? outcome.fallbackMissing : undefined,
+                alternatives: outcome.kind === 'review' ? outcome.alternatives : undefined,
+              }),
         }
       : null,
   };

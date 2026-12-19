@@ -25,6 +25,7 @@ beforeAll(async () => {
 });
 
 const options: ClassifierOptions = {
+  mode: 'strict',
   maxCandidates: 12,
   archiveMembers: [],
   aliases: {},
@@ -425,6 +426,7 @@ describe('Issue #18 – HTTP-Vertrag', () => {
       KI_BASE_URL: 'https://api.mistral.ai/v1',
       CLASSIFIER_MODEL: 'mistral-small-latest',
       CLASSIFIER_MAX_CANDIDATES: 12,
+      CLASSIFIER_MODE: 'strict',
       CLASSIFIER_ARCHIVE_MEMBERS: '[]',
       CLASSIFIER_ALIASES: '{}',
     }) as AppConfig;

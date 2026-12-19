@@ -37,19 +37,27 @@ export function bestEffortCode(
   const tiefe = (code: string): number => code.split('.').length;
   const gueltig = offered
     .filter((candidate) => exists(candidate.code, kontext))
-    .sort(
-      (left, right) =>
-        right.evidence - left.evidence ||
-        tiefe(left.code) - tiefe(right.code) ||
-        left.code.localeCompare(right.code),
-    );
+    .sort((left, right) => right.evidence - left.evidence || tiefe(left.code) - tiefe(right.code));
   if (gueltig.length === 0) return null;
   const bester = gueltig[0]!;
   const gleich = gueltig.filter((candidate) => candidate.evidence === bester.evidence);
-  // Bei Gleichstand gilt die nächsthöhere, im Snapshot vorhandene Position.
-  return gleich.sort(
-    (left, right) => tiefe(left.code) - tiefe(right.code) || left.code.localeCompare(right.code),
-  )[0]!.code;
+  // Bei Gleichstand gilt die nächsthöhere, im Snapshot vorhandene Oberposition.
+  // Gibt es mehrere gleichrangige Positionen ohne gemeinsame Oberposition, wird
+  // keine willkürliche lexikografische Auswahl getroffen.
+  const kandidaten = gleich.map((candidate) => candidate.code);
+  const istOberposition = (code: string, andere: readonly string[]): boolean =>
+    andere.every(
+      (other) => other === code || other.startsWith(`${code}.`) || other.startsWith(`${code}-`),
+    );
+  const ober = kandidaten.find(
+    (code) =>
+      istOberposition(code, kandidaten) &&
+      (kontext.snapshot.byCode.get(code)?.kind ?? 'file') !== 'file',
+  );
+  if (ober) return ober;
+  const tiefste = Math.min(...gleich.map((candidate) => tiefe(candidate.code)));
+  const tiefsteKandidaten = gleich.filter((candidate) => tiefe(candidate.code) === tiefste);
+  return tiefsteKandidaten.length === 1 ? tiefsteKandidaten[0]!.code : null;
 }
 
 /** Übernimmt eine gültige Klassifikation einschließlich Personen- und ACL-Tag. */
@@ -65,19 +73,25 @@ export function classificationFromResult(
     for (const field of result.customFields) customFields[field.field_name] = field.value;
     return {
       code: exists(result.code, kontext) ? result.code : null,
-      title: result.title,
-      documentDate: result.documentDate,
-      correspondent: result.correspondent,
-      documentType: result.documentType ?? kontext.snapshot.metadata.fallbackType,
+      title: result.fallback?.kind === 'unreadable' ? null : result.title,
+      documentDate: result.fallback?.kind === 'unreadable' ? null : result.documentDate,
+      correspondent: result.fallback?.kind === 'unreadable' ? null : result.correspondent,
+      documentType:
+        result.fallback?.kind === 'unreadable'
+          ? null
+          : (result.documentType ?? kontext.snapshot.metadata.fallbackType),
       tags: [...result.tags],
       aclTag,
       customFields,
-      dateUncertain: result.dateUncertain,
+      dateUncertain: result.fallback?.kind === 'unreadable' ? true : result.dateUncertain,
       personConfident: aclTag !== 'ACL-Prüfen',
       fachlichUnsicher:
+        result.fallback?.used === true ||
+        result.uncertain === true ||
         aclTag === 'ACL-Prüfen' ||
         Boolean(result.warnings?.length) ||
         !exists(result.code, kontext),
+      ...(result.fallback?.kind === 'unreadable' ? { preserveExisting: true } : {}),
       snapshotCommit: result.snapshotCommit || commit,
       quelle: 'aktenplan',
     };
@@ -188,11 +202,19 @@ export function mergeMetadata(
   }
   for (const tag of tagsRemove) tagsAdd.delete(tag);
 
+  const preserveExisting = klassifikation.preserveExisting === true;
   let title: string | undefined;
-  if (klassifikation.title && ueberschreiben && klassifikation.title !== document.title) {
+  if (
+    klassifikation.title &&
+    ueberschreiben &&
+    klassifikation.title !== document.title &&
+    (!preserveExisting || !document.title.trim())
+  ) {
     title = klassifikation.title.slice(0, 128);
     applied.push('titel');
-  } else if (klassifikation.title && document.title && !ueberschreiben) {
+  } else if (klassifikation.title && document.title && (!ueberschreiben || preserveExisting)) {
+    preserved.push('titel');
+  } else if (preserveExisting && document.title.trim()) {
     preserved.push('titel');
   }
 
@@ -201,7 +223,8 @@ export function mergeMetadata(
     klassifikation.documentDate &&
     !klassifikation.dateUncertain &&
     ueberschreiben &&
-    klassifikation.documentDate !== document.documentDate
+    klassifikation.documentDate !== document.documentDate &&
+    (!preserveExisting || !document.documentDate)
   ) {
     documentDate = klassifikation.documentDate;
     applied.push('datum');
@@ -211,7 +234,8 @@ export function mergeMetadata(
     preserved.push('datum');
   }
 
-  if (klassifikation.code && ueberschreiben) {
+  const existingCode = document.customFields[config.aktenzeichenFeld];
+  if (klassifikation.code && ueberschreiben && (!preserveExisting || !existingCode)) {
     customFields[config.aktenzeichenFeld] = klassifikation.code;
     applied.push('aktenzeichen');
   } else {
@@ -235,7 +259,10 @@ export function mergeMetadata(
     reviewTags: [...tagsAdd].filter(
       (tag) => tag === config.reviewTag || tag === config.aclPruefenTag,
     ),
-    complete: klassifikation.code !== null && Object.keys(customFields).length > 0,
+    complete:
+      klassifikation.code !== null &&
+      (Object.keys(customFields).length > 0 ||
+        (typeof existingCode === 'string' && existingCode.trim() !== '')),
   };
 }
 

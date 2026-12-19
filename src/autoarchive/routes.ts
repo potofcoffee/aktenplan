@@ -11,7 +11,7 @@ import {
 } from '../security/origin.js';
 import { renderLayout } from '../ui/layout.js';
 import { listAudit, listJobs, listReview, markReviewDone, recordAudit } from './store.js';
-import { enqueueReclassifications } from './reclassify.js';
+import { enqueueFailedReclassifications, enqueueReclassifications } from './reclassify.js';
 import type { AutoArchiveConfig } from './types.js';
 
 const CSRF_CONTEXT = 'autoarchivierung';
@@ -30,7 +30,12 @@ const escapeHtml = (value: string): string =>
 
 const aktionSchema = z
   .object({
-    aktion: z.enum(['pruefen', 'reklassifizieren', 'review-erledigt']),
+    aktion: z.enum([
+      'pruefen',
+      'reklassifizieren',
+      'fehlgeschlagene-reklassifizieren',
+      'review-erledigt',
+    ]),
     eintrag: z.string().max(80).optional(),
     csrf: z.string().max(200).optional(),
   })
@@ -98,7 +103,7 @@ export function createAutoArchiveRoutes(
       )
       .join('');
     const content = page(
-      `<section class="card mb-4" aria-labelledby="auto-heading"><div class="card-body"><h1 class="h3" id="auto-heading">Autoarchivierung</h1><p class="text-body-secondary">Abschlussmechanismus für den Paperless-Posteingang. Metadaten und Rechte werden vor dem Entfernen von <code>${escapeHtml(settings.triggerTag)}</code> per Readback geprüft. Der Erfolgsmarker <code>${escapeHtml(settings.successTag)}</code> wird erst nach erfolgreichem Abschluss gesetzt.</p><p class="text-body-secondary">Modus: ${settings.trockenlauf ? 'Trockenlauf – keine Zieländerungen' : 'Freigegeben'}; Klassifikation: ${settings.selbstKlassifizieren ? 'durch Aktenplan' : 'durch Paperless-AI'}; Intervall: ${settings.intervallSekunden}s.</p><form method="post" action="/autoarchivierung/aktion" class="d-flex flex-wrap gap-2"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-outline-primary" type="submit" name="aktion" value="pruefen">Posteingang prüfen</button><button class="btn btn-outline-primary" type="submit" name="aktion" value="reklassifizieren">Betroffene Dokumente ermitteln</button></form></div></section>
+      `<section class="card mb-4" aria-labelledby="auto-heading"><div class="card-body"><h1 class="h3" id="auto-heading">Autoarchivierung</h1><p class="text-body-secondary">Abschlussmechanismus für den Paperless-Posteingang. Metadaten und Rechte werden vor dem Entfernen von <code>${escapeHtml(settings.triggerTag)}</code> per Readback geprüft. Der Erfolgsmarker <code>${escapeHtml(settings.successTag)}</code> wird erst nach erfolgreichem Abschluss gesetzt.</p><p class="text-body-secondary">Modus: ${settings.trockenlauf ? 'Trockenlauf – keine Zieländerungen' : 'Freigegeben'}; Klassifikation: ${settings.selbstKlassifizieren ? 'durch Aktenplan' : 'durch Paperless-AI'}; Intervall: ${settings.intervallSekunden}s.</p><form method="post" action="/autoarchivierung/aktion" class="d-flex flex-wrap gap-2"><input type="hidden" name="csrf" value="${escapeHtml(token)}"><button class="btn btn-outline-primary" type="submit" name="aktion" value="pruefen">Posteingang prüfen</button><button class="btn btn-outline-primary" type="submit" name="aktion" value="reklassifizieren">Betroffene Dokumente ermitteln</button><button class="btn btn-outline-secondary" type="submit" name="aktion" value="fehlgeschlagene-reklassifizieren">Fehlgeschlagene gezielt erneut vormerken</button></form></div></section>
       <section class="card mb-4" aria-labelledby="auto-review-heading"><div class="card-body"><h2 class="h4" id="auto-review-heading">Prüfwarteschlange</h2><div class="table-responsive"><table class="table table-striped"><thead><tr><th scope="col">Kennung</th><th scope="col">Dokument</th><th scope="col">Grund</th><th scope="col">Zeit</th><th scope="col">Aktion</th></tr></thead><tbody>${reviewZeilen || '<tr><td colspan="5">Keine offenen Prüfungen.</td></tr>'}</tbody></table></div></div></section>
       <section class="card mb-4" aria-labelledby="auto-jobs-heading"><div class="card-body"><h2 class="h4" id="auto-jobs-heading">Aufträge</h2><div class="table-responsive"><table class="table table-striped"><thead><tr><th scope="col">Kennung</th><th scope="col">Dokument</th><th scope="col">Zweck</th><th scope="col">Status</th><th scope="col">Phase</th><th scope="col">Versuche</th><th scope="col">Aktenzeichen</th><th scope="col">ACL</th><th scope="col">Hinweis</th></tr></thead><tbody>${jobZeilen || '<tr><td colspan="9">Noch keine Aufträge.</td></tr>'}</tbody></table></div></div></section>
       <section class="card" aria-labelledby="auto-audit-heading"><div class="card-body"><h2 class="h4" id="auto-audit-heading">Protokoll</h2><div class="table-responsive"><table class="table table-sm"><thead><tr><th scope="col">Zeit</th><th scope="col">Dokument</th><th scope="col">Aktion</th><th scope="col">Detail</th></tr></thead><tbody>${auditZeilen || '<tr><td colspan="4">Noch keine Einträge.</td></tr>'}</tbody></table></div></div></section>`,
@@ -139,12 +144,20 @@ export function createAutoArchiveRoutes(
       });
     } else if (aktion === 'pruefen') {
       await steuerung.enqueue();
-    } else {
+    } else if (aktion === 'reklassifizieren') {
       const ergebnis = enqueueReclassifications(database, settings, getPlan);
       recordAudit(database, {
         actor: user.id,
         documentId: 0,
         aktion: 'reklassifizierung_manuell',
+        detail: `Geprüft ${ergebnis.geprueft}; vorgemerkt ${ergebnis.vorgemerkt}`,
+      });
+    } else {
+      const ergebnis = enqueueFailedReclassifications(database, settings, getPlan);
+      recordAudit(database, {
+        actor: user.id,
+        documentId: 0,
+        aktion: 'fehlgeschlagene_reklassifizierung_manuell',
         detail: `Geprüft ${ergebnis.geprueft}; vorgemerkt ${ergebnis.vorgemerkt}`,
       });
     }

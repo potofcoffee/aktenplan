@@ -103,5 +103,6 @@ export function buildClassifierInput(
     fileName: object.title,
     content: `${context}\n${header.join('\n')}\n${begin}\n${object.content}\n${end}`,
     paperlessInstructions: '',
+    existingTitle: object.title,
   };
 }

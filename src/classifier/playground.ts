@@ -22,6 +22,7 @@ const MAX_PARALLEL = 2;
 const inputSchema = z.object({
   content: z.string().min(1).max(MAX_OCR_CHARACTERS),
   fileName: z.string().max(260).nullable().default(null),
+  existingTitle: z.string().max(240).nullable().default(null),
   referenceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
   paperlessInstructions: z.string().max(32_000).default(''),
   expectedCode: z.string().max(40).nullable().default(null),
@@ -178,6 +179,7 @@ export function registerPlaygroundRoutes(
         const {
           content,
           fileName,
+          existingTitle,
           referenceDate,
           paperlessInstructions,
           expectedCode,
@@ -186,7 +188,13 @@ export function registerPlaygroundRoutes(
           expectedTitle,
           repetitions,
         } = parsed.data;
-        const input = { content, fileName, today: referenceDate, paperlessInstructions };
+        const input = {
+          content,
+          fileName,
+          today: referenceDate,
+          paperlessInstructions,
+          existingTitle,
+        };
         for (let index = 0; index < repetitions; index += 1) {
           if (controller.signal.aborted) break;
           const trace = createClassificationTrace(
@@ -215,6 +223,8 @@ export function registerPlaygroundRoutes(
                 archiveFamily: config.CLASSIFIER_ARCHIVE_FAMILY ?? '',
                 personIdentities: parsePersonIdentities(config.CLASSIFIER_PERSONS),
                 familyPersonTag: config.CLASSIFIER_FAMILY_TAG || undefined,
+                mode: config.CLASSIFIER_MODE === 'strict' ? 'strict' : 'best-effort',
+                fallbackCode: config.CLASSIFIER_FALLBACK_CODE || undefined,
               },
               controller.signal,
               trace,
@@ -259,6 +269,8 @@ export function registerPlaygroundRoutes(
         return reply.header('Cache-Control', 'no-store').send({
           runs: resultRuns,
           activeDateRules: plan.snapshot.metadata.dateRules.map((rule) => rule.id),
+          classifierMode: config.CLASSIFIER_MODE === 'strict' ? 'strict' : 'best-effort',
+          fallbackCode: config.CLASSIFIER_FALLBACK_CODE || null,
         });
       } finally {
         clearTimeout(timeout);

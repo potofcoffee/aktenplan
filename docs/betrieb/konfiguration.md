@@ -2,79 +2,81 @@
 
 Alle Einstellungen werden aus `.env` gelesen. Geheimnisse gehören in Secret Stores/Dateien, nicht in Git.
 
-| Variable                               | Zweck                                                                         | Standard                           |
-| -------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------- |
-| `APP_URL`                              | öffentliche HTTPS-URL                                                         | `http://localhost:8080`            |
-| `APP_PORT`                             | Container-Port                                                                | `8080`                             |
-| `AKTENPLAN_RATE_LIMIT_MAX`             | maximale HTTP-Anfragen pro Minute und Quell-IP                                | `120`                              |
-| `HOST_PORT`                            | Loopback-Port des Dev- oder Produktionscontainers                             | `8080`                             |
-| `APP_SECRET`                           | Signatur-/Sitzungsgeheimnis                                                   | nur Entwicklungsfallback           |
-| `DATA_DIR`                             | persistente Laufzeitdaten                                                     | `/var/lib/aktenplan`               |
-| `AKTENPLAN_REPOSITORY`                 | GitHub-SSH-Remote, z. B. `git@github.com:org/repo.git`                        | leer                               |
-| `AKTENPLAN_REPOSITORY_ID`              | GitHub `owner/repo`                                                           | leer                               |
-| `AKTENPLAN_BRANCH`                     | Zielbranch                                                                    | `main`                             |
-| `AKTENPLAN_SYNC_INTERVAL`              | optionale Pollingsekunden; `0` deaktiviert                                    | `0`                                |
-| `AKTENPLAN_WEBHOOK_ENABLED`            | GitHub Push-Webhook                                                           | `false`                            |
-| `AKTENPLAN_WEBHOOK_SECRET`             | gemeinsames HMAC-Secret                                                       | leer                               |
-| `AKTENPLAN_SSH_KEY_FILE`               | Pfad des read-only Deploy Keys                                                | `/run/secrets/git_deploy_key`      |
-| `AKTENPLAN_SECRET_GID`                 | ergänzende Containergruppe für Secret-Dateien                                 | `1000`                             |
-| `AKTENPLAN_KNOWN_HOSTS_FILE`           | verifizierte GitHub-Host-Schlüssel                                            | `/run/secrets/known_hosts`         |
-| `AKTENPLAN_BACKUP_RECIPIENT`           | öffentlicher age-Empfänger für verschlüsselte Backups                         | leer                               |
-| `AKTENPLAN_BACKUP_IDENTITY_FILE`       | privater age-Schlüssel zur Wiederherstellung                                  | `/run/secrets/backup_identity`     |
-| `WEBAUTHN_RP_NAME`                     | angezeigter Passkey-RP-Name                                                   | `Aktenplan`                        |
-| `WEBAUTHN_RP_ID`                       | Domain des Relying Party                                                      | `localhost`                        |
-| `WEBAUTHN_ORIGIN`                      | exakter Browser-Origin                                                        | `http://localhost:8080`            |
-| `CLASSIFIER_ENABLED`                   | optionale Paperless-AI-Routen                                                 | `false`                            |
-| `CLASSIFIER_TOKEN`                     | eigener Paperless-Dienstschlüssel                                             | leer                               |
-| `KI_BASE_URL`                          | OpenAI-kompatible Basis-URL; `/chat/completions` wird angehängt               | `https://api.mistral.ai/v1`        |
-| `KI_API_KEY`                           | Schlüssel des KI-Upstreams                                                    | leer                               |
-| `KI_API_KEY`                           | veralteter Name, nur Fallback wenn `KI_API_KEY` leer ist                      | leer                               |
-| `CLASSIFIER_MODEL`                     | internes Modell                                                               | `mistral-small-latest`             |
-| `CLASSIFIER_MAX_CANDIDATES`            | Höchstzahl fachlicher Suchtreffer                                             | `12`                               |
-| `CLASSIFIER_ARCHIVE_MEMBERS`           | geschützte JSON-Liste zulässiger Namensbezüge                                 | `[]`                               |
-| `CLASSIFIER_ALIASES`                   | geschütztes JSON-Objekt für Titelnamen                                        | `{}`                               |
-| `CLASSIFIER_ARCHIVE_FAMILY`            | Name der Archivfamilie für Familienbezüge                                     | leer                               |
-| `CLASSIFIER_PERSONS`                   | geschütztes JSON-Array mit `id`, `tag`, `display`, `names`, optional `aclTag` | `[]`                               |
-| `CLASSIFIER_FAMILY_TAG`                | Personen-Tag für tatsächlich gemeinsame Familienangelegenheiten               | `Person-Familie`                   |
-| `CLASSIFIER_TEMPERATURE`               | explizite Temperatur beider KI-Stufen                                         | `0`                                |
-| `CLASSIFIER_LEARNING_ENABLED`          | geschützte Sammlung von Klassifikationsvorschlägen                            | `false`                            |
-| `CLASSIFIER_LEARNING_AUTO_COMMIT`      | tägliche, streng begrenzte automatische Stichwortübernahme                    | `false`                            |
-| `CLASSIFIER_LEARNING_MIN_EVIDENCE`     | Mindestzahl unabhängiger produktiver Dokumente für die Automatik              | `3`                                |
-| `CLASSIFIER_LEARNING_COMMIT_INTERVAL`  | Mindestabstand zwischen automatischen Sammelcommits                           | `24h`                              |
-| `CLASSIFIER_LEARNING_HMAC_SECRET`      | separates dauerhaftes Geheimnis zur Dokument-Deduplizierung                   | leer                               |
-| `CLASSIFIER_LEARNING_EDITORS`          | kommagetrennte Nutzer-IDs mit Schreibrecht zusätzlich zu Admins               | leer                               |
-| `CLASSIFIER_LEARNING_WRITE_KEY_FILE`   | eigener Deploy Key mit Schreibrecht nur für das Datenrepository               | `/run/secrets/learning_deploy_key` |
-| `CLASSIFIER_LEARNING_KNOWN_HOSTS_FILE` | verifizierte GitHub-Host-Schlüssel für den Schreibzugang                      | `/run/secrets/known_hosts`         |
-| `ABLAGE_ENABLED`                       | quellenübergreifende Ablage-Orchestrierung                                    | `false`                            |
-| `ABLAGE_STRATEGIE`                     | Klassifikation, Dateiablage, Paperless, beides oder manuelle Prüfung          | `nur-klassifizieren`               |
-| `ABLAGE_MAX_PARALLEL`                  | Höchstzahl gleichzeitig reservierter Aufträge                                 | `1`                                |
-| `ABLAGE_DATEI_QUELLE`                  | absoluter Eingangsordner für lokale Text-/E-Mail-Dateien                      | leer                               |
-| `ABLAGE_DATEI_ZIEL`                    | absoluter Zielordner für die hierarchische Dateiablage                        | leer                               |
-| `ABLAGE_DATEI_QUEUELLKENNUNG`          | Kennung der lokalen Dateiquelle                                               | `lokal`                            |
-| `ABLAGE_BATCH_GROESSE`                 | Höchstzahl neu gemeldeter Objekte pro Schedulerlauf                           | `10`                               |
-| `ABLAGE_TOKENLIMIT_PRO_AUFTRAG`        | geschätztes Eingabe-Tokenlimit; `0` deaktiviert                               | `0`                                |
-| `ABLAGE_KOSTENLIMIT_EURO`              | Tagesbudget für KI-Kosten; `0` deaktiviert                                    | `0`                                |
-| `ABLAGE_SCHEDULER_INTERVALL`           | Sekunden zwischen Eingangsprüfungen der Dateiquelle; `0` deaktiviert          | `0`                                |
-| `ABLAGE_MCP_SCHREIBEN`                 | schreibende MCP-Werkzeuge mit eigenem Scope                                   | `false`                            |
-| `ABLAGE_CREDENTIAL_SECRET`             | Geheimnis (>= 32 Zeichen) für verschlüsselte Zugangsdaten                     | leer                               |
-| `ABLAGE_PAPERLESS_URL`                 | HTTPS-Basis-URL der Paperless-Instanz                                         | leer                               |
-| `ABLAGE_PAPERLESS_TOKEN`               | minimal berechtigter Paperless-API-Token                                      | leer                               |
-| `ABLAGE_PAPERLESS_STATUS_LABELS`       | kommagetrennte Statuslabels, die eine Neubearbeitung sperren                  | leer                               |
-| `ABLAGE_GMAIL_CLIENT_ID`               | installationsweite Google-OAuth-Client-ID, nicht kontobezogen                 | leer                               |
-| `ABLAGE_GMAIL_CLIENT_SECRET`           | Google-OAuth-Client-Secret                                                    | leer                               |
-| `ABLAGE_GMAIL_REDIRECT_URI`            | exakte Redirect-URI des OAuth-Callbacks                                       | leer                               |
-| `ABLAGE_GMAIL_LABELS`                  | Eingangslabels im Labelmodus                                                  | leer                               |
-| `ABLAGE_GMAIL_MODUS`                   | `archiviert` (ohne INBOX) oder `labels`                                       | `archiviert`                       |
-| `ABLAGE_GMAIL_QUELLEKENNUNG`           | Kennung des Gmail-Postfachs                                                   | `gmail`                            |
-| `ABLAGE_IMAP_HOST`                     | IMAP-Host mit TLS                                                             | leer                               |
-| `ABLAGE_IMAP_PORT`                     | IMAP-Port                                                                     | `993`                              |
-| `ABLAGE_IMAP_USER`                     | IMAP-Benutzername                                                             | leer                               |
-| `ABLAGE_IMAP_PASSWORD`                 | IMAP-Passwort oder App-Passwort                                               | leer                               |
-| `ABLAGE_IMAP_ARCHIV_ORDNER`            | Ordner für die kontinuierliche Archivpflege                                   | `Archiv`                           |
-| `ABLAGE_IMAP_EINGANG_ORDNER`           | Eingangsordner                                                                | `INBOX`                            |
-| `ABLAGE_IMAP_QUELLEKENNUNG`            | Kennung des IMAP-Postfachs                                                    | `imap`                             |
-| `ABLAGE_PDF_TEXT`                      | Textextraktion aus PDF-Dateien                                                | `true`                             |
-| `ABLAGE_INDEX_ENABLED`                 | quellenübergreifende Aktenansicht                                             | `false`                            |
+| Variable                               | Zweck                                                                                | Standard                           |
+| -------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------- |
+| `APP_URL`                              | öffentliche HTTPS-URL                                                                | `http://localhost:8080`            |
+| `APP_PORT`                             | Container-Port                                                                       | `8080`                             |
+| `AKTENPLAN_RATE_LIMIT_MAX`             | maximale HTTP-Anfragen pro Minute und Quell-IP                                       | `120`                              |
+| `HOST_PORT`                            | Loopback-Port des Dev- oder Produktionscontainers                                    | `8080`                             |
+| `APP_SECRET`                           | Signatur-/Sitzungsgeheimnis                                                          | nur Entwicklungsfallback           |
+| `DATA_DIR`                             | persistente Laufzeitdaten                                                            | `/var/lib/aktenplan`               |
+| `AKTENPLAN_REPOSITORY`                 | GitHub-SSH-Remote, z. B. `git@github.com:org/repo.git`                               | leer                               |
+| `AKTENPLAN_REPOSITORY_ID`              | GitHub `owner/repo`                                                                  | leer                               |
+| `AKTENPLAN_BRANCH`                     | Zielbranch                                                                           | `main`                             |
+| `AKTENPLAN_SYNC_INTERVAL`              | optionale Pollingsekunden; `0` deaktiviert                                           | `0`                                |
+| `AKTENPLAN_WEBHOOK_ENABLED`            | GitHub Push-Webhook                                                                  | `false`                            |
+| `AKTENPLAN_WEBHOOK_SECRET`             | gemeinsames HMAC-Secret                                                              | leer                               |
+| `AKTENPLAN_SSH_KEY_FILE`               | Pfad des read-only Deploy Keys                                                       | `/run/secrets/git_deploy_key`      |
+| `AKTENPLAN_SECRET_GID`                 | ergänzende Containergruppe für Secret-Dateien                                        | `1000`                             |
+| `AKTENPLAN_KNOWN_HOSTS_FILE`           | verifizierte GitHub-Host-Schlüssel                                                   | `/run/secrets/known_hosts`         |
+| `AKTENPLAN_BACKUP_RECIPIENT`           | öffentlicher age-Empfänger für verschlüsselte Backups                                | leer                               |
+| `AKTENPLAN_BACKUP_IDENTITY_FILE`       | privater age-Schlüssel zur Wiederherstellung                                         | `/run/secrets/backup_identity`     |
+| `WEBAUTHN_RP_NAME`                     | angezeigter Passkey-RP-Name                                                          | `Aktenplan`                        |
+| `WEBAUTHN_RP_ID`                       | Domain des Relying Party                                                             | `localhost`                        |
+| `WEBAUTHN_ORIGIN`                      | exakter Browser-Origin                                                               | `http://localhost:8080`            |
+| `CLASSIFIER_ENABLED`                   | optionale Paperless-AI-Routen                                                        | `false`                            |
+| `CLASSIFIER_TOKEN`                     | eigener Paperless-Dienstschlüssel                                                    | leer                               |
+| `KI_BASE_URL`                          | OpenAI-kompatible Basis-URL; `/chat/completions` wird angehängt                      | `https://api.mistral.ai/v1`        |
+| `KI_API_KEY`                           | Schlüssel des KI-Upstreams                                                           | leer                               |
+| `KI_API_KEY`                           | veralteter Name, nur Fallback wenn `KI_API_KEY` leer ist                             | leer                               |
+| `CLASSIFIER_MODEL`                     | internes Modell                                                                      | `mistral-small-latest`             |
+| `CLASSIFIER_MAX_CANDIDATES`            | Höchstzahl fachlicher Suchtreffer                                                    | `12`                               |
+| `CLASSIFIER_ARCHIVE_MEMBERS`           | geschützte JSON-Liste zulässiger Namensbezüge                                        | `[]`                               |
+| `CLASSIFIER_ALIASES`                   | geschütztes JSON-Objekt für Titelnamen                                               | `{}`                               |
+| `CLASSIFIER_ARCHIVE_FAMILY`            | Name der Archivfamilie für Familienbezüge                                            | leer                               |
+| `CLASSIFIER_PERSONS`                   | geschütztes JSON-Array mit `id`, `tag`, `display`, `names`, optional `aclTag`        | `[]`                               |
+| `CLASSIFIER_FAMILY_TAG`                | Personen-Tag für tatsächlich gemeinsame Familienangelegenheiten                      | `Person-Familie`                   |
+| `CLASSIFIER_TEMPERATURE`               | explizite Temperatur beider KI-Stufen                                                | `0`                                |
+| `CLASSIFIER_MODE`                      | Entscheidungsprofil: `best-effort` für automatische Ablage, `strict` für Diagnostik  | `best-effort`                      |
+| `CLASSIFIER_FALLBACK_CODE`             | optionales, im Snapshot validiertes Aktenzeichen einer ablagefähigen Auffangposition | leer                               |
+| `CLASSIFIER_LEARNING_ENABLED`          | geschützte Sammlung von Klassifikationsvorschlägen                                   | `false`                            |
+| `CLASSIFIER_LEARNING_AUTO_COMMIT`      | tägliche, streng begrenzte automatische Stichwortübernahme                           | `false`                            |
+| `CLASSIFIER_LEARNING_MIN_EVIDENCE`     | Mindestzahl unabhängiger produktiver Dokumente für die Automatik                     | `3`                                |
+| `CLASSIFIER_LEARNING_COMMIT_INTERVAL`  | Mindestabstand zwischen automatischen Sammelcommits                                  | `24h`                              |
+| `CLASSIFIER_LEARNING_HMAC_SECRET`      | separates dauerhaftes Geheimnis zur Dokument-Deduplizierung                          | leer                               |
+| `CLASSIFIER_LEARNING_EDITORS`          | kommagetrennte Nutzer-IDs mit Schreibrecht zusätzlich zu Admins                      | leer                               |
+| `CLASSIFIER_LEARNING_WRITE_KEY_FILE`   | eigener Deploy Key mit Schreibrecht nur für das Datenrepository                      | `/run/secrets/learning_deploy_key` |
+| `CLASSIFIER_LEARNING_KNOWN_HOSTS_FILE` | verifizierte GitHub-Host-Schlüssel für den Schreibzugang                             | `/run/secrets/known_hosts`         |
+| `ABLAGE_ENABLED`                       | quellenübergreifende Ablage-Orchestrierung                                           | `false`                            |
+| `ABLAGE_STRATEGIE`                     | Klassifikation, Dateiablage, Paperless, beides oder manuelle Prüfung                 | `nur-klassifizieren`               |
+| `ABLAGE_MAX_PARALLEL`                  | Höchstzahl gleichzeitig reservierter Aufträge                                        | `1`                                |
+| `ABLAGE_DATEI_QUELLE`                  | absoluter Eingangsordner für lokale Text-/E-Mail-Dateien                             | leer                               |
+| `ABLAGE_DATEI_ZIEL`                    | absoluter Zielordner für die hierarchische Dateiablage                               | leer                               |
+| `ABLAGE_DATEI_QUEUELLKENNUNG`          | Kennung der lokalen Dateiquelle                                                      | `lokal`                            |
+| `ABLAGE_BATCH_GROESSE`                 | Höchstzahl neu gemeldeter Objekte pro Schedulerlauf                                  | `10`                               |
+| `ABLAGE_TOKENLIMIT_PRO_AUFTRAG`        | geschätztes Eingabe-Tokenlimit; `0` deaktiviert                                      | `0`                                |
+| `ABLAGE_KOSTENLIMIT_EURO`              | Tagesbudget für KI-Kosten; `0` deaktiviert                                           | `0`                                |
+| `ABLAGE_SCHEDULER_INTERVALL`           | Sekunden zwischen Eingangsprüfungen der Dateiquelle; `0` deaktiviert                 | `0`                                |
+| `ABLAGE_MCP_SCHREIBEN`                 | schreibende MCP-Werkzeuge mit eigenem Scope                                          | `false`                            |
+| `ABLAGE_CREDENTIAL_SECRET`             | Geheimnis (>= 32 Zeichen) für verschlüsselte Zugangsdaten                            | leer                               |
+| `ABLAGE_PAPERLESS_URL`                 | HTTPS-Basis-URL der Paperless-Instanz                                                | leer                               |
+| `ABLAGE_PAPERLESS_TOKEN`               | minimal berechtigter Paperless-API-Token                                             | leer                               |
+| `ABLAGE_PAPERLESS_STATUS_LABELS`       | kommagetrennte Statuslabels, die eine Neubearbeitung sperren                         | leer                               |
+| `ABLAGE_GMAIL_CLIENT_ID`               | installationsweite Google-OAuth-Client-ID, nicht kontobezogen                        | leer                               |
+| `ABLAGE_GMAIL_CLIENT_SECRET`           | Google-OAuth-Client-Secret                                                           | leer                               |
+| `ABLAGE_GMAIL_REDIRECT_URI`            | exakte Redirect-URI des OAuth-Callbacks                                              | leer                               |
+| `ABLAGE_GMAIL_LABELS`                  | Eingangslabels im Labelmodus                                                         | leer                               |
+| `ABLAGE_GMAIL_MODUS`                   | `archiviert` (ohne INBOX) oder `labels`                                              | `archiviert`                       |
+| `ABLAGE_GMAIL_QUELLEKENNUNG`           | Kennung des Gmail-Postfachs                                                          | `gmail`                            |
+| `ABLAGE_IMAP_HOST`                     | IMAP-Host mit TLS                                                                    | leer                               |
+| `ABLAGE_IMAP_PORT`                     | IMAP-Port                                                                            | `993`                              |
+| `ABLAGE_IMAP_USER`                     | IMAP-Benutzername                                                                    | leer                               |
+| `ABLAGE_IMAP_PASSWORD`                 | IMAP-Passwort oder App-Passwort                                                      | leer                               |
+| `ABLAGE_IMAP_ARCHIV_ORDNER`            | Ordner für die kontinuierliche Archivpflege                                          | `Archiv`                           |
+| `ABLAGE_IMAP_EINGANG_ORDNER`           | Eingangsordner                                                                       | `INBOX`                            |
+| `ABLAGE_IMAP_QUELLEKENNUNG`            | Kennung des IMAP-Postfachs                                                           | `imap`                             |
+| `ABLAGE_PDF_TEXT`                      | Textextraktion aus PDF-Dateien                                                       | `true`                             |
+| `ABLAGE_INDEX_ENABLED`                 | quellenübergreifende Aktenansicht                                                    | `false`                            |
 
 `APP_URL` bezeichnet die öffentliche Adresse, unter der Browser die Anwendung aufrufen. Für die Same-Origin-Prüfung der Formulare werden `APP_URL` und der `Origin`-Header auf Scheme, Host und Port normalisiert; ein abschließender Schrägstrich, ein Pfad oder ein expliziter Default-Port ist daher unschädlich. Zusätzlich ist in jeden Lernzentrum-Formular ein an Nutzer und `APP_SECRET` gebundener CSRF-Token enthalten, der greift, wenn Browser oder Proxy keine Herkunftsheader senden (etwa bei `Referrer-Policy: no-referrer`). Ohne gültige Herkunft und ohne gültigen Token weist die Anwendung Formularaktionen ab.
 
