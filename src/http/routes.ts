@@ -104,7 +104,9 @@ export function registerRoutes(
       typeof authorization === 'string' &&
       timingSafeEqual(
         createHash('sha256').update(authorization).digest(),
-        createHash('sha256').update('Bearer ' + token).digest(),
+        createHash('sha256')
+          .update('Bearer ' + token)
+          .digest(),
       );
     if (!user && !authorizedToken)
       return headers.code(401).send({ fehler: 'Anmeldung erforderlich' });
