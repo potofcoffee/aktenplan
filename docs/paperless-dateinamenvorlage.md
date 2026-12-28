@@ -40,6 +40,7 @@ Die beiden Skripte befinden sich im Repository unter `scripts/`. Sie sind Betrie
    ```
 
    Die Vorschau verwendet die native Paperless-Funktion `format_filename` unabhängig von bestehenden Speicherpfaden. Sie prüft vorhandene aktive Dokumente und deren Dateidatensätze auf Zielpfade, Kollisionen, Längen und bereits belegte Ziele. Der Bericht enthält Zähler und problematische Dokument-IDs, keine Dateinamen oder Inhalte. Fehlende und unbekannte Aktenzeichen werden gezählt und müssen geprüft werden; sie sind als separate Auffangpfade konzipiert. Vor dem produktiven Einsatz ist zusätzlich ein Test der Migration (Originale, Archivversionen, Versionen, Papierkorb und Änderungen benutzerdefinierter Felder) auf einer isolierten Kopie derselben Version zwingend.
+
 4. Eine neue Kandidatenvorlage nach Änderungen des Aktenplans erneut beziehen und prüfen. Automatisches **Herunterladen** ist möglich, Übernahme und Dateiverschiebung erfolgen zunächst bewusst und im Wartungsfenster. Eine bloße Änderung der Vorlage verschiebt den Bestand nicht vollständig.
 
 ## Erstmalige Migration und Rückfall
