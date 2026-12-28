@@ -13,8 +13,8 @@ function safeSegment(code: string, title: string): string {
   if (!/^[A-Z][A-Z0-9.-]*$/u.test(code)) throw new Error('Ungültiges Aktenzeichen.');
   const label = title
     .normalize('NFC')
-    .replace(/[<>:"/\\|?*\p{Cc}]/gu, '-')
     .replace(/\s+/gu, ' ')
+    .replace(/[<>:"/\\|?*\p{Cc}]/gu, '-')
     .trim()
     .replace(/[. ]+$/u, '');
   if (!label) throw new Error('Leere Aktenplanbezeichnung.');
@@ -54,7 +54,7 @@ export function buildPaperlessFormat(snapshot: PlanSnapshot): PaperlessFormatExp
     ' %}' +
     "{% set az = custom_fields | get_cf_value('Aktenzeichen', '') | trim %}" +
     "{% set pfad = aktenplan.get(az, '_Unbekanntes-Aktenzeichen' if az else '_Ohne-Aktenzeichen') %}" +
-    "{% set beschreibung = title %}" +
+    '{% set beschreibung = title %}' +
     "{% if az in aktenplan and (title.startswith(az ~ ' ') or title.startswith(az ~ '_') or title == az) %}" +
     '{% set beschreibung = title[(az | length):] | trim %}' +
     "{% if beschreibung.startswith('_') %}{% set beschreibung = beschreibung[1:] | trim %}{% endif %}" +
