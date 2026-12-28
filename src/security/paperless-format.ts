@@ -55,7 +55,7 @@ export function buildPaperlessFormat(snapshot: PlanSnapshot): PaperlessFormatExp
     "{% set az = custom_fields | get_cf_value('Aktenzeichen', '') | trim %}" +
     "{% set pfad = aktenplan.get(az, '_Unbekanntes-Aktenzeichen' if az else '_Ohne-Aktenzeichen') %}" +
     "{% set beschreibung = title %}" +
-    "{% if az and (title.startswith(az ~ ' ') or title.startswith(az ~ '_') or title == az) %}" +
+    "{% if az in aktenplan and (title.startswith(az ~ ' ') or title.startswith(az ~ '_') or title == az) %}" +
     '{% set beschreibung = title[(az | length):] | trim %}' +
     "{% if beschreibung.startswith('_') %}{% set beschreibung = beschreibung[1:] | trim %}{% endif %}" +
     '{% endif %}' +
