@@ -51,6 +51,9 @@ const envSchema = z
     WEBAUTHN_RP_NAME: z.string().min(1).default('Aktenplan'),
     WEBAUTHN_RP_ID: z.string().min(1).default('localhost'),
     WEBAUTHN_ORIGIN: z.string().url().default('http://localhost:8080'),
+    PAPERLESS_FORMAT_EXPORT_TOKEN: z
+      .union([z.literal(''), z.string().regex(/^[A-Za-z0-9_-]{43,128}$/u)])
+      .default(''),
     CLASSIFIER_ENABLED: z.stringbool().default(false),
     CLASSIFIER_TOKEN: z.string().default(''),
     /** OpenAI-kompatible Basis-URL des KI-Anbieters; `/chat/completions` wird angehängt. */
