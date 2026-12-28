@@ -26,6 +26,7 @@ describe('signierter YAML-Gesamtexport', () => {
     ...baseConfig,
     APP_URL: 'https://aktenplan.example.org',
     APP_SECRET: 'synthetischer-geheimschluessel-fuer-export-tests',
+    PAPERLESS_FORMAT_EXPORT_TOKEN: 'a'.repeat(64),
   };
 
   beforeEach(async () => {
@@ -149,6 +150,27 @@ describe('signierter YAML-Gesamtexport', () => {
     expect(after.headers.etag).not.toBe(before.headers.etag);
   });
 
+  it('schützt Paperless-Exporte und erlaubt nur das separate gültige Lesetoken', async () => {
+    const url = '/api/exports/paperless/filename-format';
+    for (const authorization of ['', 'Bearer falsch', 'Bearer ' + config.APP_SECRET]) {
+      const response = await app.inject({ url, headers: { authorization } });
+      expect(response.statusCode).toBe(401);
+      expect(response.body).not.toContain('G41.1');
+    }
+    const headers = { authorization: 'Bearer ' + config.PAPERLESS_FORMAT_EXPORT_TOKEN };
+    const accepted = await app.inject({ url, headers });
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.headers['cache-control']).toBe('no-store');
+    expect(accepted.body).toContain('G41.1 Strom');
+    const notModified = await app.inject({
+      url,
+      headers: { ...headers, 'if-none-match': accepted.headers.etag },
+    });
+    expect(notModified.statusCode).toBe(304);
+    currentPlan = null;
+    expect((await app.inject({ url, headers })).statusCode).toBe(503);
+  });
+
   it('zeigt beide signierten KI-Links nur in der angemeldeten Exportoberfläche', async () => {
     const anonymous = await app.inject({ url: '/exporte' });
     expect(anonymous.statusCode).toBe(302);
@@ -180,5 +202,12 @@ describe('signierter YAML-Gesamtexport', () => {
     expect(authenticated.body).toContain('Byte');
     expect(authenticated.body).toContain('keywords=1&amp;signature=');
     expect(authenticated.body).toContain('/aktenplan.prompt.txt?signature=');
+    expect(authenticated.body).toContain('/api/exports/paperless/filename-format');
+    const paperless = await app.inject({
+      url: '/api/exports/paperless/filename-format',
+      cookies: { aktenplan_session: token },
+    });
+    expect(paperless.statusCode).toBe(200);
+    expect(paperless.body).toContain('G41.1 Strom');
   });
 });
