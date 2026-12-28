@@ -25,7 +25,7 @@ fi
 temp=$(mktemp "$(dirname "$dest")/.paperless-format.XXXXXX")
 headers=$(mktemp "$(dirname "$dest")/.paperless-headers.XXXXXX")
 trap 'rm -f -- "$temp" "$headers"' EXIT
-status=$(curl --proto '=https' --tlsv1.2 --silent --show-error --fail \
+status=$(curl --disable --proto '=https' --tlsv1.2 --silent --show-error --fail \
   --max-time 60 --max-filesize 60000 --header "@$header_file" \
   --dump-header "$headers" --output "$temp" --write-out '%{http_code}' -- "$url")
 if [[ "$status" != 200 ]] || ! grep -qF '{% set aktenplan = ' "$temp"; then
