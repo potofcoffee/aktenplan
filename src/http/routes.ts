@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
@@ -14,6 +15,8 @@ import {
   verifyPromptExportQuery,
   type PromptExport,
 } from '../security/prompt-export.js';
+
+import { buildPaperlessFormat, PAPERLESS_FORMAT_PATH } from '../security/paperless-format.js';
 
 const escapeHtml = (value: string): string =>
   value.replace(
@@ -91,6 +94,35 @@ export function registerRoutes(
   getPlan: () => PlanService | null,
 ): void {
   registerAuthRoutes(app, database, config);
+  app.get(PAPERLESS_FORMAT_PATH, async (request, reply) => {
+    const headers = reply.header('Cache-Control', 'no-store');
+    const user = getUserSession(database, request, config.NODE_ENV === 'production');
+    const authorization = request.headers.authorization;
+    const token = config.PAPERLESS_FORMAT_EXPORT_TOKEN;
+    const authorizedToken =
+      Boolean(token) &&
+      typeof authorization === 'string' &&
+      timingSafeEqual(
+        createHash('sha256').update(authorization).digest(),
+        createHash('sha256').update('Bearer ' + token).digest(),
+      );
+    if (!user && !authorizedToken)
+      return headers.code(401).send({ fehler: 'Anmeldung erforderlich' });
+    const plan = getPlan();
+    if (!plan) return headers.code(503).send({ fehler: 'Datenbestand nicht verfügbar' });
+    try {
+      const result = buildPaperlessFormat(plan.snapshot);
+      headers.header('ETag', result.etag);
+      if (request.headers['if-none-match'] === result.etag) return headers.code(304).send();
+      return headers
+        .header('Content-Disposition', 'attachment; filename="paperless-filename-format.jinja"')
+        .type('text/plain; charset=utf-8')
+        .send(result.body);
+    } catch {
+      request.log.error('Paperless-Dateinamenvorlage konnte nicht erstellt werden.');
+      return headers.code(503).send({ fehler: 'Paperless-Dateinamenvorlage nicht verfügbar' });
+    }
+  });
   app.get<{ Querystring: { signature?: string } }>('/aktenplan.yaml', async (request, reply) => {
     if (!verifySignedExportSignature(request.query.signature, config.APP_SECRET))
       return reply
@@ -236,7 +268,7 @@ export function registerRoutes(
       const withKeywords = cachedPromptExport(plan.snapshot, true);
       const plainUrl = createSignedPromptExportUrl(config.APP_URL, config.APP_SECRET, false);
       const keywordUrl = createSignedPromptExportUrl(config.APP_URL, config.APP_SECRET, true);
-      const content = `<h1>KI-Exporte</h1><p>Diese dauerhaft gültigen Links geben den jeweils aktuellen, geprüften Aktenplan frei. Behandle sie wie Zugangsdaten.</p>${promptExportCard('KI-Kompaktexport', 'Eine Zeile je Aktenzeichen und Bezeichnung.', plainUrl, plain, 'prompt-plain')}${promptExportCard('KI-Kompaktexport mit Stichwörtern', 'Zusätzlich die expliziten Stichwörter je Aktenzeichen.', keywordUrl, withKeywords, 'prompt-keywords')}<p class="small text-body-secondary" role="status" aria-live="polite" data-auth-status></p>`;
+      const content = `<h1>KI-Exporte</h1><p>Diese dauerhaft gültigen Links geben den jeweils aktuellen, geprüften Aktenplan frei. Behandle sie wie Zugangsdaten.</p>${promptExportCard('KI-Kompaktexport', 'Eine Zeile je Aktenzeichen und Bezeichnung.', plainUrl, plain, 'prompt-plain')}${promptExportCard('KI-Kompaktexport mit Stichwörtern', 'Zusätzlich die expliziten Stichwörter je Aktenzeichen.', keywordUrl, withKeywords, 'prompt-keywords')}<section class="card mb-4"><div class="card-body"><h2 class="h4">Paperless-Dateinamenvorlage</h2><p>Hierarchische Aktenpfade aus dem geprüften Aktenplan.</p><a class="btn btn-primary" href="${PAPERLESS_FORMAT_PATH}">Dateinamenvorlage herunterladen</a></div></section><p class="small text-body-secondary" role="status" aria-live="polite" data-auth-status></p>`;
       return reply
         .header('Cache-Control', 'no-store')
         .type('text/html; charset=utf-8')
