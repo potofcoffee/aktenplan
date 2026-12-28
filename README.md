@@ -36,6 +36,8 @@ Optional kann die App als eng begrenzter Paperless-AI-Klassifikationsanbieter la
 
 Bei aktiviertem Klassifikationsdienst steht angemeldeten Benutzerinnen und Benutzern außerdem der **Klassifikations-Playground** zur Verfügung. Er zeigt denselben Verarbeitungspfad wie der Paperless-AI-Endpunkt, wiederholt Tests sequenziell und erstellt redigierte Diagnoseexporte. Der OCR-Text wird für den Lauf an den konfigurierten KI-Anbieter übertragen; Details zu Export und Datenschutz stehen in der [Klassifikationsdokumentation](docs/paperless-ai-klassifikation.md).
 
+Die geschützte Exportübersicht bietet eine generierte hierarchische Paperless-Dateinamenvorlage aus dem aktiven Aktenplan. Optionaler separater Lesezugang, Kandidatendownload, lesende Vorschau und kontrollierte Migration: [Paperless-Dateinamenvorlage](docs/paperless-dateinamenvorlage.md). Die Funktion verändert keine Paperless-Dokumente oder Serverkonfiguration.
+
 ## Lizenz
 
 GPL-3.0-or-later; vollständiger Text in [LICENSE](LICENSE).
